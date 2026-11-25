@@ -8917,7 +8917,8 @@ def draft_remove_conversion_action(
     """Draft a REMOVAL of a ConversionAction — returns a PREVIEW.
 
     Removal stops counting and drops the action from goal lists; historical
-    data is preserved but the action is irreversible. SMART_CAMPAIGN_* and
+    data is preserved. AdLoop cannot undo it: a removed action can only be
+    re-enabled by hand in the Google Ads interface. SMART_CAMPAIGN_* and
     GOOGLE_HOSTED types reject removal with MUTATE_NOT_ALLOWED. Returns a
     preview with a plan_id; nothing changes until confirm_and_apply applies it.
 

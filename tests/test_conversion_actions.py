@@ -353,12 +353,16 @@ class TestDraftRemoveConversionAction:
         )
         assert "conversion_action_id is required" in result["error"]
 
-    def test_emits_irreversible_warning(self, config):
+    def test_warns_that_adloop_cannot_undo_it(self, config):
         result = conversion_actions.draft_remove_conversion_action(
             config, customer_id="1", conversion_action_id="6797442210"
         )
-        assert "warnings" in result
-        assert any("irreversible" in w.lower() for w in result["warnings"])
+        # Google Ads can re-enable a removed action in its interface, so the
+        # warning does not call the removal irreversible. It still needs the
+        # second confirmation: AdLoop has no way back.
+        assert any("AdLoop cannot undo" in w for w in result["warnings"])
+        assert not any("irreversible" in w.lower() for w in result["warnings"])
+        assert result["requires_double_confirm"] is True
         plan = _stored_plan(result)
         assert plan.operation == "remove_conversion_action"
         assert plan.entity_id == "6797442210"

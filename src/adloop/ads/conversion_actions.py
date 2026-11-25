@@ -499,8 +499,10 @@ def draft_remove_conversion_action(
     store_plan(plan)
     preview = plan.to_preview()
     preview["warnings"] = [
-        "Removing a ConversionAction is irreversible. Smart Campaign / GBP-"
-        "managed types reject mutation with MUTATE_NOT_ALLOWED."
+        "AdLoop cannot undo a removal. Google Ads lets you re-enable a removed "
+        "conversion action by hand in its interface (conversion list, status "
+        "filter set to All). Smart Campaign / GBP-managed types reject "
+        "mutation with MUTATE_NOT_ALLOWED."
     ]
     return preview
 
