@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from adloop.ads.currency import get_currency_code
@@ -790,6 +791,8 @@ def get_negative_keywords(
 
     campaign_filter = ""
     if campaign_id:
+        if not str(campaign_id).isdigit():
+            return {"error": "campaign_id must be a numeric Google Ads ID"}
         campaign_filter = f"AND campaign.id = {campaign_id}"
 
     query = f"""
@@ -1072,6 +1075,8 @@ def get_audience_performance(
 
     campaign_filter = ""
     if campaign_id:
+        if not str(campaign_id).isdigit():
+            return {"error": "campaign_id must be a numeric Google Ads ID"}
         campaign_filter = f"AND campaign.id = {campaign_id}"
 
     query = f"""
@@ -1505,9 +1510,14 @@ def _drop_idle_removed(rows: list[dict], status_field: str) -> list[dict]:
     ]
 
 
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
 def _date_clause(start: str, end: str) -> str:
     """Build a GAQL date WHERE fragment."""
     if start and end:
+        if not (_ISO_DATE.fullmatch(start) and _ISO_DATE.fullmatch(end)):
+            raise ValueError("date_range_start and date_range_end must be YYYY-MM-DD")
         return f"AND segments.date BETWEEN '{start}' AND '{end}'"
     return "AND segments.date DURING LAST_30_DAYS"
 

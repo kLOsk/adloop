@@ -849,6 +849,8 @@ def get_asset_performance(
 
     campaign_filter = ""
     if campaign_id:
+        if not str(campaign_id).isdigit():
+            return {"error": "campaign_id must be a numeric Google Ads ID"}
         campaign_filter = f"AND campaign.id = {campaign_id}"
 
     query = f"""
@@ -912,6 +914,9 @@ def get_detailed_asset_performance(
     ``execute_query``) because the nested proto structure requires custom
     extraction.
     """
+    if campaign_id and not str(campaign_id).isdigit():
+        return {"error": "campaign_id must be a numeric Google Ads ID"}
+
     from adloop.ads.client import get_ads_client, normalize_customer_id
 
     client = get_ads_client(config)
