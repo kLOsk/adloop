@@ -9,6 +9,8 @@ the guided error fallback.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from unittest.mock import MagicMock
 
 import pytest
@@ -202,3 +204,30 @@ class TestRefreshErrors:
         with pytest.raises(RuntimeError, match="revoked or expired"):
             _oauth_flow(config)
         assert not token_path.exists()
+
+
+class TestTokenFilePermissions:
+    """The saved token holds a refresh token and the OAuth client secret."""
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+    def test_new_token_file_is_owner_only(self, config, tmp_path, fresh_consent):
+        old_umask = os.umask(0o022)
+        try:
+            _oauth_flow(config)
+        finally:
+            os.umask(old_umask)
+
+        mode = stat.S_IMODE((tmp_path / "token.json").stat().st_mode)
+        assert mode == 0o600
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+    def test_existing_world_readable_token_is_tightened(
+        self, config, tmp_path, fresh_consent
+    ):
+        token_path = tmp_path / "token.json"
+        _write_token(token_path, OLD_SCOPES, expiry=FUTURE_EXPIRY)
+        token_path.chmod(0o644)
+
+        _oauth_flow(config)
+
+        assert stat.S_IMODE(token_path.stat().st_mode) == 0o600

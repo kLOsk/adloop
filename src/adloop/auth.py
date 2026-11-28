@@ -11,6 +11,7 @@ the active provider.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -396,8 +397,16 @@ def _oauth_flow(
         _verify_granted_scopes(creds, scopes)
 
     token_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(token_path, "w") as f:
+    # The token file holds a refresh token and the OAuth client secret: create
+    # it owner-only so a permissive umask does not expose it to other users.
+    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(creds.to_json())
+    try:
+        # os.open's mode applies only to new files; tighten older ones too.
+        token_path.chmod(0o600)
+    except OSError:
+        pass
 
     return creds
 
