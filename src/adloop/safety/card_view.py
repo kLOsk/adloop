@@ -171,6 +171,12 @@ _LINKS = frozenset({"campaign_asset", "ad_group_asset", "customer_asset"})
 _EFFECTS: dict[str, tuple[str, str]] = {
     "create_campaign": _CREATED_PAUSED,
     "create_shopping_campaign": _CREATED_PAUSED,
+    "create_demand_gen_campaign": _CREATED_PAUSED,
+    "create_demand_gen_ad": (
+        "The ad is created paused, and Google reviews it. It serves once you enable it and it is approved.",
+        "Die Anzeige wird pausiert angelegt und von Google geprüft. Sie wird ausgespielt, sobald du sie aktivierst "
+        "und sie freigegeben ist.",
+    ),
     "create_lookalike_list": (
         "Google fills the lookalike segment over one to two days. It cannot be edited later: other seeds, "
         "reach or countries mean a new segment.",
