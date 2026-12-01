@@ -3569,6 +3569,134 @@ def get_audience_targeting(campaign_id: str = "", ad_group_id: str = "", custome
     )
 
 
+@_tool(title="Draft a custom segment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_custom_segment(
+    name: str,
+    urls: _StrList = [],  # noqa: B006
+    keywords: _StrList = [],  # noqa: B006
+    segment_type: str = "AUTO",
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a custom segment from URLs and search terms — returns a PREVIEW.
+
+    A custom segment reaches people who browse sites like the URLs or who
+    search for / are interested in the terms (any of them: members are
+    OR-ed). Custom segments cannot be attached to Search campaigns; in
+    Demand Gen they are used inside an audience (draft_demand_gen_audience). The applied
+    result returns custom_audience_id for draft_demand_gen_audience.
+
+    Args:
+        name: Segment name, unique in the account.
+        urls: Websites the audience browses, e.g. competitor sites.
+        keywords: Terms the audience searches for or is interested in (at
+            most 10 words and 80 characters each).
+        segment_type: AUTO (default; Google decides between interest and
+            search intent) or SEARCH (people who searched the terms on Google).
+        description: Optional description.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.audience_create import draft_custom_segment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        name=name,
+        urls=urls,
+        keywords=keywords,
+        segment_type=segment_type,
+        description=description,
+    )
+
+
+
+@_tool(title="Draft a lookalike list", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_lookalike_list(
+    name: str,
+    seed_user_list_ids: _StrList,
+    expansion_level: str = "BALANCED",
+    country_codes: _StrList = [],  # noqa: B006
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a lookalike segment built from seed user lists — returns a PREVIEW.
+
+    Google finds people similar to the members of the seed lists (from
+    get_audience_lists). Lookalikes only work in Demand Gen, cannot be edited
+    after creation, and stay ineligible while the seeds together have fewer
+    than 100 matched people. The applied result returns user_list_id for
+    draft_demand_gen_audience.
+
+    Args:
+        name: List name, unique in the account.
+        seed_user_list_ids: Numeric ids of the "your data" lists to learn from.
+        expansion_level: NARROW (most similar, smallest reach), BALANCED
+            (default) or BROAD.
+        country_codes: Two-letter country codes where to look for similar
+            people, e.g. ["IT"].
+        description: Optional description.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.audience_create import draft_lookalike_list as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        name=name,
+        seed_user_list_ids=seed_user_list_ids,
+        expansion_level=expansion_level,
+        country_codes=country_codes,
+        description=description,
+    )
+
+
+
+@_tool(title="Draft a Demand Gen audience", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_demand_gen_audience(
+    name: str,
+    custom_audience_ids: _StrList = [],  # noqa: B006
+    user_list_ids: _StrList = [],  # noqa: B006
+    ad_group_id: str = "",
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a reusable audience from custom segments and user lists — returns a PREVIEW.
+
+    Combines custom segments (draft_custom_segment) and "your data" lists,
+    lookalikes included (get_audience_lists, draft_lookalike_list): a person
+    in ANY of them is in the audience. With ad_group_id the audience is also
+    attached to that Demand Gen ad group in the same request, which limits
+    the ad group to these people. For Search campaigns use
+    draft_audience_attachment instead.
+
+    Args:
+        name: Audience name, unique in the account.
+        custom_audience_ids: Custom segment ids.
+        user_list_ids: User list ids (remarketing, customer and lookalike lists).
+        ad_group_id: Optional Demand Gen ad group to attach the audience to.
+        description: Optional description.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.audience_create import draft_demand_gen_audience as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        name=name,
+        custom_audience_ids=custom_audience_ids,
+        user_list_ids=user_list_ids,
+        ad_group_id=ad_group_id,
+        description=description,
+    )
+
+
+
 @_tool(title="Draft audience attachment", annotations=_WRITE, tags={"ads"})
 @_safe
 def draft_audience_attachment(
