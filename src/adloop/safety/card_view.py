@@ -177,6 +177,12 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "Die Anzeige wird pausiert angelegt und von Google geprüft. Sie wird ausgespielt, sobald du sie aktivierst "
         "und sie freigegeben ist.",
     ),
+    "create_lookalike_list": (
+        "Google fills the lookalike segment over one to two days. It cannot be edited later: other seeds, "
+        "reach or countries mean a new segment.",
+        "Google füllt das Lookalike-Segment in ein bis zwei Tagen. Es lässt sich später nicht ändern: andere "
+        "Ausgangslisten, Reichweite oder Länder bedeuten ein neues Segment.",
+    ),
     "create_ad_group": (
         "The ad group is created enabled, but it serves nothing until one of its ads is enabled.",
         "Die Anzeigengruppe wird aktiv angelegt, spielt aber nichts aus, bis eine ihrer Anzeigen aktiviert ist.",
@@ -194,6 +200,10 @@ _EFFECTS: dict[str, tuple[str, str]] = {
     "add_keywords": _KEYWORDS_ENABLED,
     "add_to_negative_keyword_list": _LIST_BLOCKS,
     "create_sitelinks": _ASSETS_REVIEWED,
+    "create_library_image_assets": (
+        "The images go into the asset library only. Nothing serves with them until an ad uses them.",
+        "Die Bilder kommen nur in die Asset-Bibliothek. Nichts wird damit ausgespielt, bis eine Anzeige sie nutzt.",
+    ),
     "create_callouts": _ASSETS_REVIEWED,
     "create_structured_snippets": _ASSETS_REVIEWED,
     "microsoft_add_sitelinks": _EXTENSIONS_REVIEWED,

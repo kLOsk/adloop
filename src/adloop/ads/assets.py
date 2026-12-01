@@ -19,6 +19,7 @@ Based on work by Illia Sapryga (PR #95).
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -151,10 +152,26 @@ def _show_date_errors(label: str, start_date: str, end_date: str) -> list[str]:
     return errors
 
 
-def _past_end_date_warning(label: str, end_date: str) -> list[str]:
-    from datetime import UTC, datetime
+def _end_date_passed(config: AdLoopConfig, customer_id: str, end_date: str) -> bool:
+    """Whether ``end_date`` (YYYY-MM-DD) lies before today on the account's calendar.
 
-    if end_date and _iso_date(end_date) and end_date < datetime.now(UTC).date().isoformat():
+    An account's date is never more than a day away from UTC's, so the account
+    is read only for a date within a day of today: the two cases where the time
+    zone decides.
+    """
+    from datetime import timedelta
+
+    utc_today = datetime.now(UTC).date()
+    if end_date < (utc_today - timedelta(days=1)).isoformat():
+        return True
+    if end_date > utc_today.isoformat():
+        return False
+    return end_date < _account_today(config, customer_id)
+
+
+def _past_end_date_warning(config: AdLoopConfig, customer_id: str, label: str, end_date: str) -> list[str]:
+    """A warning when ``end_date`` has passed on the account's calendar."""
+    if end_date and _iso_date(end_date) and _end_date_passed(config, customer_id, end_date):
         return [f"{label}end_date {end_date} is in the past, so it would never show."]
     return []
 
@@ -291,7 +308,7 @@ def draft_callouts(
     )
     store_plan(plan)
     preview = plan.to_preview()
-    warnings = _past_end_date_warning("", dates["end_date"])
+    warnings = _past_end_date_warning(config, customer_id, "", dates["end_date"])
     if scope == "account":
         warnings.insert(0, _account_scope_warning("callouts"))
     if warnings:
@@ -600,7 +617,7 @@ def update_callout(
         return {"error": f"Callout {asset_id} already has these values; nothing to change"}
     preview = _edit_plan("update_callout", customer_id, asset_id, changed,
                          {key: current[key] for key in changed})
-    preview["warnings"] += _past_end_date_warning("", changed.get("end_date", ""))
+    preview["warnings"] += _past_end_date_warning(config, customer_id, "", changed.get("end_date", ""))
     return preview
 
 
@@ -666,7 +683,7 @@ def update_sitelink(
                     "details": [f"'{changed['final_url']}' is not reachable: {url_errors[changed['final_url']]}"]}
     preview = _edit_plan("update_sitelink", customer_id, asset_id, changed,
                          {k: previous[k] for k in changed})
-    preview["warnings"] += _past_end_date_warning("", changed.get("end_date", ""))
+    preview["warnings"] += _past_end_date_warning(config, customer_id, "", changed.get("end_date", ""))
     return preview
 
 
@@ -1078,6 +1095,34 @@ def _account_settings(config: AdLoopConfig, customer_id: str) -> dict:
     row = rows[0] if rows else {}
     return {"currency_code": str(row.get("customer.currency_code") or ""),
             "time_zone": str(row.get("customer.time_zone") or "")}
+
+
+def _today_in(time_zone: str, now: datetime | None = None) -> str:
+    """Today's date (YYYY-MM-DD) in ``time_zone``, an IANA name such as Europe/Berlin.
+
+    Google Ads reads campaign and asset dates on the account's calendar, so
+    "today" and "in the past" have to be judged there. UTC is a day ahead of
+    an American account every evening and a day behind an Asian one every
+    morning. An empty or unknown name falls back to UTC.
+    """
+    from zoneinfo import ZoneInfo
+
+    zone: tzinfo = UTC
+    if time_zone:
+        try:
+            zone = ZoneInfo(time_zone)
+        except (KeyError, ValueError, OSError):  # unknown name, or no time zone data
+            zone = UTC
+    return (now or datetime.now(UTC)).astimezone(zone).date().isoformat()
+
+
+def _account_today(config: AdLoopConfig, customer_id: str) -> str:
+    """Today's date on the account's calendar; UTC's when the account cannot be read."""
+    try:
+        time_zone = _account_settings(config, customer_id)["time_zone"]
+    except Exception:  # noqa: BLE001 - a date check must not fail the draft
+        time_zone = ""
+    return _today_in(time_zone)
 
 
 def _time_zone_note(time_zone: str) -> str:
@@ -1523,10 +1568,8 @@ def _check_promotion(fields: dict) -> list[str]:
     return errors
 
 
-def _promotion_warnings(fields: dict) -> list[str]:
-    from datetime import UTC, datetime
-
-    if fields["end_date"] and fields["end_date"] < datetime.now(UTC).date().isoformat():
+def _promotion_warnings(config: AdLoopConfig, customer_id: str, fields: dict) -> list[str]:
+    if fields["end_date"] and _end_date_passed(config, customer_id, fields["end_date"]):
         return [f"end_date {fields['end_date']} is in the past, so the promotion would never show."]
     return []
 
@@ -1599,7 +1642,7 @@ def draft_promotion(
     )
     store_plan(plan)
     preview = plan.to_preview()
-    preview["warnings"] = [*warnings, *_promotion_warnings(fields), *url_warnings] + (
+    preview["warnings"] = [*warnings, *_promotion_warnings(config, customer_id, fields), *url_warnings] + (
         [_account_scope_warning("promotions")] if scope == "account" else [])
     if fields["ad_schedule"]:
         preview["warnings"].append(_time_zone_note(_account_settings(config, customer_id)["time_zone"]))
@@ -1723,7 +1766,7 @@ def update_promotion(
     preview = _edit_plan("update_promotion", customer_id, asset_id,
                          {"set": changed, "promotion": merged},
                          {k: current[k] for k in changed}, pinned={k: raw[k] for k in _PROMOTION_FIELDS})
-    preview["warnings"] += warnings + _promotion_warnings(merged)
+    preview["warnings"] += warnings + _promotion_warnings(config, customer_id, merged)
     if "ad_schedule" in changed:
         preview["warnings"].append(
             _time_zone_note(_account_settings(config, customer_id)["time_zone"]) if merged["ad_schedule"]

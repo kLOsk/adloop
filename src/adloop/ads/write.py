@@ -2462,6 +2462,8 @@ def update_campaign(
     keyword_match_type: str = "",
     geo_exclude_ids: list[str] | None = None,
     ad_schedule: list[dict] | None = None,
+    end_date: str | None = None,
+    start_date: str | None = None,
 ) -> dict:
     """Draft an update to an existing campaign — returns preview, does NOT execute.
 
@@ -2475,6 +2477,12 @@ def update_campaign(
     geo_exclude_ids and ad_schedule REPLACE the campaign's exclusions and
     windows: None leaves them unchanged, [] clears them. The preview shows the
     current values, and apply refuses if those changed after the preview.
+    start_date (YYYY-MM-DD, the first day the campaign runs, today or later):
+    None leaves it unchanged. Google refuses it once the campaign has started.
+    end_date (YYYY-MM-DD, the last day the campaign runs): None leaves it
+    unchanged, "" removes it so the campaign runs indefinitely, which needs a
+    double confirmation. Both are days on the account's calendar: "today" is
+    the date in the account time zone, not in UTC.
     """
     from adloop.safety.guards import (
         SafetyViolation,
@@ -2552,6 +2560,20 @@ def update_campaign(
 
         ad_schedule, schedule_errors = _validate_schedule(ad_schedule)
         errors.extend(schedule_errors)
+    # Dates: only the format here. Whether a date is in the past is judged
+    # below on the account's calendar, once the campaign has been read.
+    if end_date is not None or start_date is not None:
+        from adloop.ads.assets import _iso_date
+    if end_date is not None:
+        end_date = str(end_date).strip()
+        if end_date and not _iso_date(end_date):
+            errors.append(f"end_date '{end_date}' must be a date YYYY-MM-DD")
+    if start_date is not None:
+        start_date = str(start_date).strip()
+        if not _iso_date(start_date):
+            errors.append(f"start_date '{start_date}' must be a date YYYY-MM-DD (it cannot be removed)")
+        elif end_date and _iso_date(end_date) and start_date > end_date:
+            errors.append(f"start_date {start_date} is after end_date {end_date}")
     if max_cpc:
         strategy_for_cap = bs or _campaign_bidding_strategy(config, customer_id, campaign_id)
         if strategy_for_cap is None:
@@ -2581,6 +2603,8 @@ def update_campaign(
         keyword_match_type,
         geo_exclude_ids is not None,
         ad_schedule is not None,
+        end_date is not None,
+        start_date is not None,
     ])
     if not has_any_change:
         errors.append("No changes specified — provide at least one parameter to update")
@@ -2663,6 +2687,71 @@ def update_campaign(
             }
             url_example = _example_click_urls(current_urls["final_url"], effective)
 
+    current_start_date = current_end_date = None
+    end_date_removed = False
+    if start_date is not None or end_date is not None:
+        from adloop.ads.assets import _today_in
+
+        stored = _current_campaign_dates(config, customer_id, campaign_id)
+        if stored is None:
+            return {"error": f"Campaign {campaign_id} was not found in this account"}
+        current_start_date, current_end_date = stored["start_date"], stored["end_date"]
+        time_zone = stored["time_zone"]
+        # Google reads both dates on the account's calendar, so "today" is the
+        # account's date. UTC's would refuse today's date every evening in an
+        # American account, and call a campaign that starts tomorrow started.
+        today = _today_in(time_zone)
+        calendar = f"the account time zone{f' ({time_zone})' if time_zone else ''}"
+        start_given, end_given = start_date is not None, end_date is not None
+        if start_date == current_start_date:
+            start_date = None  # already so: nothing to change for this field
+        if end_date == current_end_date:
+            end_date = None
+
+        date_errors: list[str] = []
+        if start_date is not None:
+            if start_date < today:
+                date_errors.append(f"start_date {start_date} is in the past (today is {today} in {calendar})")
+            elif current_start_date and current_start_date <= today:
+                # Google: CANNOT_MODIFY_START_DATE_IF_ALREADY_STARTED.
+                return {
+                    "error": f"Campaign {campaign_id} already started on {current_start_date}; Google does "
+                    "not allow changing the start date of a campaign that has started."
+                }
+            elif not end_given and current_end_date and start_date > current_end_date:
+                date_errors.append(
+                    f"start_date {start_date} is after the campaign's end date {current_end_date}; "
+                    "pass a later end_date in the same call"
+                )
+        if end_date:
+            if end_date < today:
+                date_errors.append(f"end_date {end_date} is in the past (today is {today} in {calendar})")
+            elif not start_given and current_start_date and end_date < current_start_date:
+                date_errors.append(
+                    f"end_date {end_date} is before the campaign's start date {current_start_date}"
+                )
+        if date_errors:
+            return {"error": "Validation failed", "details": date_errors}
+
+        if start_date is not None:
+            warnings.append(
+                f"The campaign can serve from {start_date} (start of that day in {calendar}) "
+                "once it is enabled."
+            )
+        if end_date:
+            warnings.append(
+                f"The campaign stops serving after {end_date} (end of that day in {calendar})."
+            )
+        elif end_date is not None:
+            # Like clearing an ad schedule: the campaign serves where it would
+            # have stopped, so it takes the second confirmation.
+            end_date_removed = True
+            warnings.append(
+                f"Removes the end date (currently {current_end_date}): the campaign runs "
+                "indefinitely. It no longer stops on that day and keeps serving and spending "
+                "until someone pauses it."
+            )
+
     current_match: dict = {}
     broad_on = False
     leaves_smart = bool(bs) and bs not in _SMART_BIDDING_STRATEGIES
@@ -2729,7 +2818,7 @@ def update_campaign(
     # change takes the campaign out of its portfolio. Both need a double
     # confirmation, and apply re-checks the state the preview showed.
     shared: dict = {}
-    requires_double_confirm = targets_need_double_confirm
+    requires_double_confirm = targets_need_double_confirm or end_date_removed
     if daily_budget or bs or max_cpc:
         shared = _budget_and_bidding_context(
             config, customer_id, campaign_id,
@@ -2794,6 +2883,12 @@ def update_campaign(
         if field in url_options:
             changes[f"current_{field}"] = current_urls[field]
             changes[field] = url_options[field]
+    if end_date is not None:
+        changes["current_end_date"] = current_end_date
+        changes["end_date"] = end_date
+    if start_date is not None:
+        changes["current_start_date"] = current_start_date
+        changes["start_date"] = start_date
 
     if keyword_match_type:
         changes["current_keyword_match_type"] = current_match["keyword_match_type"]
@@ -2988,7 +3083,7 @@ def draft_sitelinks(
             field: str(sl.get(field) or "").strip() for field in ("start_date", "end_date")
         }
         errors.extend(_show_date_errors(f"Sitelink {i + 1}: ", **dates))
-        warnings.extend(_past_end_date_warning(f"Sitelink {i + 1}: ", dates["end_date"]))
+        warnings.extend(_past_end_date_warning(config, customer_id, f"Sitelink {i + 1}: ", dates["end_date"]))
 
         validated.append({
             "link_text": link_text,
@@ -4278,6 +4373,26 @@ def _current_location_options(
         "negative_location_option": rows[0].get(
             "campaign.geo_target_type_setting.negative_geo_target_type") or "",
     }
+
+
+def _current_campaign_dates(config: AdLoopConfig, customer_id: str, campaign_id: str) -> dict | None:
+    """The campaign's start and end date (YYYY-MM-DD, "" when unset) and the
+    account's time zone; None when the campaign does not exist."""
+    from adloop.ads.gaql import execute_query
+
+    rows = execute_query(config, customer_id, (
+        "SELECT campaign.start_date_time, campaign.end_date_time, customer.time_zone "
+        f"FROM campaign WHERE campaign.id = {campaign_id}"))
+    if not rows:
+        return None
+    # API v23+ returns "yyyy-MM-dd HH:mm:ss" in the account time zone.
+    return {
+        "start_date": str(rows[0].get("campaign.start_date_time") or "")[:10],
+        "end_date": str(rows[0].get("campaign.end_date_time") or "")[:10],
+        "time_zone": str(rows[0].get("customer.time_zone") or ""),
+    }
+
+
 # Campaign URL options. Validation is deliberately light: the template must
 # insert the landing page somewhere, and custom parameters must fit Google's
 # lengths. The validate_only dry run catches anything else Google rejects.
@@ -5036,8 +5151,14 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         _apply_upload_enhanced_conversions_for_leads,
     )
     from adloop.ads.audiences import apply_audience_criteria as _apply_audience_criteria
+    from adloop.ads.audience_create import (
+        apply_create_custom_segment,
+        apply_create_demand_gen_audience,
+        apply_create_lookalike_list,
+    )
     from adloop.ads.shopping import apply_create_shopping_campaign as _apply_create_shopping_campaign
     from adloop.ads.demand_gen import apply_create_demand_gen_ad, apply_create_demand_gen_campaign
+    from adloop.ads.image_library import apply_create_library_image_assets
     from adloop.ads.pmax import apply_asset_group_assets as _apply_asset_group_assets
     from adloop.ads.pmax import apply_asset_group_signals as _apply_asset_group_signals
     from adloop.ads.pmax import apply_pmax_product_filter as _apply_pmax_product_filter
@@ -5058,6 +5179,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "create_shopping_campaign": _apply_create_shopping_campaign,
         "create_demand_gen_campaign": apply_create_demand_gen_campaign,
         "create_demand_gen_ad": apply_create_demand_gen_ad,
+        "create_library_image_assets": apply_create_library_image_assets,
         "update_asset_group_assets": _apply_asset_group_assets,
         "update_asset_group_signals": _apply_asset_group_signals,
         "update_pmax_product_filter": _apply_pmax_product_filter,
@@ -5075,6 +5197,9 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "detach_shared_set_from_campaigns": _apply_detach_shared_set_from_campaigns,
         "add_demographic_criteria": _apply_add_demographic_criteria,
         "add_audience_criteria": _apply_audience_criteria,
+        "create_custom_segment": apply_create_custom_segment,
+        "create_lookalike_list": apply_create_lookalike_list,
+        "create_demand_gen_audience": apply_create_demand_gen_audience,
         "create_brand_list": _apply_create_brand_list,
         "add_to_brand_list": _apply_add_to_brand_list,
         "remove_from_brand_list": _apply_remove_from_brand_list,
@@ -5477,8 +5602,12 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
     negative_location_option = changes.get("negative_location_option")
     url_fields = [field for field in _URL_OPTION_FIELDS if field in changes]
     keyword_match_type = changes.get("keyword_match_type")
+    end_date = changes.get("end_date")
+    start_date = changes.get("start_date")
     if (
-        bs
+        end_date is not None
+        or start_date
+        or bs
         or search_partners_enabled is not None
         or display_network_enabled is not None
         or changes.get("max_cpc")
@@ -5556,6 +5685,15 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
                 client.enums.CampaignKeywordMatchTypeEnum, keyword_match_type
             )
             field_paths.append("keyword_match_type")
+        if end_date is not None:
+            # "" leaves the field unset; under the mask that clears it, so the
+            # campaign runs indefinitely. 23:59:59 is Google's daily granularity.
+            if end_date:
+                campaign.end_date_time = f"{end_date} 23:59:59"
+            field_paths.append("end_date_time")
+        if start_date:
+            campaign.start_date_time = f"{start_date} 00:00:00"
+            field_paths.append("start_date_time")
 
         if field_paths:
             campaign_op.campaign_operation.update_mask.CopyFrom(
