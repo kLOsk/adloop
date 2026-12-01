@@ -11,7 +11,6 @@ the active provider.
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -338,6 +337,8 @@ def _oauth_flow(
     from google.oauth2.credentials import Credentials as OAuthCredentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
+    from adloop.private_files import restrict_to_owner, write_private_text
+
     token_path = Path(config.google.token_path).expanduser()
     if creds_path is None:
         creds_path = _get_credentials_path(config)
@@ -350,6 +351,9 @@ def _oauth_flow(
     scopes = _requested_scopes(config)
     creds = None
     if token_path.exists():
+        # A token saved by an older version may be readable by other users,
+        # and a valid one is returned below without being saved again.
+        restrict_to_owner(token_path)
         stored_scopes = _stored_token_scopes(token_path)
         if stored_scopes is None or set(scopes) - set(stored_scopes):
             # Token predates newer scopes (or is unreadable). Google
@@ -396,17 +400,8 @@ def _oauth_flow(
         creds = _run_oauth_with_fallback(flow)
         _verify_granted_scopes(creds, scopes)
 
-    token_path.parent.mkdir(parents=True, exist_ok=True)
-    # The token file holds a refresh token and the OAuth client secret: create
-    # it owner-only so a permissive umask does not expose it to other users.
-    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(creds.to_json())
-    try:
-        # os.open's mode applies only to new files; tighten older ones too.
-        token_path.chmod(0o600)
-    except OSError:
-        pass
+    # The token file holds a refresh token and the OAuth client secret.
+    write_private_text(token_path, creds.to_json())
 
     return creds
 

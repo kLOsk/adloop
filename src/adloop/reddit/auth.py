@@ -264,13 +264,9 @@ def load_token_file(path: Path) -> dict:
 
 
 def save_token_file(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(payload, f, indent=2)
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    from adloop.private_files import write_private_json
+
+    write_private_json(path, payload, indent=2)
 
 
 class LocalRedditCredentials(RedditCredentials):

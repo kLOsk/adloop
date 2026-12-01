@@ -221,13 +221,31 @@ class TestTokenFilePermissions:
         assert mode == 0o600
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
-    def test_existing_world_readable_token_is_tightened(
+    def test_replacing_a_world_readable_token_leaves_it_owner_only(
         self, config, tmp_path, fresh_consent
     ):
+        # Old scopes: the stored token is discarded and a new one is saved.
         token_path = tmp_path / "token.json"
         _write_token(token_path, OLD_SCOPES, expiry=FUTURE_EXPIRY)
         token_path.chmod(0o644)
 
         _oauth_flow(config)
 
+        assert stat.S_IMODE(token_path.stat().st_mode) == 0o600
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+    def test_a_valid_world_readable_token_is_tightened_without_a_new_save(
+        self, config, tmp_path, fresh_consent
+    ):
+        # A valid token is returned as it is, so nothing saves the file
+        # again: the mode has to be tightened when it is read.
+        token_path = tmp_path / "token.json"
+        _write_token(token_path, list(_ALL_SCOPES), expiry=FUTURE_EXPIRY)
+        token_path.chmod(0o644)
+        before = token_path.read_text()
+
+        result = _oauth_flow(config)
+
+        assert result is not fresh_consent and result.valid
+        assert token_path.read_text() == before
         assert stat.S_IMODE(token_path.stat().st_mode) == 0o600

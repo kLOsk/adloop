@@ -19,7 +19,6 @@ client flows.
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 from pathlib import Path
@@ -197,23 +196,10 @@ class FileMicrosoftCredentials(MicrosoftCredentials):
 
 
 def write_token_file(path: Path, data: dict) -> None:
-    """Write the token file with owner-only permissions.
+    """Write the token file with owner-only permissions, in one step."""
+    from adloop.private_files import write_private_json
 
-    The temporary file gets a fresh random name and is opened with O_EXCL, so
-    a file or symlink planted at that name is never written through.
-    """
-    import secrets
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(data, handle)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    write_private_json(path, data)
 
 
 def _token_path(config: AdLoopConfig) -> Path:
