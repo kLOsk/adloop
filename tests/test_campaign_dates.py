@@ -220,3 +220,160 @@ def test_start_date_of_a_started_campaign_is_refused(config, monkeypatch):
     _current_start(monkeypatch, f"{PAST} 10:00:00")
 
     assert "already started" in _update(config, start_date=TODAY)["error"]
+
+
+# ---------------------------------------------------------------------------
+# The account's calendar, the stored dates, and the second confirmation
+# ---------------------------------------------------------------------------
+
+
+def _campaign(monkeypatch, *, start="", end="", time_zone="America/Los_Angeles", today="2026-12-01"):
+    """A campaign with these stored dates, in an account where it is ``today``."""
+    zones: list[str] = []
+
+    def execute_query(_config, _cid, _query):
+        return [{
+            "campaign.start_date_time": f"{start} 00:00:00" if start else "",
+            "campaign.end_date_time": f"{end} 23:59:59" if end else "",
+            "customer.time_zone": time_zone,
+        }]
+
+    def today_in(zone, now=None):
+        zones.append(zone)
+        return today
+
+    monkeypatch.setattr("adloop.ads.gaql.execute_query", execute_query)
+    monkeypatch.setattr("adloop.ads.assets._today_in", today_in)
+    return zones
+
+
+class TestAccountCalendar:
+    """It is 1 December in the account. In UTC it may already be the 2nd."""
+
+    def test_one_read_fetches_both_dates_and_the_time_zone(self, config, monkeypatch):
+        queries = _current(monkeypatch)
+
+        _update(config, end_date=FUTURE, start_date=FUTURE)
+
+        assert len(queries) == 1
+        for field in ("campaign.start_date_time", "campaign.end_date_time", "customer.time_zone"):
+            assert field in queries[0]
+
+    def test_today_is_the_accounts_date(self, config, monkeypatch):
+        zones = _campaign(monkeypatch, start="2026-12-10")
+
+        result = _update(config, start_date="2026-12-01")
+
+        assert result["changes"]["start_date"] == "2026-12-01"
+        assert zones == ["America/Los_Angeles"]
+        assert "America/Los_Angeles" in result["warnings"][0]
+
+    def test_an_end_date_of_today_is_not_in_the_past(self, config, monkeypatch):
+        _campaign(monkeypatch)
+
+        assert _update(config, end_date="2026-12-01")["changes"]["end_date"] == "2026-12-01"
+
+    def test_a_campaign_that_starts_tomorrow_has_not_started(self, config, monkeypatch):
+        _campaign(monkeypatch, start="2026-12-02")
+
+        assert _update(config, start_date="2026-12-01")["changes"]["start_date"] == "2026-12-01"
+
+    def test_yesterday_in_the_account_is_refused_with_the_accounts_date(self, config, monkeypatch):
+        _campaign(monkeypatch)
+
+        details = _update(config, end_date="2026-11-30")["details"]
+
+        assert "today is 2026-12-01 in the account time zone (America/Los_Angeles)" in details[0]
+
+    def test_a_start_after_the_stored_end_date_is_refused(self, config, monkeypatch):
+        _campaign(monkeypatch, start="2026-12-10", end="2026-12-20")
+
+        assert "after the campaign's end date 2026-12-20" in _update(config, start_date="2026-12-25")["details"][0]
+
+    def test_both_dates_in_one_call_move_the_whole_period(self, config, monkeypatch):
+        _campaign(monkeypatch, start="2026-12-10", end="2026-12-20")
+
+        result = _update(config, start_date="2026-12-25", end_date="2026-12-31")
+
+        assert result["changes"]["start_date"] == "2026-12-25"
+        assert result["changes"]["end_date"] == "2026-12-31"
+
+    def test_an_end_before_the_stored_start_date_is_refused(self, config, monkeypatch):
+        _campaign(monkeypatch, start="2026-12-10")
+
+        assert "before the campaign's start date 2026-12-10" in _update(config, end_date="2026-12-05")["details"][0]
+
+
+class TestRemovingTheEndDateNeedsASecondConfirmation:
+    def test_removing_asks_twice(self, config, monkeypatch):
+        _campaign(monkeypatch, end="2026-12-20")
+
+        result = _update(config, end_date="")
+
+        assert result["requires_double_confirm"] is True
+        assert "keeps serving and spending" in result["warnings"][0]
+
+    def test_setting_or_moving_asks_once(self, config, monkeypatch):
+        _campaign(monkeypatch, end="2026-12-20")
+
+        assert _update(config, end_date="2027-01-31")["requires_double_confirm"] is False
+
+    def test_removing_together_with_a_new_start_still_asks_twice(self, config, monkeypatch):
+        _campaign(monkeypatch, start="2026-12-10", end="2026-12-20")
+
+        assert _update(config, end_date="", start_date="2026-12-05")["requires_double_confirm"] is True
+
+
+class TestTodayIn:
+    """01:00 UTC on 2 December: still the 1st in America, already the 2nd in Europe."""
+
+    NOW = datetime(2026, 12, 2, 1, 0, tzinfo=UTC)
+
+    @pytest.mark.parametrize(("zone", "expected"), [
+        ("America/Los_Angeles", "2026-12-01"),
+        ("America/New_York", "2026-12-01"),
+        ("Europe/Berlin", "2026-12-02"),
+        ("Asia/Tokyo", "2026-12-02"),
+        ("", "2026-12-02"),
+        ("Not/A_Zone", "2026-12-02"),
+    ])
+    def test_the_date_follows_the_zone_and_falls_back_to_utc(self, zone, expected):
+        from adloop.ads.assets import _today_in
+
+        assert _today_in(zone, self.NOW) == expected
+
+    def test_an_account_that_cannot_be_read_uses_utc(self, config, monkeypatch):
+        from adloop.ads import assets
+
+        def boom(*_args):
+            raise RuntimeError("no access")
+
+        monkeypatch.setattr("adloop.ads.gaql.execute_query", boom)
+
+        assert assets._account_today(config, "1234567890") == datetime.now(UTC).date().isoformat()
+
+    def test_asset_end_dates_are_judged_on_the_accounts_calendar(self, config, monkeypatch):
+        """Yesterday in UTC is still today in an account west of it, and the other way round."""
+        from adloop.ads import assets
+
+        utc_today = datetime.now(UTC).date()
+        yesterday = (utc_today - timedelta(days=1)).isoformat()
+        tomorrow = (utc_today + timedelta(days=1)).isoformat()
+
+        monkeypatch.setattr(assets, "_account_today", lambda *_: yesterday)
+        assert assets._past_end_date_warning(config, "1", "", yesterday) == []
+
+        monkeypatch.setattr(assets, "_account_today", lambda *_: tomorrow)
+        assert "in the past" in assets._past_end_date_warning(config, "1", "", utc_today.isoformat())[0]
+
+    def test_the_account_is_read_only_when_the_time_zone_decides(self, config, monkeypatch):
+        from adloop.ads import assets
+
+        def unexpected(*_args):
+            raise AssertionError("the account was read for a date that needs no time zone")
+
+        monkeypatch.setattr(assets, "_account_today", unexpected)
+        utc_today = datetime.now(UTC).date()
+
+        assert assets._end_date_passed(config, "1", (utc_today - timedelta(days=2)).isoformat()) is True
+        assert assets._end_date_passed(config, "1", (utc_today + timedelta(days=1)).isoformat()) is False

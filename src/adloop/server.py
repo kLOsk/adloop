@@ -4198,11 +4198,15 @@ def update_campaign(
         end_date: Last day the campaign runs, YYYY-MM-DD (it serves until the
             end of that day in the account time zone); must not be in the past.
             Omitted leaves it unchanged; "" removes it, so the campaign runs
-            indefinitely. The preview shows the current one (current_end_date).
+            indefinitely, which needs a double confirmation. The preview shows
+            the current one (current_end_date).
         start_date: First day the campaign runs, YYYY-MM-DD in the account
             time zone: today or later, e.g. to bring a scheduled start forward
             to today. Omitted leaves it unchanged; it cannot be removed, and
             Google refuses a change once the campaign has started serving.
+            "Today" and "in the past" mean the date in the account time zone
+            for both dates. A start after the campaign's end date, or an end
+            before its start date, is refused.
     """
     from adloop.ads.write import update_campaign as _impl
 
