@@ -6,7 +6,7 @@
 
 **The Google Ads MCP server for Claude, ChatGPT and Cursor.**
 
-Plus Reddit Ads, GA4 and your tracking code, with a preview before every change.
+Plus Microsoft Advertising, Reddit Ads, GA4 and your tracking code, with a preview before every change.
 
 [![PyPI](https://img.shields.io/pypi/v/adloop.svg)](https://pypi.org/project/adloop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -17,7 +17,7 @@ Plus Reddit Ads, GA4 and your tracking code, with a preview before every change.
 [![GitHub stars](https://img.shields.io/github/stars/kLOsk/adloop?style=social)](https://github.com/kLOsk/adloop)
 [![Smithery](https://img.shields.io/badge/Smithery-adloop-FF5601.svg)](https://smithery.ai/servers/adloop/adloop)
 
-An MCP server that gives your AI assistant read + write access to Google Ads, Reddit Ads and GA4 — with safety guardrails that prevent accidental spend.
+An MCP server that gives your AI assistant read + write access to Google Ads, Microsoft Advertising, Reddit Ads and GA4, with safety guardrails that prevent accidental spend.
 
 **[☁️ Skip the setup — use AdLoop Cloud (free plan, no card)](https://getadloop.com)** &nbsp;·&nbsp; or self-host: `pip install adloop`
 
@@ -27,6 +27,8 @@ An MCP server that gives your AI assistant read + write access to Google Ads, Re
 > **[AdLoop Cloud](https://getadloop.com) is the hosted version of this project, with a free plan that needs no credit card.** Connect Google in two clicks and use the full toolset from claude.ai, ChatGPT, Claude Code, Cursor, or Gemini. No Google Cloud project, no API access application, no OAuth verification wait. EU-hosted, GDPR-first, DPA included.
 
 > 📚 **Documentation: [docs.getadloop.com](https://docs.getadloop.com)** — setup guides per AI client, toolsets, the safety model, and troubleshooting for both editions.
+
+> 📖 **New to MCP, or comparing this with Google's own server?** [Google Ads MCP, explained](https://getadloop.com/google-ads-mcp) covers what a Google Ads MCP server does, how Google's official one differs, and how to connect Claude or ChatGPT.
 
 ---
 
