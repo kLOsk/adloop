@@ -2216,6 +2216,10 @@ def draft_campaign(
     url_custom_parameters: list[dict] | None = None,
     geo_exclude_ids: list[str] | None = None,
     ad_schedule: list[dict] | None = None,
+    start_date: str = "",
+    end_date: str = "",
+    channels: list[str] | None = None,
+    optimized_targeting: bool = False,
 ) -> dict:
     """Draft a full campaign structure — returns preview, does NOT execute.
 
@@ -2241,6 +2245,26 @@ def draft_campaign(
         double confirmation: the campaign is created PAUSED, so nothing stops
         serving.
     """
+    if channel_type.upper() == "DEMAND_GEN":
+        # A different structure (targeting on the ad group, no keywords).
+        from adloop.ads.demand_gen import draft_demand_gen_campaign
+
+        return draft_demand_gen_campaign(
+            config,
+            customer_id=customer_id,
+            campaign_name=campaign_name,
+            daily_budget=daily_budget,
+            bidding_strategy=bidding_strategy,
+            target_cpa=target_cpa,
+            max_cpc=max_cpc,
+            start_date=start_date,
+            end_date=end_date,
+            ad_group_name=ad_group_name,
+            geo_target_ids=geo_target_ids,
+            language_ids=language_ids,
+            channels=channels,
+            optimized_targeting=optimized_targeting,
+        )
     from adloop.ads.assets import _account_settings, _time_zone_note, _validate_schedule
     from adloop.safety.guards import (
         SafetyViolation,
@@ -4163,7 +4187,7 @@ _VALID_BIDDING_STRATEGIES = {
     "MANUAL_CPC",
 }
 
-_VALID_CHANNEL_TYPES = {"SEARCH", "DISPLAY", "SHOPPING", "VIDEO", "PERFORMANCE_MAX"}
+_VALID_CHANNEL_TYPES = {"SEARCH", "DISPLAY", "SHOPPING", "VIDEO", "PERFORMANCE_MAX", "DEMAND_GEN"}
 
 # Google retired manual language targeting for Search campaigns in late
 # September 2026 (https://developers.google.com/google-ads/api/docs/deprecations,
@@ -5013,6 +5037,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     )
     from adloop.ads.audiences import apply_audience_criteria as _apply_audience_criteria
     from adloop.ads.shopping import apply_create_shopping_campaign as _apply_create_shopping_campaign
+    from adloop.ads.demand_gen import apply_create_demand_gen_ad, apply_create_demand_gen_campaign
     from adloop.ads.pmax import apply_asset_group_assets as _apply_asset_group_assets
     from adloop.ads.pmax import apply_asset_group_signals as _apply_asset_group_signals
     from adloop.ads.pmax import apply_pmax_product_filter as _apply_pmax_product_filter
@@ -5031,6 +5056,8 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     dispatch = {
         "create_campaign": _apply_create_campaign,
         "create_shopping_campaign": _apply_create_shopping_campaign,
+        "create_demand_gen_campaign": apply_create_demand_gen_campaign,
+        "create_demand_gen_ad": apply_create_demand_gen_ad,
         "update_asset_group_assets": _apply_asset_group_assets,
         "update_asset_group_signals": _apply_asset_group_signals,
         "update_pmax_product_filter": _apply_pmax_product_filter,

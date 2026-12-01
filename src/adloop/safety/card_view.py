@@ -171,6 +171,12 @@ _LINKS = frozenset({"campaign_asset", "ad_group_asset", "customer_asset"})
 _EFFECTS: dict[str, tuple[str, str]] = {
     "create_campaign": _CREATED_PAUSED,
     "create_shopping_campaign": _CREATED_PAUSED,
+    "create_demand_gen_campaign": _CREATED_PAUSED,
+    "create_demand_gen_ad": (
+        "The ad is created paused, and Google reviews it. It serves once you enable it and it is approved.",
+        "Die Anzeige wird pausiert angelegt und von Google geprüft. Sie wird ausgespielt, sobald du sie aktivierst "
+        "und sie freigegeben ist.",
+    ),
     "create_ad_group": (
         "The ad group is created enabled, but it serves nothing until one of its ads is enabled.",
         "Die Anzeigengruppe wird aktiv angelegt, spielt aber nichts aus, bis eine ihrer Anzeigen aktiviert ist.",
