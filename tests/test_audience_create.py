@@ -36,7 +36,8 @@ _LISTS = [
 _CUSTOM = [{"custom_audience.id": 21, "custom_audience.name": "Competitor searchers", "custom_audience.type": "SEARCH"}]
 
 
-def _gaql(channel="DEMAND_GEN", grouped=True, ad_groups=True, has_audience=False):
+def _gaql(channel="DEMAND_GEN", grouped=True, ad_groups=True, has_audience=False, campaign_status="PAUSED",
+          ad_group_status="ENABLED"):
     def fake(config, customer_id, query):
         if "FROM ad_group_criterion" in query:
             return [{"ad_group_criterion.criterion_id": 3}] if has_audience else []
@@ -50,6 +51,7 @@ def _gaql(channel="DEMAND_GEN", grouped=True, ad_groups=True, has_audience=False
             return [{"audience.id": 41, "audience.name": "Existing mix"}]
         if "FROM ad_group" in query:
             return [{"ad_group.id": 7, "ad_group.name": "DG prospects", "ad_group.audience_setting.use_audience_grouped": grouped,
+                     "ad_group.status": ad_group_status, "campaign.status": campaign_status,
                      "campaign.id": 5, "campaign.name": "DG IT", "campaign.advertising_channel_type": channel}] if ad_groups else []
         raise AssertionError(query)
 
@@ -145,6 +147,33 @@ class TestAudienceDraft:
         assert changes["segment_logic"] == "OR"
         assert [s["kind"] for s in changes["segments"]] == ["custom_audience", "user_list"]
         assert changes["ad_group"]["ad_group_id"] == "7"
+
+    def test_attaching_to_a_running_ad_group_needs_a_second_confirmation(self, tmp_path):
+        kwargs = dict(customer_id="1", name="Mix", user_list_ids=["11"])
+        with _gaql(campaign_status="ENABLED"):
+            running = audience_create.draft_demand_gen_audience(_config(tmp_path), ad_group_id="7", **kwargs)
+        assert running["requires_double_confirm"] is True
+        assert "Narrows delivery" in running["warnings"][0] and "DG prospects" in running["warnings"][0]
+
+        # Nothing is serving yet, or nothing is attached: one confirmation.
+        with _gaql(campaign_status="PAUSED"):
+            paused = audience_create.draft_demand_gen_audience(_config(tmp_path), ad_group_id="7", **kwargs)
+        with _gaql(campaign_status="ENABLED", ad_group_status="PAUSED"):
+            group_paused = audience_create.draft_demand_gen_audience(_config(tmp_path), ad_group_id="7", **kwargs)
+        with _gaql(campaign_status="ENABLED"):
+            unattached = audience_create.draft_demand_gen_audience(_config(tmp_path), **kwargs)
+        for preview in (paused, group_paused, unattached):
+            assert preview["requires_double_confirm"] is False
+            assert not any("Narrows delivery" in w for w in preview["warnings"])
+
+    def test_the_card_says_what_applying_does(self):
+        from adloop.safety.card_view import _effect
+
+        attached = _effect("create_demand_gen_audience", "audience", {"ad_group": {"ad_group_id": "7"}})
+        unattached = _effect("create_demand_gen_audience", "audience", {"ad_group": None})
+        assert "only reach people in this audience" in attached[0] and "nur noch Personen" in attached[1]
+        assert "only created" in unattached[0]
+        assert "only created" in _effect("create_custom_segment", "custom_audience", {})[0]
 
     def test_unknown_ids_and_names_are_refused(self, tmp_path):
         with _gaql():

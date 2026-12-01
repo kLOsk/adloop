@@ -40,12 +40,13 @@ GENERATED_MEDIA = {
 # Google's Demand Gen image ad limits (Help Center "Demand Gen asset specs").
 _MAX_HEADLINE, _MAX_DESCRIPTION, _MAX_BUSINESS_NAME = 40, 90, 25
 _MAX_TEXTS, _MAX_LOGOS, _MAX_MARKETING_IMAGES = 5, 5, 20
-# name -> (ad field, width / height); Google accepts ±1%.
+# name -> (ad field, width / height, how the ratio is written); Google accepts ±1%.
 _IMAGE_SLOTS = {
-    "marketing_image_asset_ids": ("marketing_images", 1.91),
-    "square_image_asset_ids": ("square_marketing_images", 1.0),
-    "portrait_image_asset_ids": ("portrait_marketing_images", 0.8),
-    "logo_asset_ids": ("logo_images", 1.0),
+    "marketing_image_asset_ids": ("marketing_images", 1.91, "1.91:1"),
+    "square_image_asset_ids": ("square_marketing_images", 1.0, "1:1"),
+    "portrait_image_asset_ids": ("portrait_marketing_images", 0.8, "4:5"),
+    "tall_portrait_image_asset_ids": ("tall_portrait_marketing_images", 9 / 16, "9:16"),
+    "logo_asset_ids": ("logo_images", 1.0, "1:1"),
 }
 
 
@@ -132,8 +133,9 @@ def draft_demand_gen_campaign(
             f"{daily_budget:g} may keep the campaign in learning."
         )
     warnings.append(
-        "The campaign is created PAUSED and cannot serve until the ad group has an audience "
-        "(draft_demand_gen_audience) and an ad (draft_demand_gen_ad)."
+        "The campaign is created PAUSED and needs an ad (draft_demand_gen_ad) before it can serve. "
+        "Attach an audience (draft_demand_gen_audience) before enabling it: without one, expect the "
+        "ad group to reach everyone in its locations and languages."
     )
 
     plan = ChangePlan(
@@ -283,6 +285,18 @@ def apply_create_demand_gen_campaign(client: object, cid: str, changes: dict) ->
 # ---------------------------------------------------------------------------
 
 
+def _ad_group_channel(config: AdLoopConfig, customer_id: str, ad_group_id: str) -> str | None:
+    """The channel type of the ad group's campaign, or None when the ad group is unknown."""
+    from adloop.ads.gaql import execute_query
+
+    rows = execute_query(
+        config,
+        customer_id,
+        f"SELECT ad_group.id, campaign.advertising_channel_type FROM ad_group WHERE ad_group.id = {ad_group_id}",
+    )
+    return str(rows[0].get("campaign.advertising_channel_type") or "") if rows else None
+
+
 def _library_images(config: AdLoopConfig, customer_id: str, asset_ids: list[str]) -> dict[str, dict]:
     """Image assets of the account by id: ``{id: {"width", "height"}}``."""
     from adloop.ads.gaql import execute_query
@@ -320,6 +334,7 @@ def draft_demand_gen_ad(
     ad_name: str = "",
     generated_videos: bool = False,
     animated_images: bool = False,
+    tall_portrait_image_asset_ids: list[str] | None = None,
 ) -> dict:
     """Draft a Demand Gen multi-asset image ad (created PAUSED) — returns a preview."""
     from adloop.ads.write import _counted_length, _validate_urls
@@ -361,6 +376,7 @@ def draft_demand_gen_ad(
         "marketing_image_asset_ids": _ids(marketing_image_asset_ids),
         "square_image_asset_ids": _ids(square_image_asset_ids),
         "portrait_image_asset_ids": _ids(portrait_image_asset_ids),
+        "tall_portrait_image_asset_ids": _ids(tall_portrait_image_asset_ids),
         "logo_asset_ids": _ids(logo_asset_ids),
     }
     all_ids = [i for ids in images.values() for i in ids]
@@ -379,9 +395,21 @@ def draft_demand_gen_ad(
     if errors:
         return {"error": "Validation failed", "details": errors}
 
+    channel = _ad_group_channel(config, customer_id, ad_group_id)
+    if channel is None:
+        return {"error": "Validation failed", "details": [f"ad group {ad_group_id} was not found in this account"]}
+    if channel != "DEMAND_GEN":
+        return {
+            "error": "Validation failed",
+            "details": [
+                f"ad group {ad_group_id} is in a {channel} campaign; this ad only runs in a Demand Gen ad group "
+                "(create one with draft_campaign(channel_type=\"DEMAND_GEN\"))"
+            ],
+        }
+
     known = _library_images(config, customer_id, all_ids)
     for name, ids in images.items():
-        ratio = _IMAGE_SLOTS[name][1]
+        _field, ratio, ratio_label = _IMAGE_SLOTS[name]
         for asset_id in ids:
             image = known.get(asset_id)
             if image is None:
@@ -389,7 +417,7 @@ def draft_demand_gen_ad(
             elif not image["height"] or abs(image["width"] / image["height"] / ratio - 1) > 0.01:
                 errors.append(
                     f"{name}: asset {asset_id} is {image['width']}x{image['height']}, "
-                    f"this slot needs a {ratio:g}:1 image"
+                    f"this slot needs a {ratio_label} image"
                 )
     url_check, url_warnings = _validate_urls([final_url])
     if url_check.get(final_url):
@@ -452,7 +480,7 @@ def apply_create_demand_gen_ad(client: object, cid: str, changes: dict) -> dict:
     info.business_name = changes["business_name"]
     if changes.get("call_to_action"):
         info.call_to_action_text = changes["call_to_action"]
-    for name, (field, _ratio) in _IMAGE_SLOTS.items():
+    for name, (field, _ratio, _label) in _IMAGE_SLOTS.items():
         for asset_id in changes.get(name) or []:
             image = client.get_type("AdImageAsset")
             image.asset = service.asset_path(cid, asset_id)

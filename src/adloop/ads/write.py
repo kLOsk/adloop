@@ -2245,9 +2245,43 @@ def draft_campaign(
         double confirmation: the campaign is created PAUSED, so nothing stops
         serving.
     """
-    if channel_type.upper() == "DEMAND_GEN":
+    if (channel_type or "").strip().upper() == "DEMAND_GEN":
         # A different structure (targeting on the ad group, no keywords).
         from adloop.ads.demand_gen import draft_demand_gen_campaign
+        from adloop.safety.guards import SafetyViolation, check_blocked_operation
+
+        try:
+            # Blocking campaign creation covers every campaign this tool creates.
+            check_blocked_operation("create_campaign", config.safety)
+        except SafetyViolation as e:
+            return {"error": str(e)}
+        # An argument that is dropped silently leaves a campaign that differs
+        # from what was asked for (no exclusions, no schedule), so refuse it.
+        search_only = {
+            "keywords": keywords,
+            "geo_exclude_ids": geo_exclude_ids,
+            "ad_schedule": ad_schedule,
+            "target_roas": target_roas,
+            "search_partners_enabled": search_partners_enabled,
+            "display_network_enabled": display_network_enabled,
+            "display_expansion_enabled": display_expansion_enabled,
+            "location_option": location_option,
+            "negative_location_option": negative_location_option,
+            "tracking_url_template": tracking_url_template,
+            "final_url_suffix": final_url_suffix,
+            "url_custom_parameters": url_custom_parameters,
+        }
+        passed = [name for name, value in search_only.items() if value]
+        if passed:
+            return {
+                "error": "Validation failed",
+                "details": [
+                    f"{', '.join(passed)}: not supported when creating a Demand Gen campaign, and "
+                    "dropping them would create a campaign that differs from what was asked for. "
+                    "Leave them out. Demand Gen has no keywords; exclusions, schedules and URL "
+                    "options are set in Google Ads after the campaign exists."
+                ],
+            }
 
         return draft_demand_gen_campaign(
             config,
@@ -2277,6 +2311,29 @@ def draft_campaign(
         check_blocked_operation("create_campaign", config.safety)
     except SafetyViolation as e:
         return {"error": str(e)}
+
+    demand_gen_only = [
+        name
+        for name, value in (
+            ("start_date", start_date),
+            ("end_date", end_date),
+            ("channels", channels),
+            ("optimized_targeting", optimized_targeting),
+        )
+        if value
+    ]
+    if demand_gen_only:
+        # Dropped silently, an end date would leave a campaign that never stops.
+        details = [
+            f"{', '.join(demand_gen_only)}: only set at creation for channel_type=\"DEMAND_GEN\"; "
+            "this campaign would be created without them."
+        ]
+        if "start_date" in demand_gen_only or "end_date" in demand_gen_only:
+            details.append(
+                "For dates on a Search campaign: create it (it starts PAUSED), then set them with "
+                "update_campaign(start_date=..., end_date=...)."
+            )
+        return {"error": "Validation failed", "details": details}
 
     normalized_display_network_enabled, alias_errors = _normalize_display_network_setting(
         display_network_enabled,

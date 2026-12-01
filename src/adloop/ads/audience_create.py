@@ -346,12 +346,13 @@ def draft_demand_gen_audience(
         errors.append(f"user lists {', '.join(missing)} are not lists of this account (see get_audience_lists)")
 
     ad_group = None
+    serving = False
     if ad_group_id:
         rows = execute_query(
             config,
             customer_id,
-            "SELECT ad_group.id, ad_group.name, ad_group.audience_setting.use_audience_grouped, "
-            "campaign.id, campaign.name, campaign.advertising_channel_type "
+            "SELECT ad_group.id, ad_group.name, ad_group.status, ad_group.audience_setting.use_audience_grouped, "
+            "campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type "
             f"FROM ad_group WHERE ad_group.id = {ad_group_id}",
         )
         if not rows:
@@ -360,6 +361,7 @@ def draft_demand_gen_audience(
             row = rows[0]
             ad_group = {"ad_group_id": ad_group_id, "name": row.get("ad_group.name"),
                         "campaign_id": str(row.get("campaign.id")), "campaign_name": row.get("campaign.name")}
+            serving = row.get("campaign.status") == "ENABLED" and row.get("ad_group.status") == "ENABLED"
             if row.get("campaign.advertising_channel_type") != "DEMAND_GEN":
                 errors.append(
                     f"ad group '{ad_group['name']}' is in a {row.get('campaign.advertising_channel_type')} campaign; "
@@ -393,6 +395,13 @@ def draft_demand_gen_audience(
     closed = [user_lists[i]["name"] for i in list_ids if user_lists[i].get("membership_status") == "CLOSED"]
     if closed:
         warnings.append("Closed lists no longer add members: " + ", ".join(closed))
+    if ad_group and serving:
+        # Same rule as targeting mode in draft_audience_attachment: reach on
+        # something that is running shrinks, so it is confirmed twice.
+        warnings.append(
+            f"Narrows delivery: ad group '{ad_group['name']}' is running, and from now on its ads only reach "
+            "people in this audience. Impressions and clicks usually drop."
+        )
     warnings.append(
         "The audience reaches people in ANY of its segments (one segment dimension, OR). "
         + ("Attached to the ad group, the ads only reach this audience." if ad_group else
@@ -404,6 +413,7 @@ def draft_demand_gen_audience(
         entity_type="audience",
         entity_id=ad_group_id,
         customer_id=customer_id,
+        requires_double_confirm=bool(ad_group and serving),
         changes={
             "name": name,
             "description": (description or "").strip() or None,

@@ -186,10 +186,11 @@ _LIBRARY = {
     "12": {"width": 1200, "height": 1200},
     "13": {"width": 960, "height": 1200},
     "14": {"width": 512, "height": 512},
+    "15": {"width": 1080, "height": 1920},
 }
 
 
-def _ad(tmp_path, url_error=None, **overrides):
+def _ad(tmp_path, url_error=None, channel="DEMAND_GEN", **overrides):
     kwargs = dict(
         customer_id="1234567890", ad_group_id="555", final_url="https://example.com/",
         headlines=["Headline one"], descriptions=["A description"], business_name="Example Co",
@@ -197,9 +198,9 @@ def _ad(tmp_path, url_error=None, **overrides):
         logo_asset_ids=["14"], call_to_action="Learn more",
     )
     kwargs.update(overrides)
-    with patch.object(demand_gen, "_library_images", return_value=_LIBRARY), patch(
-        "adloop.ads.write._validate_urls", return_value=({kwargs["final_url"]: url_error}, {})
-    ):
+    with patch.object(demand_gen, "_library_images", return_value=_LIBRARY), patch.object(
+        demand_gen, "_ad_group_channel", return_value=channel
+    ), patch("adloop.ads.write._validate_urls", return_value=({kwargs["final_url"]: url_error}, {})):
         return demand_gen.draft_demand_gen_ad(_config(tmp_path), **kwargs)
 
 
@@ -231,6 +232,19 @@ class TestAdDraft:
         assert "asset 12 is 1200x1200, this slot needs a 1.91:1 image" in details
         assert "asset 99 is not an image asset of this account" in details
 
+    def test_tall_portrait_images_have_their_own_slot(self, tmp_path):
+        preview = _ad(tmp_path, tall_portrait_image_asset_ids=["15"])
+        assert preview["changes"]["tall_portrait_image_asset_ids"] == ["15"]
+        wrong = _ad(tmp_path, tall_portrait_image_asset_ids=["13"], portrait_image_asset_ids=["15"])
+        details = " ".join(wrong["details"])
+        assert "asset 13 is 960x1200, this slot needs a 9:16 image" in details
+        assert "asset 15 is 1080x1920, this slot needs a 4:5 image" in details
+
+    def test_the_ad_group_must_be_in_a_demand_gen_campaign(self, tmp_path):
+        search = _ad(tmp_path, channel="SEARCH")
+        assert "is in a SEARCH campaign" in search["details"][0]
+        assert "was not found" in _ad(tmp_path, channel=None)["details"][0]
+
     def test_unreachable_final_url_is_refused(self, tmp_path):
         assert "final_url: HTTP 404" in _ad(tmp_path, url_error="HTTP 404")["details"][0]
 
@@ -255,6 +269,65 @@ def test_ad_mutate_builds_a_paused_multi_asset_ad():
     assert [i.asset for i in info.square_marketing_images] == ["customers/1234567890/assets/12"]
     assert [i.asset for i in info.portrait_marketing_images] == ["customers/1234567890/assets/13"]
     assert [i.asset for i in info.logo_images] == ["customers/1234567890/assets/14"]
+    assert not info.tall_portrait_marketing_images
+
+
+def test_ad_mutate_sends_tall_portrait_images():
+    client = _FakeClient()
+    demand_gen.apply_create_demand_gen_ad(client, "1234567890", {
+        "ad_group_id": "555", "final_url": "https://example.com/", "headlines": ["H"], "descriptions": ["D"],
+        "business_name": "Example Co", "square_image_asset_ids": ["12"], "tall_portrait_image_asset_ids": ["15"],
+        "logo_asset_ids": ["14"],
+    })
+    info = client.sent[0].ad_group_ad_operation.create.ad.demand_gen_multi_asset_ad
+    assert [i.asset for i in info.tall_portrait_marketing_images] == ["customers/1234567890/assets/15"]
+
+
+class TestDraftCampaignArguments:
+    """draft_campaign refuses an argument it would otherwise drop."""
+
+    def _draft(self, tmp_path, config=None, **overrides):
+        from adloop.ads.write import draft_campaign
+
+        kwargs = dict(
+            customer_id="1234567890", campaign_name="DG IT", daily_budget=20, channel_type="DEMAND_GEN",
+            bidding_strategy="TARGET_SPEND", geo_target_ids=["2380"], language_ids=["1004"],
+        )
+        kwargs.update(overrides)
+        return draft_campaign(config or _config(tmp_path), **kwargs)
+
+    def test_demand_gen_goes_through_with_its_own_arguments(self, tmp_path):
+        preview = self._draft(tmp_path, channels=["discover"], end_date="2099-01-31", display_network_enabled=False)
+        assert preview["operation"] == "create_demand_gen_campaign"
+
+    @pytest.mark.parametrize("argument", [
+        {"keywords": [{"text": "shoes", "match_type": "EXACT"}]},
+        {"geo_exclude_ids": ["1003854"]},
+        {"ad_schedule": [{"day_of_week": "MONDAY", "start_hour": 9, "end_hour": 17}]},
+        {"target_roas": 4.0},
+        {"tracking_url_template": "{lpurl}?src=ads"},
+        {"search_partners_enabled": True},
+    ])
+    def test_demand_gen_refuses_search_arguments(self, tmp_path, argument):
+        result = self._draft(tmp_path, **argument)
+        (name,) = argument
+        assert result["error"] == "Validation failed" and name in result["details"][0]
+        assert "not supported when creating a Demand Gen campaign" in result["details"][0]
+
+    def test_demand_gen_honours_a_blocked_create_campaign(self, tmp_path):
+        result = self._draft(tmp_path, config=_config(tmp_path, blocked_operations=["create_campaign"]))
+        assert "create_campaign" in result["error"] and "blocked" in result["error"]
+
+    @pytest.mark.parametrize("argument", [
+        {"end_date": "2099-01-31"}, {"start_date": "2099-01-01"}, {"channels": ["discover"]},
+        {"optimized_targeting": True},
+    ])
+    def test_search_refuses_demand_gen_arguments(self, tmp_path, argument):
+        result = self._draft(tmp_path, channel_type="SEARCH", language_ids=None, **argument)
+        (name,) = argument
+        assert result["error"] == "Validation failed" and name in result["details"][0]
+        if "date" in name:
+            assert "update_campaign" in result["details"][1]
 
 
 

@@ -168,6 +168,15 @@ _ARCHIVED = (
 )
 _PAUSABLE = frozenset({"campaign", "ad_group", "ad", "keyword", "asset_group"})
 _LINKS = frozenset({"campaign_asset", "ad_group_asset", "customer_asset"})
+_AUDIENCE_ATTACHED = (
+    "Once applied, the ad group's ads only reach people in this audience.",
+    "Nach dem Anwenden erreichen die Anzeigen der Anzeigengruppe nur noch Personen in dieser Zielgruppe.",
+)
+_AUDIENCE_UNATTACHED = (
+    "The audience is only created. Nothing serves differently until it is attached to an ad group.",
+    "Die Zielgruppe wird nur angelegt. An der Ausspielung ändert sich nichts, bis sie einer Anzeigengruppe "
+    "zugeordnet ist.",
+)
 _EFFECTS: dict[str, tuple[str, str]] = {
     "create_campaign": _CREATED_PAUSED,
     "create_shopping_campaign": _CREATED_PAUSED,
@@ -176,6 +185,11 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "The ad is created paused, and Google reviews it. It serves once you enable it and it is approved.",
         "Die Anzeige wird pausiert angelegt und von Google geprüft. Sie wird ausgespielt, sobald du sie aktivierst "
         "und sie freigegeben ist.",
+    ),
+    "create_custom_segment": (
+        "The segment is only created. It reaches no one until an audience that contains it is attached to an ad group.",
+        "Das Segment wird nur angelegt. Es erreicht niemanden, bis eine Zielgruppe, die es enthält, einer "
+        "Anzeigengruppe zugeordnet ist.",
     ),
     "create_lookalike_list": (
         "Google fills the lookalike segment over one to two days. It cannot be edited later: other seeds, "
@@ -392,6 +406,8 @@ def _effect(operation: str, entity_type: str, changes: dict) -> tuple[str, str] 
         return _blocks_searches(entity_type)
     if operation == "add_demographic_criteria":
         return _excludes_people(changes)
+    if operation == "create_demand_gen_audience":
+        return _AUDIENCE_ATTACHED if changes.get("ad_group") else _AUDIENCE_UNATTACHED
     if operation == "microsoft_add_to_negative_list":
         return _LIST_BLOCKS if changes.get("attached_campaigns") else None
     if operation == "update_conversion_action":

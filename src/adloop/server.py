@@ -3671,8 +3671,9 @@ def draft_demand_gen_audience(
     lookalikes included (get_audience_lists, draft_lookalike_list): a person
     in ANY of them is in the audience. With ad_group_id the audience is also
     attached to that Demand Gen ad group in the same request, which limits
-    the ad group to these people. For Search campaigns use
-    draft_audience_attachment instead.
+    the ad group to these people. When that ad group is running (campaign and
+    ad group enabled), reach shrinks at once, so the plan needs a double
+    confirmation. For Search campaigns use draft_audience_attachment instead.
 
     Args:
         name: Audience name, unique in the account.
@@ -4068,10 +4069,12 @@ def draft_campaign(
     Demand Gen targets). It takes campaign_name, daily_budget,
     bidding_strategy (TARGET_SPEND = Maximize clicks, MAXIMIZE_CONVERSIONS or
     TARGET_CPA), target_cpa, max_cpc, ad_group_name, geo_target_ids,
-    language_ids, start_date, end_date, channels and optimized_targeting; the
-    other arguments are ignored. Next: an audience for the ad group (Google
-    Ads, or the audience tools once available), draft_library_image_assets
-    and draft_demand_gen_ad for the ad.
+    language_ids, start_date, end_date, channels and optimized_targeting. An
+    argument of the Search path that has a value (keywords, geo_exclude_ids,
+    ad_schedule, target_roas, the network, location and URL options) is
+    refused, not dropped. Next: draft_library_image_assets and
+    draft_demand_gen_ad for the ad, and draft_demand_gen_audience to attach
+    an audience to the ad group before the campaign is enabled.
 
     Returns a preview with a plan_id plus any warnings (e.g. a daily budget
     below 5x target CPA, MANUAL_CPC); nothing changes until confirm_and_apply
@@ -4146,15 +4149,18 @@ def draft_campaign(
             serves only inside them; the preview warns about that. No double
             confirmation, since the campaign is created PAUSED.
         start_date: DEMAND_GEN only. First day the campaign runs, YYYY-MM-DD
-            in the account time zone. Empty starts when it is enabled.
+            in the account time zone. Empty starts when it is enabled. Refused
+            for SEARCH: create the campaign, then set dates with
+            update_campaign.
         end_date: DEMAND_GEN only. Last day the campaign runs, YYYY-MM-DD.
-            Empty runs indefinitely.
+            Empty runs indefinitely. Refused for SEARCH, like start_date.
         channels: DEMAND_GEN only. Where the ad group serves, any of
             youtube_in_stream, youtube_in_feed, youtube_shorts, discover,
             gmail, display, maps. Empty serves on all of them, including the
             Display Network (the preview warns).
         optimized_targeting: DEMAND_GEN only. Let Google reach people outside
-            the ad group's audience. Off by default.
+            the ad group's audience. Off by default. channels and
+            optimized_targeting are refused for SEARCH.
     """
     from adloop.ads.write import draft_campaign as _impl
 
@@ -5885,13 +5891,15 @@ def draft_demand_gen_ad(
     generated_videos: bool = False,
     animated_images: bool = False,
     customer_id: str = "",
+    tall_portrait_image_asset_ids: _StrList = [],  # noqa: B006
 ) -> dict:
     """Draft a Demand Gen multi-asset image ad in a Demand Gen ad group — returns a PREVIEW.
 
     The images and logos must already be in the asset library: upload them
     with draft_library_image_assets and pass the asset ids it returns. The
-    draft checks every text length, that each asset is an image of this
-    account with the ratio its slot needs, and that final_url is reachable.
+    draft checks every text length, that the ad group belongs to a Demand Gen
+    campaign, that each asset is an image of this account with the ratio its
+    slot needs, and that final_url is reachable.
     The ad is created PAUSED. Nothing changes until confirm_and_apply applies
     the plan_id; a dry run has Google validate it.
 
@@ -5906,7 +5914,7 @@ def draft_demand_gen_ad(
         square_image_asset_ids: Square (1:1) image asset ids. At least one
             landscape or square image is required.
         portrait_image_asset_ids: Portrait (4:5) image asset ids. At most 20
-            landscape, square and portrait images in total.
+            landscape, square, portrait and tall portrait images in total.
         call_to_action: Optional button text in the ad's language, e.g.
             "Learn more". Empty lets Google choose.
         ad_name: Optional name of the ad in Google Ads.
@@ -5916,6 +5924,8 @@ def draft_demand_gen_ad(
         animated_images: Same for animated images. Off by default.
         customer_id: Google Ads customer ID (digits, dashes optional).
             Defaults to the configured account.
+        tall_portrait_image_asset_ids: Tall portrait (9:16) image asset ids,
+            in addition to a landscape or square image.
     """
     from adloop.ads.demand_gen import draft_demand_gen_ad as _impl
 
@@ -5935,6 +5945,7 @@ def draft_demand_gen_ad(
         ad_name=ad_name,
         generated_videos=generated_videos,
         animated_images=animated_images,
+        tall_portrait_image_asset_ids=tall_portrait_image_asset_ids,
     )
 
 
