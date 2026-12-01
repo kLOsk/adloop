@@ -5712,6 +5712,43 @@ def update_structured_snippet(
     )
 
 
+@_tool(title="Draft library image assets", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_library_image_assets(
+    image_paths: _StrList = [],  # noqa: B006
+    image_urls: _StrList = [],  # noqa: B006
+    upload_ids: _StrList = [],  # noqa: B006
+    customer_id: str = "",
+) -> dict:
+    """Draft uploading images and logos to the asset library, linked to nothing — returns a PREVIEW.
+
+    Unlike draft_image_assets, the images are not attached to a campaign or
+    the account: they only become assets whose ids an ad can use, e.g.
+    draft_demand_gen_ad. The preview gives each image's size and ratio class
+    (landscape 1.91:1, square 1:1, portrait 4:5, tall_portrait 9:16, other)
+    and warns about ratios or sizes Demand Gen does not accept. The applied
+    result lists each asset's resource_name and asset_id. A dry run has
+    Google validate the upload and returns placeholder ids only.
+
+    Args:
+        image_paths: Local PNG/JPEG/GIF files (not on a hosted server).
+        image_urls: Public http(s) image links.
+        upload_ids: Upload ids (up_...) from upload_images / list_uploads.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.image_library import draft_library_image_assets as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        image_paths=image_paths,
+        image_urls=image_urls,
+        upload_ids=upload_ids,
+    )
+
+
+
 @_tool(title="Draft image assets", annotations=_WRITE, tags={"ads"})
 @_safe
 def draft_image_assets(
