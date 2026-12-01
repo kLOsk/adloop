@@ -188,6 +188,10 @@ _EFFECTS: dict[str, tuple[str, str]] = {
     "add_keywords": _KEYWORDS_ENABLED,
     "add_to_negative_keyword_list": _LIST_BLOCKS,
     "create_sitelinks": _ASSETS_REVIEWED,
+    "create_library_image_assets": (
+        "The images go into the asset library only. Nothing serves with them until an ad uses them.",
+        "Die Bilder kommen nur in die Asset-Bibliothek. Nichts wird damit ausgespielt, bis eine Anzeige sie nutzt.",
+    ),
     "create_callouts": _ASSETS_REVIEWED,
     "create_structured_snippets": _ASSETS_REVIEWED,
     "microsoft_add_sitelinks": _EXTENSIONS_REVIEWED,
