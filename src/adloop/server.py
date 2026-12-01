@@ -4100,6 +4100,8 @@ def update_campaign(
     keyword_match_type: str = "",
     geo_exclude_ids: _StrListOpt = None,
     ad_schedule: _DictListOpt = None,
+    end_date: str | None = None,
+    start_date: str | None = None,
 ) -> dict:
     """Draft an update to an existing campaign — returns a PREVIEW, does NOT apply.
 
@@ -4193,6 +4195,14 @@ def update_campaign(
             need a double confirmation. Only windows that differ are removed or
             added, removals first. Apply refuses if the exclusions or windows
             changed after the preview.
+        end_date: Last day the campaign runs, YYYY-MM-DD (it serves until the
+            end of that day in the account time zone); must not be in the past.
+            Omitted leaves it unchanged; "" removes it, so the campaign runs
+            indefinitely. The preview shows the current one (current_end_date).
+        start_date: First day the campaign runs, YYYY-MM-DD in the account
+            time zone: today or later, e.g. to bring a scheduled start forward
+            to today. Omitted leaves it unchanged; it cannot be removed, and
+            Google refuses a change once the campaign has started serving.
     """
     from adloop.ads.write import update_campaign as _impl
 
@@ -4218,6 +4228,8 @@ def update_campaign(
         keyword_match_type=keyword_match_type,
         geo_exclude_ids=geo_exclude_ids,
         ad_schedule=ad_schedule,
+        end_date=end_date,
+        start_date=start_date,
     )
 
 
