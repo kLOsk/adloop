@@ -5764,7 +5764,7 @@ def draft_demand_gen_ad(
         portrait_image_asset_ids: Portrait (4:5) image asset ids. At most 20
             landscape, square and portrait images in total.
         call_to_action: Optional button text in the ad's language, e.g.
-            "Scopri di più". Empty lets Google choose.
+            "Learn more". Empty lets Google choose.
         ad_name: Optional name of the ad in Google Ads.
         generated_videos: Let Google build videos from this ad's images and
             texts and serve them as extra ads. Off by default (Google's own
