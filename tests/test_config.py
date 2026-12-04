@@ -1,5 +1,7 @@
 """Tests for config loading and validation."""
 
+import pytest
+
 from adloop.config import AdLoopConfig, load_config
 
 
@@ -37,6 +39,19 @@ class TestLoadConfig:
         config_file.write_text("merchant:\n")
         assert load_config(str(config_file)).merchant.account_id == ""
         assert AdLoopConfig().merchant.account_id == ""
+
+    @pytest.mark.parametrize(
+        "section", ["google", "ga4", "ads", "gsc", "gtm", "pagespeed", "safety"]
+    )
+    def test_blank_section_uses_defaults(self, tmp_path, section):
+        # A section whose keys are all commented out parses as None in YAML.
+        blank = tmp_path / "blank.yaml"
+        blank.write_text(f"{section}:\n")
+        empty = tmp_path / "empty.yaml"
+        empty.write_text("")
+        assert getattr(load_config(str(blank)), section) == getattr(
+            load_config(str(empty)), section
+        )
 
     def test_two_phase_apply_defaults_off(self, tmp_path):
         config = load_config(str(tmp_path / "nonexistent.yaml"))

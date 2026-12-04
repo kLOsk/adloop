@@ -256,16 +256,16 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
 
-    google_raw = raw.get("google", {})
-    ga4_raw = raw.get("ga4", {})
-    ads_raw = raw.get("ads", {})
-    gsc_raw = raw.get("gsc", {})
-    gtm_raw = raw.get("gtm", {})
+    google_raw = raw.get("google", {}) or {}
+    ga4_raw = raw.get("ga4", {}) or {}
+    ads_raw = raw.get("ads", {}) or {}
+    gsc_raw = raw.get("gsc", {}) or {}
+    gtm_raw = raw.get("gtm", {}) or {}
     merchant_raw = raw.get("merchant", {}) or {}
-    pagespeed_raw = raw.get("pagespeed", {})
+    pagespeed_raw = raw.get("pagespeed", {}) or {}
     reddit_raw = raw.get("reddit", {}) or {}
     microsoft_raw = raw.get("microsoft_ads", {}) or {}
-    safety_raw = raw.get("safety", {})
+    safety_raw = raw.get("safety", {}) or {}
 
     return AdLoopConfig(
         google=GoogleConfig(
