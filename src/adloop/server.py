@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import math
 from typing import Annotated, Callable
 
 from fastmcp import FastMCP
@@ -808,6 +809,29 @@ def _structured_error(fn_name: str, exc: Exception) -> dict:
     return {"error": err, "tool": fn_name}
 
 
+def _finite(value):
+    """Return *value* with NaN and Infinity replaced by None.
+
+    JSON has no such numbers. FastMCP up to 4.1 sent them as null; from 4.2
+    a result that holds one fails the whole call ("Tool result contains a
+    non-finite float"). AdLoop computes none itself, but an upstream API can
+    hand one over (a ratio with nothing below the line), and one such cell
+    must not cost the user the other rows. Containers are only rebuilt when
+    something in them changed.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        cleaned = {key: _finite(item) for key, item in value.items()}
+        return cleaned if any(cleaned[key] is not value[key] for key in value) else value
+    if isinstance(value, (list, tuple)):
+        cleaned = [_finite(item) for item in value]
+        if all(new is old for new, old in zip(cleaned, value)):
+            return value
+        return cleaned if isinstance(value, list) else tuple(cleaned)
+    return value
+
+
 def _safe(fn: Callable) -> Callable:
     """Wrap a tool function so exceptions return structured error dicts.
 
@@ -819,7 +843,7 @@ def _safe(fn: Callable) -> Callable:
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         try:
-            return fn(*args, **kwargs)
+            return _finite(fn(*args, **kwargs))
         except RuntimeError as e:
             return {"error": str(e)}
         except Exception as e:
@@ -9253,7 +9277,7 @@ def draft_remove_conversion_action(
     )
 
 
-@_tool(title="Draft call conversion upload", annotations=_WRITE, tags={"ads"})
+@_tool(title="Draft call conversion upload", annotations=_DESTRUCTIVE, tags={"ads"})
 @_safe
 def draft_upload_call_conversions(
     csv_path: str = "",
@@ -9327,7 +9351,7 @@ def draft_upload_call_conversions(
     )
 
 
-@_tool(title="Draft enhanced conversions upload", annotations=_WRITE, tags={"ads"})
+@_tool(title="Draft enhanced conversions upload", annotations=_DESTRUCTIVE, tags={"ads"})
 @_safe
 def draft_upload_enhanced_conversions_for_leads(
     csv_path: str = "",

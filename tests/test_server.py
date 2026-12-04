@@ -891,3 +891,75 @@ class TestGa4Tools:
         assert captured["order_by"] == [{"field": "sessions", "desc": True}]
         assert captured["offset"] == 100
         assert (captured["compare_start"], captured["compare_end"]) == ("2026-08-01", "2026-08-31")
+
+
+class TestNonFiniteNumbers:
+    """JSON has no NaN or Infinity. FastMCP 4.2 fails a call whose result
+    holds one, where 4.1 sent null; one such cell from an upstream API must
+    not cost the user the whole answer."""
+
+    def test_nan_and_infinity_become_none_at_any_depth(self):
+        from adloop.server import _finite
+
+        result = {
+            "totals": {"ctr": float("nan"), "cost": 12.5, "roas": float("inf")},
+            "rows": [{"cpa": float("-inf"), "clicks": 3}, {"cpa": 4.0}],
+            "pair": (1.0, float("nan")),
+            "note": "nan",
+        }
+
+        assert _finite(result) == {
+            "totals": {"ctr": None, "cost": 12.5, "roas": None},
+            "rows": [{"cpa": None, "clicks": 3}, {"cpa": 4.0}],
+            "pair": (1.0, None),
+            "note": "nan",
+        }
+
+    def test_a_result_without_them_is_returned_as_it_is(self):
+        from adloop.server import _finite
+
+        result = {"rows": [{"cost": 1.5, "name": "a"}], "total": 3, "ok": True, "none": None}
+
+        assert _finite(result) is result
+        assert _finite(result)["rows"] is result["rows"]
+
+    def test_a_tool_returns_the_cleaned_result(self):
+        from adloop.server import _safe
+
+        @_safe
+        def report():
+            return {"ctr": float("nan"), "clicks": 2}
+
+        assert report() == {"ctr": None, "clicks": 2}
+
+    @pytest.mark.asyncio
+    async def test_a_tool_call_with_such_a_value_answers_instead_of_failing(self, monkeypatch):
+        import adloop.ads.read as read
+        from adloop.server import mcp
+
+        monkeypatch.setattr(
+            read,
+            "get_campaign_performance",
+            lambda *a, **k: {"campaigns": [{"metrics.ctr": float("nan")}], "total_campaigns": 1},
+        )
+
+        result = await mcp.call_tool("get_campaign_performance", {})
+
+        assert result.structured_content["campaigns"] == [{"metrics.ctr": None}]
+
+
+class TestIrreversibleUploadsAreMarkedDestructive:
+    """An offline conversion upload cannot be taken back once applied, so the
+    tools that draft one carry destructiveHint, like remove_entity. Directory
+    scanners read the description and refuse a tool that says "cannot be
+    undone" under destructiveHint false."""
+
+    @pytest.mark.asyncio
+    async def test_upload_drafts_are_destructive(self):
+        from adloop.server import mcp
+
+        tools = {t.name: t for t in await mcp.list_tools()}
+
+        for name in ("draft_upload_call_conversions", "draft_upload_enhanced_conversions_for_leads"):
+            assert tools[name].annotations.destructive_hint is True, name
+            assert tools[name].annotations.read_only_hint is False, name
