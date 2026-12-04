@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -162,6 +163,59 @@ def _flag(raw: dict, key: str) -> bool:
     return str(value).strip().lower() in ("true", "yes", "on", "1")
 
 
+def _safety_flag(raw: dict, key: str, default: bool, safe: bool) -> bool:
+    """Read a safety boolean strictly.
+
+    A real bool is used as is; true/yes/on/1 and false/no/off/0 are accepted
+    as text. A missing or blank key gives *default*. Any other value (a typo,
+    a list) gives *safe*, the setting that keeps the stricter behaviour,
+    rather than the truthiness of the value: ``"false"`` is truthy.
+    """
+    value = raw.get(key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("true", "yes", "on", "1"):
+        return True
+    if text in ("false", "no", "off", "0"):
+        return False
+    return safe
+
+
+def _number(raw: dict, key: str, default: float) -> float:
+    """Read a numeric safety limit; text such as "20" is converted.
+
+    Whole numbers stay ints. NaN and infinity are refused: every comparison
+    with NaN is False, so a NaN cap would switch the check off.
+    """
+    value = raw.get(key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    number = None
+    if not isinstance(value, bool):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            pass
+    if number is None or not math.isfinite(number):
+        raise ValueError(f"safety.{key} must be a finite number, got {value!r}")
+    if isinstance(value, (int, float)):
+        return value
+    return int(number) if number.is_integer() else number
+
+
+def _operations(raw: dict, key: str) -> list[str]:
+    """Read a list of names; one bare name counts as a list of one."""
+    value = raw.get(key)
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
 def _text(raw: dict, key: str, default: str = "") -> str:
     """Read a string setting, treating blank as absent.
 
@@ -261,13 +315,13 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
             token_path=_text(microsoft_raw, "token_path", "~/.adloop/microsoft_token.json"),
         ),
         safety=SafetyConfig(
-            max_daily_budget=safety_raw.get("max_daily_budget", 50.0),
-            max_bid_increase_pct=safety_raw.get("max_bid_increase_pct", 100),
-            require_dry_run=safety_raw.get("require_dry_run", True),
-            two_phase_apply=safety_raw.get("two_phase_apply", False),
-            allow_chat_approval=safety_raw.get("allow_chat_approval", False),
+            max_daily_budget=_number(safety_raw, "max_daily_budget", 50.0),
+            max_bid_increase_pct=_number(safety_raw, "max_bid_increase_pct", 100),
+            require_dry_run=_safety_flag(safety_raw, "require_dry_run", True, True),
+            two_phase_apply=_safety_flag(safety_raw, "two_phase_apply", False, True),
+            allow_chat_approval=_safety_flag(safety_raw, "allow_chat_approval", False, False),
             log_file=_text(safety_raw, "log_file", "~/.adloop/audit.log"),
-            blocked_operations=safety_raw.get("blocked_operations", []),
+            blocked_operations=_operations(safety_raw, "blocked_operations"),
         ),
         views=ViewsConfig(enabled=_flag(raw.get("views") or {}, "enabled")),
         source_path=resolved,
