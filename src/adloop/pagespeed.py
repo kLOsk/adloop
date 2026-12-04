@@ -48,7 +48,16 @@ def analyze_page_speed(
         params["key"] = api_key
 
     # Lighthouse genuinely takes this long on heavy pages.
-    response = requests.get(_PSI_ENDPOINT, params=params, timeout=90)
+    try:
+        response = requests.get(_PSI_ENDPOINT, params=params, timeout=90)
+    except requests.RequestException as e:
+        # requests puts the full request URL, query string included, in its
+        # connection errors. The API key is in that query: it must not reach
+        # the tool result, which the model and the chat transcript see.
+        detail = str(e)
+        if api_key:
+            detail = detail.replace(api_key, "[redacted]")
+        return {"error": f"PageSpeed API request failed ({type(e).__name__}): {detail}"}
     if response.status_code != 200:
         detail = ""
         try:
