@@ -1,6 +1,6 @@
 [project]
 name = "adloop"
-version = "0.49.0"
+version = "0.49.1"
 description = "Google Ads MCP server for Claude, ChatGPT and Cursor, with Microsoft Advertising, Reddit Ads and GA4. Every change is previewed first."
 readme = "README.md"
 authors = [
