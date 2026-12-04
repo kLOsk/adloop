@@ -199,6 +199,19 @@ async def test_stable_keys_still_seal_the_round_trip(fake_apply):
     assert asked
 
 
+def test_a_dialog_may_be_answered_for_an_hour():
+    """The SDK refuses an answer after ten minutes with a bare "Invalid or
+    expired requestState"; someone who stepped away needs longer than that,
+    with the per-process key and with a hosted runtime's stable keys."""
+    assert server.DIALOG_ANSWER_SECONDS == 3600
+
+    server._use_dialog_lifetime()
+    assert server.mcp._request_state_security.ttl == 3600
+
+    server.set_request_state_keys([b"k" * 32])
+    assert server.mcp._request_state_security.ttl == 3600
+
+
 def test_the_first_two_lines_carry_the_change():
     """Claude Code shows two lines and folds the rest ("+16 more lines"), so the
     question, the target, the account and the status change come first."""

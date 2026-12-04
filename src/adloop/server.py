@@ -362,17 +362,18 @@ class _ConfirmationDialog(Middleware):
 mcp.add_middleware(_ConfirmationDialog())
 
 
-def set_request_state_keys(keys: list[bytes]) -> None:
-    """Seal multi-round-trip state (confirmation dialogs) with stable keys.
+# How long a confirmation dialog may stay open before its answer is refused.
+# The SDK's default is ten minutes, and an answer after that comes back as a
+# bare "Invalid or expired requestState": someone who stepped away from the
+# screen has to be asked again. An hour covers that; the plan itself is
+# applied at most once either way.
+DIALOG_ANSWER_SECONDS = 3600
 
-    FastMCP seals the state a tool hands to the app between rounds with a
-    per-process key unless told otherwise. A hosted runtime whose next round
-    can reach another worker, or land after a restart, passes shared keys
-    here (``keys[0]`` seals, every key unseals, for rotation).
-    """
-    from mcp.server.request_state import RequestStateBoundary, RequestStateSecurity
 
-    security = RequestStateSecurity(keys=keys)
+def _seal_request_state(security) -> None:
+    """Use *security* for the state a tool hands to the app between rounds."""
+    from mcp.server.request_state import RequestStateBoundary
+
     mcp._request_state_security = security
     low_level = mcp._mcp_server
     low_level.middleware[:] = [
@@ -381,6 +382,29 @@ def set_request_state_keys(keys: list[bytes]) -> None:
         else m
         for m in low_level.middleware
     ]
+
+
+def set_request_state_keys(keys: list[bytes]) -> None:
+    """Seal multi-round-trip state (confirmation dialogs) with stable keys.
+
+    FastMCP seals the state a tool hands to the app between rounds with a
+    per-process key unless told otherwise. A hosted runtime whose next round
+    can reach another worker, or land after a restart, passes shared keys
+    here (``keys[0]`` seals, every key unseals, for rotation).
+    """
+    from mcp.server.request_state import RequestStateSecurity
+
+    _seal_request_state(RequestStateSecurity(keys=keys, ttl=DIALOG_ANSWER_SECONDS))
+
+
+def _use_dialog_lifetime() -> None:
+    """Give the per-process key the same answer time as the stable keys."""
+    from mcp.server.request_state import RequestStateSecurity
+
+    _seal_request_state(RequestStateSecurity.ephemeral(ttl=DIALOG_ANSWER_SECONDS))
+
+
+_use_dialog_lifetime()
 
 # name -> tags of every registered tool, so health_check can say which tools
 # this server offers without reaching into FastMCP internals.

@@ -72,3 +72,53 @@ def test_numeric_limits_given_as_text(tmp_path):
 def test_unusable_limit_names_the_setting(tmp_path, value):
     with pytest.raises(ValueError, match="safety.max_daily_budget"):
         _load(tmp_path, f"safety:\n  max_daily_budget: {value}\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "update_campaign, remove_entity",
+        "update_campaign remove_entity",
+        "update_campaign;remove_entity",
+        '"update_campaign,remove_entity"',
+        "[update_campaign, remove_entity]",
+        "\n    - update_campaign\n    - remove_entity",
+        "\n    - [update_campaign, remove_entity]",
+        '\n    - "update_campaign, remove_entity"',
+    ],
+)
+def test_blocked_operations_written_as_text_block_each_name(tmp_path, text):
+    """Kept as one string, "update_campaign, remove_entity" matches no
+    operation, so the list the user wrote would block nothing."""
+    safety = _load(tmp_path, f"safety:\n  blocked_operations: {text}\n").safety
+    assert safety.blocked_operations == ["update_campaign", "remove_entity"]
+    for operation in ("update_campaign", "remove_entity"):
+        with pytest.raises(SafetyViolation):
+            check_blocked_operation(operation, safety)
+    check_blocked_operation("update", safety)
+
+
+def test_blocked_operations_as_a_mapping_blocks_its_keys(tmp_path):
+    safety = _load(
+        tmp_path, "safety:\n  blocked_operations:\n    update_campaign: true\n"
+    ).safety
+    assert safety.blocked_operations == ["update_campaign"]
+
+
+@pytest.mark.parametrize("value", ["true", "5", "[1]", "[update_campaign, true]"])
+def test_blocked_operations_that_are_not_names_are_refused_by_name(tmp_path, value):
+    with pytest.raises(ValueError, match="safety.blocked_operations"):
+        _load(tmp_path, f"safety:\n  blocked_operations: {value}\n")
+
+
+def test_a_blank_section_reads_as_empty(tmp_path):
+    config = _load(tmp_path, "safety:\nads:\nviews:\n")
+    assert config.safety.require_dry_run is True
+    assert config.safety.blocked_operations == []
+    assert config.ads.customer_id == ""
+    assert config.views.enabled is False
+
+
+def test_a_section_that_is_not_a_mapping_is_refused_by_name(tmp_path):
+    with pytest.raises(ValueError, match="^safety must be a section"):
+        _load(tmp_path, "safety: [1]\n")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,13 +208,42 @@ def _number(raw: dict, key: str, default: float) -> float:
 
 
 def _operations(raw: dict, key: str) -> list[str]:
-    """Read a list of names; one bare name counts as a list of one."""
+    """Read a list of operation names.
+
+    One bare name counts as a list of one, and names written as text with
+    commas or spaces between them (``update_campaign, remove_entity``) are
+    split, because kept as one string they would block nothing. Anything
+    that is not a name or a list of names is refused by name rather than
+    silently blocking nothing.
+    """
     value = raw.get(key)
     if value is None:
         return []
     if isinstance(value, str):
-        return [value.strip()] if value.strip() else []
-    return [str(item).strip() for item in value if str(item).strip()]
+        return [name for name in re.split(r"[\s,;]+", value) if name]
+    if isinstance(value, dict):
+        value = list(value)
+    if not isinstance(value, (list, tuple, set)):
+        raise ValueError(f"safety.{key} must be a list of operation names, got {value!r}")
+    names: list[str] = []
+    for item in value:
+        if isinstance(item, (list, tuple, set)):
+            names.extend(_operations({key: list(item)}, key))
+        elif isinstance(item, str):
+            names.extend(_operations({key: item}, key))
+        else:
+            raise ValueError(f"safety.{key} must be a list of operation names, got {item!r}")
+    return names
+
+
+def _section(raw: dict, key: str) -> dict:
+    """Read one top-level section; a blank one (``safety:``) is empty."""
+    value = raw.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} must be a section with settings below it, got {value!r}")
+    return value
 
 
 def _text(raw: dict, key: str, default: str = "") -> str:
@@ -256,16 +286,16 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
 
-    google_raw = raw.get("google", {})
-    ga4_raw = raw.get("ga4", {})
-    ads_raw = raw.get("ads", {})
-    gsc_raw = raw.get("gsc", {})
-    gtm_raw = raw.get("gtm", {})
-    merchant_raw = raw.get("merchant", {}) or {}
-    pagespeed_raw = raw.get("pagespeed", {})
-    reddit_raw = raw.get("reddit", {}) or {}
-    microsoft_raw = raw.get("microsoft_ads", {}) or {}
-    safety_raw = raw.get("safety", {})
+    google_raw = _section(raw, "google")
+    ga4_raw = _section(raw, "ga4")
+    ads_raw = _section(raw, "ads")
+    gsc_raw = _section(raw, "gsc")
+    gtm_raw = _section(raw, "gtm")
+    merchant_raw = _section(raw, "merchant")
+    pagespeed_raw = _section(raw, "pagespeed")
+    reddit_raw = _section(raw, "reddit")
+    microsoft_raw = _section(raw, "microsoft_ads")
+    safety_raw = _section(raw, "safety")
 
     return AdLoopConfig(
         google=GoogleConfig(
@@ -323,6 +353,6 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
             log_file=_text(safety_raw, "log_file", "~/.adloop/audit.log"),
             blocked_operations=_operations(safety_raw, "blocked_operations"),
         ),
-        views=ViewsConfig(enabled=_flag(raw.get("views") or {}, "enabled")),
+        views=ViewsConfig(enabled=_flag(_section(raw, "views"), "enabled")),
         source_path=resolved,
     )
