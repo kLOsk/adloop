@@ -79,7 +79,7 @@ GENERATED_NOTE = (
 
 CLOUD_NOTE = (
     "> **AdLoop Cloud edition.** These rules are for the hosted AdLoop server "
-    "(`https://mcp.getadloop.com/mcp`). Google and Reddit connections, the "
+    "(`https://mcp.getadloop.com/mcp`). Google, Microsoft and Reddit connections, the "
     "maximum daily budget, the dry-run switch and the change log all live in "
     f"{DASHBOARD}. Nothing is configured on the user's machine."
 )
@@ -315,6 +315,133 @@ REFERENCE_SECTIONS: list[tuple[str, str, str]] = [
 ]
 
 
+# The skill is split so that SKILL.md stays small: the client loads it whole
+# every time the skill triggers, and some clients refuse a skill file above
+# 100 KB. SKILL.md keeps what applies to every change (safety rules, the write
+# workflow, consent, defaults, ad copy limits, best practices); the tool
+# tables and step-by-step patterns move to one reference file per area, which
+# the assistant reads when it works in that area.
+KEEP = "SKILL.md"
+ADS_TOOLS = "references/google-ads-tools.md"
+ADS_PLAYBOOKS = "references/google-ads-playbooks.md"
+ANALYTICS = "references/analytics-tracking.md"
+REDDIT = "references/reddit-ads.md"
+MICROSOFT = "references/microsoft-ads.md"
+
+# The level-2 sections whose level-3 subsections are routed one by one.
+ROUTED_SECTIONS = ["## Tool Inventory", "## Orchestration Patterns"]
+
+# (start of the "###" heading line, destination). Every subsection of the
+# routed sections must match exactly one entry, and every entry must match a
+# subsection, unless it belongs to a section the Cloud rewrite drops.
+SUBSECTION_ROUTES: list[tuple[str, str]] = [
+    # Tool Inventory
+    ("### Diagnostics", KEEP),
+    ("### GA4 Read Tools", ANALYTICS),
+    ("### Google Ads Read Tools", ADS_TOOLS),
+    ("### Google Analytics Write Tools", ANALYTICS),
+    ("### Cross-Reference Tools", ANALYTICS),
+    ("### Conversion Tracking Setup", ANALYTICS),
+    ("### Tracking Tools", ANALYTICS),
+    ("### Google Tag Manager Read Tools", ANALYTICS),
+    ("### Google Tag Manager Write Tools", ANALYTICS),
+    ("### Google Search Console Read Tools", ANALYTICS),
+    ("### Web Performance Tools", ANALYTICS),
+    ("### Merchant Center Read Tools", ADS_TOOLS),
+    ("### Reddit Ads Read Tools", REDDIT),
+    ("### When user asks about Reddit performance", REDDIT),
+    ("### Microsoft Advertising Tools", MICROSOFT),
+    ("### When user asks about organic traffic", ANALYTICS),
+    ('### When user asks "is everything tagged correctly"', ANALYTICS),
+    ("### Image Uploads", KEEP),
+    ("### Offline Conversion Uploads", ADS_TOOLS),
+    ("### Planning Tools", ADS_TOOLS),
+    ("### Google Ads Write Tools", ADS_TOOLS),
+    ("### Reddit Ads Write Tools", REDDIT),
+    ("### Write Workflow and Safety Behaviors", KEEP),
+    # Orchestration Patterns
+    ("### When user asks about performance", ADS_PLAYBOOKS),
+    ("### When user asks about conversions", ADS_PLAYBOOKS),
+    ("### When user wants to create an ad", ADS_PLAYBOOKS),
+    ("### When user wants to add keywords", ADS_PLAYBOOKS),
+    ("### When user wants to create a new campaign", ADS_PLAYBOOKS),
+    ("### When user wants a Shopping campaign", ADS_PLAYBOOKS),
+    ("### When user wants a Demand Gen campaign", ADS_PLAYBOOKS),
+    ("### When user wants to add an ad group", ADS_PLAYBOOKS),
+    ("### When user wants to change campaign settings", ADS_PLAYBOOKS),
+    ('### When user asks "how much should I spend"', ADS_PLAYBOOKS),
+    ("### When user asks about tracking or event issues", ANALYTICS),
+    ("### When user asks to add negative keywords", ADS_PLAYBOOKS),
+    ("### When user wants to discover new keywords", ADS_PLAYBOOKS),
+    ("### When user wants a Reddit campaign", REDDIT),
+    ("### When user wants Reddit retargeting", REDDIT),
+    ("### When user asks to pause or enable something", KEEP),
+    ("### When user asks about a GA4 funnel", ANALYTICS),
+    ("### When user asks about landing page performance", ANALYTICS),
+    ('### When user asks "is my tracking working"', ANALYTICS),
+    ('### When user asks "paid vs organic"', ANALYTICS),
+    ("### When user asks about Performance Max", ADS_PLAYBOOKS),
+    ("### When user asks about Google's recommendations", ADS_PLAYBOOKS),
+    ("### When user asks about audience performance", ADS_PLAYBOOKS),
+    ("### When user wants to add, observe or exclude an audience", ADS_PLAYBOOKS),
+    ("### When user asks to exclude or include demographics", ADS_PLAYBOOKS),
+]
+
+# file -> (title, what the index says it is for). The order is the order of
+# the index in SKILL.md.
+SPLIT_REFERENCES: dict[str, tuple[str, str]] = {
+    ADS_TOOLS: (
+        "Google Ads tools",
+        "Google Ads read, planning and write tools with their parameters and "
+        "return formats, Merchant Center, offline conversion uploads",
+    ),
+    ADS_PLAYBOOKS: (
+        "Google Ads step-by-step patterns",
+        "How to go about Google Ads work: performance reviews, conversion "
+        "drops, new campaigns (Search, Shopping, Demand Gen), ads, ad groups, "
+        "keywords, negative keywords, budgets, campaign settings, Performance "
+        "Max, Google's recommendations, audiences and demographics",
+    ),
+    ANALYTICS: (
+        "Analytics and tracking",
+        "GA4 reports, funnels, attribution and GA4 changes, conversion "
+        "tracking setup, tracking checks, Tag Manager, Search Console, page "
+        "speed, and the patterns for tracking, landing page and organic "
+        "search questions",
+    ),
+    REDDIT: (
+        "Reddit Ads",
+        "Reddit Ads read and write tools, and the patterns for Reddit "
+        "performance, new Reddit campaigns and retargeting",
+    ),
+    MICROSOFT: (
+        "Microsoft Advertising",
+        "Microsoft Advertising tools and the rules that go with them",
+    ),
+}
+
+REFERENCE_INDEX_INTRO = (
+    "## Reference files\n\n"
+    "The tool tables and the step-by-step patterns are in reference files "
+    "next to this one. **Read the matching file before the first tool call "
+    "in its area, and always before a tool that drafts or changes "
+    "something there.** Everything in this file applies to all of them: the "
+    "write workflow, the safety rules, the consent notes and the best "
+    "practices are complete here.\n\n"
+    "| File | Read it for |\n|---|---|\n"
+)
+
+PATTERNS_POINTER = (
+    "The step-by-step patterns for each area are in the reference files "
+    "listed under \"Reference files\" above.\n\n"
+)
+
+# A client loads a reference whole when it reads it, and some clients refuse
+# a skill file above 100 KB or a skill above 400 KB.
+MAX_FILE_BYTES = 60_000
+MAX_SKILL_BYTES = 300_000
+
+
 def read_source(source: str) -> str:
     if source.startswith("https://"):
         with urllib.request.urlopen(source, timeout=30) as response:
@@ -428,13 +555,113 @@ def split_sections(body: str) -> list[str]:
     return [part for part in parts if part]
 
 
-def build_skill(body: str) -> dict[Path, str]:
-    sections = split_sections(body)
-    files: dict[Path, str] = {}
+def split_subsections(section: str) -> tuple[str, list[str]]:
+    """Split a level-2 section into its lead text and level-3 subsections."""
+    parts = re.split(r"(?m)^(?=### )", section)
+    return parts[0], [part for part in parts[1:] if part]
+
+
+def route_subsections(sections: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """Send the subsections of ROUTED_SECTIONS to SKILL.md or a reference.
+
+    Returns the level-2 sections as they stay in SKILL.md and, per reference
+    file, the subsections that moved there, in source order.
+    """
     kept: list[str] = []
-    found = set()
+    moved: dict[str, list[str]] = {name: [] for name in SPLIT_REFERENCES}
+    matched: set[str] = set()
+    unrouted: list[str] = []
+    seen_sections: set[str] = set()
+
     for section in sections:
         heading = section.splitlines()[0].strip()
+        if heading not in ROUTED_SECTIONS:
+            kept.append(section)
+            continue
+        seen_sections.add(heading)
+        lead, subsections = split_subsections(section)
+        staying = [lead]
+        for subsection in subsections:
+            title = subsection.splitlines()[0].strip()
+            routes = [route for route in SUBSECTION_ROUTES if title.startswith(route[0])]
+            if len(routes) != 1:
+                unrouted.append(title)
+                continue
+            prefix, destination = routes[0]
+            matched.add(prefix)
+            if destination == KEEP:
+                staying.append(subsection)
+            else:
+                moved[destination].append(subsection)
+        if heading == "## Orchestration Patterns":
+            staying.insert(1, PATTERNS_POINTER)
+        kept.append("".join(staying))
+
+    script = Path(__file__).name
+    missing_sections = [name for name in ROUTED_SECTIONS if name not in seen_sections]
+    if missing_sections:
+        raise SystemExit(
+            "The upstream rules no longer have these sections: "
+            + ", ".join(missing_sections)
+            + f". Update ROUTED_SECTIONS in {script}."
+        )
+    if unrouted:
+        raise SystemExit(
+            "These subsections of the rules have no place in the skill yet, or "
+            f"match more than one. Add each to SUBSECTION_ROUTES in {script}:\n"
+            + "\n".join(f"  - {title}" for title in unrouted)
+        )
+    dropped = tuple(CLOUD_DROPPED_SECTIONS)
+    stale = [
+        prefix
+        for prefix, _ in SUBSECTION_ROUTES
+        if prefix not in matched and not prefix.startswith(dropped)
+    ]
+    if stale:
+        raise SystemExit(
+            "These entries of SUBSECTION_ROUTES match no subsection of the "
+            f"rules any more. Update {script}:\n"
+            + "\n".join(f"  - {prefix}" for prefix in stale)
+        )
+    empty = [name for name, parts in moved.items() if not parts]
+    if empty:
+        raise SystemExit(
+            "No subsection is routed to: " + ", ".join(empty)
+            + f". Remove the file from SPLIT_REFERENCES in {script}."
+        )
+    return kept, moved
+
+
+def reference_index() -> str:
+    rows = "".join(
+        f"| [{name}]({name}) | {purpose} |\n"
+        for name, (_, purpose) in SPLIT_REFERENCES.items()
+    )
+    return REFERENCE_INDEX_INTRO + rows + "\n"
+
+
+def build_skill(body: str) -> dict[Path, str]:
+    sections = split_sections(body)
+    sections, moved = route_subsections(sections)
+    files: dict[Path, str] = {}
+    for name, parts in moved.items():
+        title, _ = SPLIT_REFERENCES[name]
+        files[SKILL_DIR / name] = (
+            GENERATED_NOTE
+            + f"\n# AdLoop: {title}\n\n"
+            + "Part of the AdLoop skill. The write workflow and the safety "
+            "rules in SKILL.md apply to everything here.\n\n"
+            + "".join(parts).rstrip()
+            + "\n"
+        )
+
+    kept: list[str] = []
+    found = set()
+    for position, section in enumerate(sections):
+        heading = section.splitlines()[0].strip()
+        if position == 1:
+            # After the introduction, before the first level-2 section.
+            kept.append(reference_index())
         match = next((ref for ref in REFERENCE_SECTIONS if ref[0] == heading), None)
         if match is None:
             kept.append(section)
@@ -454,7 +681,24 @@ def build_skill(body: str) -> dict[Path, str]:
 
     skill_body = "".join(kept).rstrip() + "\n"
     files[SKILL_FILE] = SKILL_FRONTMATTER + "\n" + GENERATED_NOTE + "\n" + skill_body
+    check_sizes(files)
     return files
+
+
+def check_sizes(files: dict[Path, str]) -> None:
+    sizes = {path: len(content.encode("utf-8")) for path, content in files.items()}
+    too_big = [
+        f"  {path.relative_to(SKILL_DIR)}: {size:,} bytes"
+        for path, size in sizes.items()
+        if size > MAX_FILE_BYTES
+    ]
+    total = sum(sizes.values())
+    if too_big or total > MAX_SKILL_BYTES:
+        raise SystemExit(
+            f"The skill outgrew its limits ({MAX_FILE_BYTES:,} bytes per file, "
+            f"{MAX_SKILL_BYTES:,} in total; it has {total:,}). Move subsections "
+            f"to another reference in {Path(__file__).name}.\n" + "\n".join(too_big)
+        )
 
 
 def render(source: str) -> dict[Path, str]:
