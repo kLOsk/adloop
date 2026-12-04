@@ -3,7 +3,7 @@
   "name": "com.getadloop/adloop",
   "title": "AdLoop",
   "description": "Google Ads MCP server with Microsoft Ads, Reddit Ads and GA4. Every change is previewed first.",
-  "version": "0.49.2",
+  "version": "0.49.3",
   "websiteUrl": "https://getadloop.com",
   "icons": [
     {
@@ -35,7 +35,7 @@
     {
       "registryType": "pypi",
       "identifier": "adloop",
-      "version": "0.49.2",
+      "version": "0.49.3",
       "transport": {
         "type": "stdio"
       }
