@@ -6,7 +6,7 @@ alwaysApply: true
 
 # AdLoop — AI Orchestration Rules
 
-You have access to AdLoop MCP tools that connect Google Ads, Reddit Ads and Google Analytics (GA4) data. These rules teach you how to use them intelligently.
+You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertising, Reddit Ads and Google Analytics (GA4) data. These rules teach you how to use them intelligently.
 
 ## Tool Inventory
 
@@ -16,7 +16,7 @@ You have access to AdLoop MCP tools that connect Google Ads, Reddit Ads and Goog
 |------|-------------|----------------|
 | `health_check` | First thing to run when tools are failing — tests OAuth token, GA4, Ads, and (when configured) Reddit Ads and Microsoft Advertising connectivity | (none) |
 
-**A tool you expect is missing?** Apps such as claude.ai, ChatGPT and Perplexity cache AdLoop's tool list from when the connection was made. `health_check` returns `adloop_version` and `tools_offered`, the tools this server offers to you. If the user asks for something a tool in `tools_offered` does and that tool isn't in your own tool list, don't improvise with other tools: tell the user their app shows an older list and to refresh the AdLoop connection (claude.ai: Settings → Connectors → AdLoop; ChatGPT: the AdLoop plugin's settings; Perplexity: remove and add the connector again; coding agents: reconnect the MCP server or start a new session).
+**A tool you expect is missing?** Apps such as claude.ai, ChatGPT and Perplexity cache AdLoop's tool list from when the connection was made. `health_check` returns `adloop_version` and `tools_offered`, the tools this server offers to you. If the user asks for something a tool in `tools_offered` does and that tool isn't in your own tool list, don't improvise with other tools: tell the user their app shows an older list and to refresh the AdLoop connection (claude.ai: Settings → Connectors → AdLoop; Perplexity: remove and add the connector again; coding agents: reconnect the MCP server or start a new session). ChatGPT is different: its AdLoop plugin offers the tools OpenAI has published, and OpenAI checks for new ones about once a day, so refreshing does not help there. Say that the tool is not available in ChatGPT yet, and that it works in the other apps.
 
 **GA4 has two surfaces in health_check:** `ga4_admin` (listing properties) and `ga4_data` (every report). `ga4_data: error` with `SERVICE_DISABLED` means the Google Analytics Data API is not enabled in the Google Cloud project — tell the user to enable it; it is not a permissions or consent problem.
 
@@ -450,6 +450,8 @@ Same draft → preview → `confirm_and_apply` gate; the plan carries `platform:
 - **Choose the post type deliberately.** IMAGE, VIDEO and CAROUSEL ads click through to `click_url` (normal landing-page ads; a carousel card can link to its own page). A TEXT ("free-form") ad clicks through to the **post itself**: Reddit forbids a `click_url` on it, so the landing link must be written into `body` (the tool refuses otherwise) and the report shows post opens and comments, not site clicks. Use TEXT for conversation-style founder posts, IMAGE when you want landing-page traffic. Neither can be edited after creation except `allow_comments`; new copy means a new post and ad.
 - **Media comes from URLs.** Reddit downloads `image_url`, `video_url`, `thumbnail_url` and card images when the post is created, so they must be direct links to the files, publicly reachable. The draft checks each one and refuses a web page or a file over Reddit's limit (videos 1 GB, images 20 MB). A video needs a thumbnail. Videos cannot be uploaded through AdLoop: host the file (a CDN, the website, cloud storage) and pass its link. Images without a public URL can be uploaded first on AdLoop Cloud and passed as `upload:<id>` (see Image Uploads).
 - **Ad groups need a schedule.** Reddit requires `start_time`; the tool defaults it to now. Pass `end_time` too when the budget is `lifetime_budget`.
+
+### Write Workflow and Safety Behaviors (all platforms)
 
 **After an applied change that moves traffic:** when `confirm_and_apply` (or the approval card's message) returns `suggested_annotation` (budget, bidding, targeting or status changes in Google Ads and Reddit Ads, when a GA4 property is set up), offer in one sentence to note it in GA4, so a later jump in the GA4 charts has its explanation. If the user agrees, call `draft_ga4_annotation(action="create", title=..., date=..., description=...)` with the suggested values: it is a separate change with its own preview and approval. Don't insist; offer once.
 

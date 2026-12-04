@@ -112,6 +112,10 @@ def test_health_check_reports_version_and_offered_tools(stub_other_services):
     assert "run_ga4_report" in result["tools_offered"]
     assert result["tools_offered"] == sorted(result["tools_offered"])
     assert "refresh" in result["tools_note"]
+    # ChatGPT's plugin offers the tools OpenAI has published, so a refresh
+    # does not bring a missing tool there and must not be the advice.
+    assert "not available in ChatGPT yet" in result["tools_note"]
+    assert "ChatGPT: the AdLoop plugin's settings" not in result["tools_note"]
 
 
 def test_offered_tools_follow_the_runtime_visibility_hook():

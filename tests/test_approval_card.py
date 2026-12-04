@@ -209,3 +209,18 @@ def test_codes_are_bound_to_the_tenant():
     with runtime.use_runtime(AdLoopConfig(), tenant="someone-else"):
         theirs = approval_code(plan)
     assert mine != theirs
+
+
+def test_the_card_marks_the_apply_step_only_for_an_applied_change():
+    """A discarded card is finished too. It showed "2 · Apply" in green after
+    a test run and a click on Discard, as if the change had gone through."""
+    from importlib import resources
+
+    html = resources.files("adloop.safety").joinpath("approval_card.html").read_text(encoding="utf-8")
+
+    assert '$("stepApply").classList.toggle("done", applied);' in html
+    assert "finished && tested" not in html
+    applied_branch = html.split('if (status === "APPLIED" || status === "PARTIAL_UPLOAD") {', 1)[1]
+    assert "applied = true;" in applied_branch.split("} else {", 1)[0]
+    discard_branch = html.split('} else if (action === "discard") {', 1)[1].split("}", 1)[0]
+    assert "applied = true" not in discard_branch

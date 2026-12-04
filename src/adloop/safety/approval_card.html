@@ -461,6 +461,9 @@
 
   let tested = false;
   let finished = false;
+  // Only a change that went through marks step 2: a discarded or expired
+  // card is finished too, and must not look applied.
+  let applied = false;
   function updateButtons() {
     const needsAck = plan.preview.requires_double_confirm && !$("ack").checked;
     $("test").classList.toggle("hidden", tested || finished);
@@ -472,7 +475,7 @@
     $("apply").disabled = busy || needsAck;
     $("discard").disabled = busy;
     $("stepTest").classList.toggle("done", tested);
-    $("stepApply").classList.toggle("done", finished && tested);
+    $("stepApply").classList.toggle("done", applied);
     reportSize();
   }
 
@@ -523,6 +526,7 @@
       } else if (action === "apply") {
         if (status === "APPLIED" || status === "PARTIAL_UPLOAD") {
           finished = true;
+          applied = true;
           setStatus("ok", t("applied") + (r.message ? " " + r.message : ""));
           const note = r.suggested_annotation;
           tell(t("msgApplied") + (note && note.title

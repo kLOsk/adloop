@@ -1033,9 +1033,12 @@ def health_check() -> dict:
         "them is missing from your own tool list, your app is showing a "
         "cached list from an earlier version: ask the user to refresh the "
         "AdLoop connection (claude.ai: Settings → Connectors → AdLoop; "
-        "ChatGPT: the AdLoop plugin's settings; Perplexity: remove and add "
-        "the connector again; coding agents: reconnect the MCP server or "
-        "start a new session)."
+        "Perplexity: remove and add the connector again; coding agents: "
+        "reconnect the MCP server or start a new session). ChatGPT is "
+        "different: its AdLoop plugin offers the tools OpenAI has published, "
+        "and OpenAI checks for new ones about once a day, so refreshing does "
+        "not help there; say the tool is not available in ChatGPT yet and "
+        "works in the other apps."
     )
     return status
 
