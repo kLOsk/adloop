@@ -117,6 +117,24 @@ class TestAnalysis:
         assert "pagespeed.api_key" in result["error"]
 
 
+class TestRequestFailure:
+    def test_connection_error_does_not_leak_the_api_key(self, config, monkeypatch):
+        # A real refused connection: requests quotes the URL, key included,
+        # in the exception text.
+        monkeypatch.setattr(pagespeed, "_PSI_ENDPOINT", "http://127.0.0.1:9/psi")
+        result = pagespeed.analyze_page_speed(config, url="https://example.com")
+
+        assert "error" in result
+        assert "test-key" not in result["error"]
+        assert "ConnectionError" in result["error"]
+
+    def test_keyless_connection_error_is_reported(self, monkeypatch):
+        monkeypatch.setattr(pagespeed, "_PSI_ENDPOINT", "http://127.0.0.1:9/psi")
+        result = pagespeed.analyze_page_speed(AdLoopConfig(), url="https://example.com")
+
+        assert result["error"].startswith("PageSpeed API request failed")
+
+
 class TestFieldDataScope:
     def test_url_level_data_is_labelled_and_includes_fcp_and_ttfb(self, config):
         payload = _psi_payload()
