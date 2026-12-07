@@ -8,7 +8,8 @@ directory follows the ``claude`` branch, which holds the Claude plugin alone:
 
   - ``.claude-plugin/plugin.json`` and ``.mcp.json``
   - ``skills/`` (the orchestration rules)
-  - ``assets/adloop-icon.png``, ``LICENSE``
+  - ``.claude-plugin/icon.png`` (the icon, which ``main`` keeps under
+    ``assets/``; the directory looks for it beside the manifest), ``LICENSE``
   - ``README.md``, with the parts about the other assistants taken out
 
 Run it after the release commit on the plugins repository's ``main``:
@@ -46,13 +47,19 @@ TARGET_BRANCH = "claude"
 MANIFEST = ".claude-plugin/plugin.json"
 README = "README.md"
 
+# The directory wants the listing icon beside the manifest, away from the
+# folders a skill may read. ``main`` keeps it under assets/ for the other
+# assistants, so it moves on the way and the manifest's ``icon`` follows.
+ICON_SOURCE = "assets/adloop-icon.png"
+ICON_TARGET = ".claude-plugin/icon.png"
+
 # What the Claude plugin consists of. A path ending in "/" takes the folder.
 INCLUDED = [
     MANIFEST,
     ".mcp.json",
     "LICENSE",
     README,
-    "assets/adloop-icon.png",
+    ICON_SOURCE,
     "skills/",
 ]
 
@@ -169,20 +176,36 @@ def selected_entries(source: str) -> list[tuple[str, str, str]]:
     return entries
 
 
+def move_icon(manifest: str) -> str:
+    """The manifest text with ``icon`` naming the icon's place on the branch."""
+    icon = json.loads(manifest).get("icon")
+    if not isinstance(icon, str) or icon.removeprefix("./") != ICON_SOURCE:
+        raise BuildError(f"{MANIFEST}: icon is {icon!r}, expected ./{ICON_SOURCE}")
+    old = json.dumps(icon)
+    if manifest.count(old) != 1:
+        raise BuildError(f"{MANIFEST}: {old} should appear exactly once")
+    return manifest.replace(old, json.dumps(f"./{ICON_TARGET}"))
+
+
 def build_tree(source: str) -> tuple[str, str]:
     """Write the branch's tree to the object store; return (tree, version)."""
     entries = selected_entries(source)
     readme = rewrite_sections(git("show", f"{source}:{README}")) + "\n"
-    readme_blob = git("hash-object", "-w", "--stdin", stdin=readme)
-    version = json.loads(git("show", f"{source}:{MANIFEST}")).get("version")
+    manifest = git("show", f"{source}:{MANIFEST}")
+    version = json.loads(manifest).get("version")
     if not version:
         raise BuildError(f"{MANIFEST} has no version")
+    rewritten = {
+        README: git("hash-object", "-w", "--stdin", stdin=readme),
+        MANIFEST: git("hash-object", "-w", "--stdin", stdin=move_icon(manifest) + "\n"),
+    }
 
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         git("read-tree", "--empty", env=env)
         for mode, blob, path in entries:
-            blob = readme_blob if path == README else blob
+            blob = rewritten.get(path, blob)
+            path = ICON_TARGET if path == ICON_SOURCE else path
             git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
         return git("write-tree", env=env), version
 
