@@ -119,6 +119,18 @@ def test_a_blank_section_reads_as_empty(tmp_path):
     assert config.views.enabled is False
 
 
+@pytest.mark.parametrize(
+    "section",
+    ["google", "ga4", "ads", "gsc", "gtm", "merchant", "pagespeed", "reddit",
+     "microsoft_ads", "safety", "views"],
+)
+def test_every_blank_section_loads_like_a_missing_one(tmp_path, section):
+    # A section whose keys are all commented out parses as None in YAML.
+    blank = _load(tmp_path, f"{section}:\n")
+    missing = _load(tmp_path, "")
+    assert getattr(blank, section) == getattr(missing, section)
+
+
 def test_a_section_that_is_not_a_mapping_is_refused_by_name(tmp_path):
     with pytest.raises(ValueError, match="^safety must be a section"):
         _load(tmp_path, "safety: [1]\n")

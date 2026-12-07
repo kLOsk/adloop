@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -117,19 +118,49 @@ class TestAnalysis:
         assert "pagespeed.api_key" in result["error"]
 
 
+@pytest.fixture
+def refused_endpoint(monkeypatch):
+    """Point the tool at a local port nothing listens on.
+
+    The port is taken from the system and released again, so the refusal is a
+    real one from ``requests`` and does not depend on what a machine happens
+    to run on a fixed port.
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setattr(pagespeed, "_PSI_ENDPOINT", f"http://127.0.0.1:{port}/psi")
+
+
 class TestRequestFailure:
-    def test_connection_error_does_not_leak_the_api_key(self, config, monkeypatch):
+    def test_connection_error_does_not_leak_the_api_key(self, config, refused_endpoint):
         # A real refused connection: requests quotes the URL, key included,
         # in the exception text.
-        monkeypatch.setattr(pagespeed, "_PSI_ENDPOINT", "http://127.0.0.1:9/psi")
         result = pagespeed.analyze_page_speed(config, url="https://example.com")
 
         assert "error" in result
         assert "test-key" not in result["error"]
+        assert "key=[redacted]" in result["error"]
         assert "ConnectionError" in result["error"]
 
-    def test_keyless_connection_error_is_reported(self, monkeypatch):
-        monkeypatch.setattr(pagespeed, "_PSI_ENDPOINT", "http://127.0.0.1:9/psi")
+    def test_a_key_the_url_had_to_encode_does_not_leak_either(self, refused_endpoint):
+        # "+", "/" and "=" are percent-encoded in the query, so the key as
+        # configured never appears in the URL that requests quotes.
+        config = AdLoopConfig(pagespeed=PageSpeedConfig(api_key="ab+cd/ef=="))
+
+        result = pagespeed.analyze_page_speed(config, url="https://example.com")
+
+        assert "ab%2Bcd%2Fef%3D%3D" not in result["error"]
+        assert "ab+cd/ef==" not in result["error"]
+        assert "key=[redacted]" in result["error"]
+
+    def test_the_rest_of_the_error_stays_readable(self, config, refused_endpoint):
+        result = pagespeed.analyze_page_speed(config, url="https://example.com")
+
+        assert "url=https%3A%2F%2Fexample.com" in result["error"]
+        assert "strategy=MOBILE" in result["error"]
+
+    def test_keyless_connection_error_is_reported(self, refused_endpoint):
         result = pagespeed.analyze_page_speed(AdLoopConfig(), url="https://example.com")
 
         assert result["error"].startswith("PageSpeed API request failed")

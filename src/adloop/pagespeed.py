@@ -7,6 +7,7 @@ SSRF surface on our side — but only public http(s) URLs make sense.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,6 +18,19 @@ _PSI_ENDPOINT = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
 # Core Web Vitals thresholds (Google's "good" boundaries).
 _CWV_GOOD = {"LARGEST_CONTENTFUL_PAINT_MS": 2500, "INTERACTION_TO_NEXT_PAINT": 200,
              "CUMULATIVE_LAYOUT_SHIFT_SCORE": 0.1}
+
+
+def _without_key(text: str, api_key: str) -> str:
+    """``text`` with the API key taken out, however the URL spelled it.
+
+    The key rides in the query string as ``key=...``. A key with characters
+    outside the URL-safe set is percent-encoded there, so replacing the key as
+    configured is not enough: the value of the ``key`` parameter goes as well.
+    """
+    text = re.sub(r"(?<![A-Za-z0-9_])key=[^&\s)'\"]*", "key=[redacted]", text)
+    if api_key:
+        text = text.replace(api_key, "[redacted]")
+    return text
 
 
 def analyze_page_speed(
@@ -54,9 +68,7 @@ def analyze_page_speed(
         # requests puts the full request URL, query string included, in its
         # connection errors. The API key is in that query: it must not reach
         # the tool result, which the model and the chat transcript see.
-        detail = str(e)
-        if api_key:
-            detail = detail.replace(api_key, "[redacted]")
+        detail = _without_key(str(e), api_key)
         return {"error": f"PageSpeed API request failed ({type(e).__name__}): {detail}"}
     if response.status_code != 200:
         detail = ""
