@@ -192,6 +192,23 @@ class TestOrchestrationInstructions:
             f"hint (<5KB)."
         )
 
+    @pytest.mark.asyncio
+    async def test_server_reports_its_own_version_not_the_frameworks(self):
+        # What a connected app reads as serverInfo.version has to be the
+        # release of AdLoop, the number the registry entry carries too.
+        import fastmcp
+        from fastmcp import Client
+
+        import adloop
+        from adloop.server import mcp
+
+        async with Client(mcp) as client:
+            info = client.server_info
+
+        assert info.name == "AdLoop"
+        assert info.version == adloop.__version__
+        assert info.version != fastmcp.__version__
+
     def test_instructions_are_attached_to_mcp_server(self):
         # FastMCP forwards the constructor arg into the wire-protocol
         # InitializeResult.instructions. Sanity check it's actually wired.

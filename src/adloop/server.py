@@ -14,7 +14,7 @@ from fastmcp.utilities.docstring_parsing import parse_docstring
 from mcp.types import Icon, ToolAnnotations
 from pydantic import BeforeValidator, TypeAdapter
 
-from adloop import diagnostics
+from adloop import __version__, diagnostics
 from adloop.runtime import current_config
 from adloop.uploads import STORE_UPLOAD_TOOL, UPLOAD_CARD_URI
 from adloop.views import VIEW_MIME_TYPE, VIEW_URI, VIEWS, ViewMeta, view_resource, with_view
@@ -213,6 +213,10 @@ def _gtm_defaults(account_id: str, container_id: str) -> tuple[str, str]:
 
 mcp = FastMCP(
     "AdLoop",
+    # Without this FastMCP reports its own version as the server's, so a
+    # connected app saw the framework's number where the registry entry
+    # and the server card say AdLoop's.
+    version=__version__,
     instructions=_build_orchestration_instructions(),
     website_url="https://getadloop.com",
     # Clients that support MCP server icons show these instead of guessing
