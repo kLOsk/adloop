@@ -150,6 +150,14 @@ class TestOrchestrationInstructions:
         # Must mention dry_run defaults.
         assert "dry_run" in text
 
+    def test_instructions_put_the_explanation_before_the_card(self):
+        # The card is drawn where the write tool is called, so the "what and
+        # why" has to come first and the call last.
+        text = _build_orchestration_instructions()
+        assert "BEFORE the call" in text
+        assert "last step of your turn" in text
+        assert "one short line pointing to the card" in text
+
     def test_instructions_cover_pre_write_checks(self):
         text = _build_orchestration_instructions()
         # Most expensive mistake we want to prevent.

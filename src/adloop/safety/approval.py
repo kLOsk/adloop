@@ -168,10 +168,16 @@ def chat_apply_refusal(plan_id: str) -> dict | None:
 def _instructions(plan_id: str) -> str:
     from adloop.runtime import current_config
 
+    # The app draws the card where this tool was called, so everything the
+    # AI writes afterwards lands below it and pushes it out of view. The card
+    # already shows the change: one line that points to it keeps the two
+    # together.
     text = (
         "The user sees this preview as an AdLoop approval card with Test run "
-        "and Apply buttons, and approves it there. Summarize the change and "
-        "any warnings, then let the user decide on the card."
+        "and Apply buttons, directly above your reply, and approves it there. "
+        "The card already shows the change, so do not repeat it: end your "
+        "reply with one short line that points the user to the card, plus any "
+        "warnings from this preview. Leave other work for after their decision."
     )
     if current_config().safety.allow_chat_approval:
         return text + (

@@ -106,6 +106,19 @@ async def test_card_apps_get_the_code_only_in_meta_and_the_model_cannot_apply():
         assert dry_run.structured_content.get("status") != "APPROVE_ON_CARD"
 
 
+async def test_the_card_result_asks_for_one_line_below_the_card():
+    """The app draws the card where the draft tool was called; a long answer
+    after it pushes the card out of view. The result tells the AI to point to
+    the card in one line and not to repeat the preview."""
+    async with Client(server.mcp, extensions=CARDS) as client:
+        _plan_id, _code, result = await _draft(client)
+    instructions = result.structured_content["instructions"]
+    assert "directly above your reply" in instructions
+    assert "do not repeat it" in instructions
+    assert "one short line" in instructions and "warnings" in instructions
+    assert "Summarize the change" not in instructions
+
+
 async def test_chat_approval_switch_lets_the_model_apply_again(tmp_path):
     runtime.set_default_config(_config(tmp_path, allow_chat_approval=True))
     async with Client(server.mcp, extensions=CARDS) as client:
