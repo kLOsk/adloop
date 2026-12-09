@@ -106,16 +106,17 @@ async def test_card_apps_get_the_code_only_in_meta_and_the_model_cannot_apply():
         assert dry_run.structured_content.get("status") != "APPROVE_ON_CARD"
 
 
-async def test_the_card_result_asks_for_one_line_below_the_card():
-    """The app draws the card where the draft tool was called; a long answer
-    after it pushes the card out of view. The result tells the AI to point to
-    the card in one line and not to repeat the preview."""
+async def test_the_card_result_asks_for_the_pointer_first():
+    """Apps draw the card above the AI's reply. A pointer at the end of a long
+    reply sends the user scrolling back up, so the result asks for it as the
+    first line, without a repeat of the preview."""
     async with Client(server.mcp, extensions=CARDS) as client:
         _plan_id, _code, result = await _draft(client)
     instructions = result.structured_content["instructions"]
     assert "directly above your reply" in instructions
-    assert "do not repeat it" in instructions
-    assert "one short line" in instructions and "warnings" in instructions
+    assert "Start your reply with one short line" in instructions
+    assert "warnings" in instructions and "do not repeat it" in instructions
+    assert "the card is at the top of your reply" in instructions
     assert "Summarize the change" not in instructions
 
 

@@ -168,16 +168,19 @@ def chat_apply_refusal(plan_id: str) -> dict | None:
 def _instructions(plan_id: str) -> str:
     from adloop.runtime import current_config
 
-    # The app draws the card where this tool was called, so everything the
-    # AI writes afterwards lands below it and pushes it out of view. The card
-    # already shows the change: one line that points to it keeps the two
-    # together.
+    # Apps draw the card above the AI's reply, also when the reply reports
+    # on other work done in the same turn (tested in ChatGPT and Claude: the
+    # tools run first, the text comes after). A pointer at the end of a long
+    # reply sends the user scrolling back up, so it goes first, right under
+    # the card.
     text = (
         "The user sees this preview as an AdLoop approval card with Test run "
         "and Apply buttons, directly above your reply, and approves it there. "
-        "The card already shows the change, so do not repeat it: end your "
-        "reply with one short line that points the user to the card, plus any "
-        "warnings from this preview. Leave other work for after their decision."
+        "Start your reply with one short line that points the user to the "
+        "card, plus any warnings from this preview. The card already shows "
+        "the change, so do not repeat it. Anything else you have to report "
+        "comes after that line; if it is long, end by reminding the user "
+        "that the card is at the top of your reply."
     )
     if current_config().safety.allow_chat_approval:
         return text + (
