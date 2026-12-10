@@ -1839,6 +1839,113 @@ def get_gsc_sitemap(
     return _impl(current_config(), sitemap_url=sitemap_url, site_url=site_url)
 
 
+@_tool(title="Compare Search Console periods", annotations=_READONLY, tags={"gsc"})
+@_safe
+def compare_gsc_periods(
+    site_url: str = "",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    compare_start: str = "",
+    compare_end: str = "",
+    dimensions: _StrListOpt = None,
+    dimension_filter_groups: _DictListOpt = None,
+    search_type: str = "web",
+    limit: int = 25,
+    data_state: str = "final",
+) -> dict:
+    """Compare organic search performance between two periods.
+
+    Returns clicks, impressions, CTR and average position for both periods
+    with the change, and per dimension value (query, page, country, device,
+    searchAppearance or a combination) the rows that lost and gained the most
+    clicks, including rows that are new or gone. Insights say whether the
+    change comes from impressions (demand, indexing), ranking or CTR.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/searchanalytics/query
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        date_range_start: Start of the current period (YYYY-MM-DD,
+            "28daysAgo", ...). Default: 28 days ending date_range_end.
+        date_range_end: End of the current period. Default: 3 days ago,
+            where Search Console's final data ends.
+        compare_start: Start of the comparison period. Leave both compare_*
+            empty for the same number of days right before the current
+            period; pass the same dates a year earlier for a year-over-year
+            comparison.
+        compare_end: End of the comparison period.
+        dimensions: Dimensions to break the change down by. Default
+            ["query"]; [] compares totals only. The hour dimension is not
+            supported here.
+        dimension_filter_groups: Optional GSC DimensionFilterGroup objects,
+            as in run_gsc_report; applied to both periods.
+        search_type: "web" (default), "image", "video", "news", "discover"
+            or "googleNews".
+        limit: Rows returned per list (losers, gainers); default 25, max 500.
+        data_state: "final" (default) or "all" (adds fresh data that can
+            still change).
+    """
+    from adloop.gsc.analysis import compare_gsc_periods as _impl
+
+    return _impl(
+        current_config(),
+        site_url=site_url,
+        date_range_start=date_range_start,
+        date_range_end=date_range_end,
+        compare_start=compare_start,
+        compare_end=compare_end,
+        dimensions=dimensions,
+        dimension_filter_groups=dimension_filter_groups,
+        search_type=search_type,
+        limit=limit,
+        data_state=data_state,
+    )
+
+
+@_tool(title="Diagnose an organic traffic drop", annotations=_READONLY, tags={"gsc"})
+@_safe
+def diagnose_gsc_traffic_drop(
+    site_url: str = "",
+    days: int = 28,
+    search_type: str = "web",
+    inspect_top: int = 3,
+) -> dict:
+    """Diagnose a drop in organic clicks from Google Search Console.
+
+    Compares the last `days` of final data with the `days` before: totals,
+    the daily clicks with the day the drop starts (largest step down between
+    the week before and after), and the pages, queries, devices and countries
+    that lost the most clicks. Inspects the top losing pages with URL
+    Inspection for indexing causes (noindex, robots.txt, fetch errors,
+    canonical changes). Insights separate ranking loss, lower impressions and
+    lower CTR, and say whether the loss is concentrated or spread out.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/searchanalytics/query
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        days: Length of each period, 7-180 (default 28). Both periods end
+            3 days ago, where Search Console's final data ends.
+        search_type: "web" (default), "image", "video", "news", "discover"
+            or "googleNews".
+        inspect_top: How many of the top losing pages to inspect (0-10,
+            default 3). Each costs one call of the inspection quota.
+    """
+    from adloop.gsc.analysis import diagnose_gsc_traffic_drop as _impl
+
+    return _impl(
+        current_config(),
+        site_url=site_url,
+        days=days,
+        search_type=search_type,
+        inspect_top=inspect_top,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Google Ads Read Tools
 # ---------------------------------------------------------------------------

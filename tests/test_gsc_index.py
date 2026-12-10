@@ -412,12 +412,248 @@ class TestSitemaps:
         assert "is not submitted" in result["error"]
 
 
+# ---------------------------------------------------------------------------
+# Period comparison and drop diagnosis
+# ---------------------------------------------------------------------------
+
+
+def _row(keys, clicks, impressions, position, ctr=None):
+    return {
+        "keys": keys,
+        "clicks": clicks,
+        "impressions": impressions,
+        "ctr": ctr if ctr is not None else (clicks / impressions if impressions else 0),
+        "position": position,
+    }
+
+
+class TestComparePeriods:
+    def test_default_periods_end_at_final_data(self, config, fake):
+        from adloop.gsc.analysis import FINAL_DATA_LAG_DAYS, compare_gsc_periods
+
+        result = compare_gsc_periods(config, dimensions=[])
+        end = date.today() - timedelta(days=FINAL_DATA_LAG_DAYS)
+        assert result["current"] == {
+            "start": (end - timedelta(days=27)).isoformat(), "end": end.isoformat(),
+        }
+        assert result["previous"]["end"] == (end - timedelta(days=28)).isoformat()
+        assert "breakdown" not in result
+
+    def test_joins_rows_and_ranks_losers_and_gainers(self, config, fake):
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        cur, prev = ("2026-11-01", "2026-11-28"), ("2026-10-04", "2026-10-31")
+        fake.analytics[(*cur, ())] = [_row([], 60, 2000, 6.0)]
+        fake.analytics[(*prev, ())] = [_row([], 100, 2100, 4.0)]
+        fake.analytics[(*cur, ("query",))] = [
+            _row(["shoes"], 10, 500, 8.0), _row(["boots"], 50, 900, 3.0),
+        ]
+        fake.analytics[(*prev, ("query",))] = [
+            _row(["shoes"], 70, 600, 2.5), _row(["sandals"], 5, 100, 9.0),
+            _row(["boots"], 25, 800, 3.5),
+        ]
+        result = compare_gsc_periods(
+            config, date_range_start=cur[0], date_range_end=cur[1],
+            compare_start=prev[0], compare_end=prev[1],
+        )
+
+        totals = result["totals"]["change"]
+        assert totals["clicks_change"] == -40
+        assert totals["clicks_change_pct"] == -40.0
+        assert totals["position_change"] == 2.0
+        breakdown = result["breakdown"]
+        assert [r["query"] for r in breakdown["losers"]] == ["shoes", "sandals"]
+        assert breakdown["losers"][1]["status"] == "lost"
+        assert breakdown["gainers"][0]["query"] == "boots"
+        assert breakdown["lost_rows"] == 1
+        assert any("ranking loss" in i for i in result["insights"])
+        assert any("anonymized" in n for n in result["notes"])
+
+    def test_impression_driven_drop(self, config, fake):
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        cur, prev = ("2026-11-01", "2026-11-28"), ("2026-10-04", "2026-10-31")
+        fake.analytics[(*cur, ())] = [_row([], 50, 1000, 5.0)]
+        fake.analytics[(*prev, ())] = [_row([], 100, 2000, 5.2)]
+        result = compare_gsc_periods(config, date_range_start=cur[0], date_range_end=cur[1],
+                                     compare_start=prev[0], compare_end=prev[1], dimensions=[])
+        assert any("Impressions fell while the average position held" in i
+                   for i in result["insights"])
+
+    def test_small_site_ranks_zero_click_rows_by_impressions(self, config, fake):
+        # Seen on a real low-traffic property: queries had impressions but no
+        # clicks, and losers/gainers came back empty.
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        cur, prev = ("2026-11-01", "2026-11-28"), ("2026-10-04", "2026-10-31")
+        fake.analytics[(*cur, ())] = [_row([], 3, 1100, 10.5)]
+        fake.analytics[(*prev, ())] = [_row([], 2, 200, 13.5)]
+        fake.analytics[(*cur, ("query",))] = [
+            _row(["ads course"], 0, 300, 9.0), _row(["agency"], 0, 5, 20.0),
+        ]
+        fake.analytics[(*prev, ("query",))] = [
+            _row(["ads course"], 0, 40, 12.0), _row(["agency"], 0, 60, 15.0),
+        ]
+        result = compare_gsc_periods(
+            config, date_range_start=cur[0], date_range_end=cur[1],
+            compare_start=prev[0], compare_end=prev[1],
+        )
+
+        breakdown = result["breakdown"]
+        assert [r["query"] for r in breakdown["gainers"]] == ["ads course"]
+        assert [r["query"] for r in breakdown["losers"]] == ["agency"]
+
+    def test_position_caveat_only_when_position_worsened_with_more_impressions(
+        self, config, fake
+    ):
+        from adloop.gsc.analysis import explain_totals
+
+        better = explain_totals(
+            {"clicks": 3, "impressions": 1100, "ctr": 0.27, "position": 10.5},
+            {"clicks": 2, "impressions": 200, "ctr": 1.0, "position": 13.5},
+        )
+        assert not any("weighted by impressions" in i for i in better)
+        worse = explain_totals(
+            {"clicks": 30, "impressions": 2000, "ctr": 1.5, "position": 12.0},
+            {"clicks": 20, "impressions": 1000, "ctr": 2.0, "position": 9.0},
+        )
+        assert any("weighted by impressions" in i for i in worse)
+
+    def test_validates_dates(self, config, fake):
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        assert "after" in compare_gsc_periods(
+            config, date_range_start="2026-11-10", date_range_end="2026-11-01")["error"]
+        assert "both" in compare_gsc_periods(config, compare_start="2026-10-01")["error"]
+        assert "not a date" in compare_gsc_periods(config, date_range_end="lastweek")["error"]
+        assert "hour" in compare_gsc_periods(config, dimensions=["hour"])["error"]
+
+    def test_uneven_periods_are_noted(self, config, fake):
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        result = compare_gsc_periods(
+            config, date_range_start="2026-11-01", date_range_end="2026-11-28",
+            compare_start="2026-10-01", compare_end="2026-10-10", dimensions=[],
+        )
+        assert any("differ in length" in n for n in result["notes"])
+
+
+class TestStepDown:
+    def test_finds_the_drop_day(self):
+        from adloop.gsc.analysis import _step_down
+
+        daily = [(f"d{i}", 100) for i in range(14)] + [(f"d{i}", 40) for i in range(14, 28)]
+        step = _step_down(daily, 7)
+        assert step["date"] == "d14"
+        assert step["change_pct"] == -60.0
+
+    def test_gradual_decline_is_not_a_step(self):
+        from adloop.gsc.analysis import _step_down
+
+        daily = [(f"d{i}", 100 - i) for i in range(28)]
+        assert _step_down(daily, 7) is None
+
+    def test_a_click_or_two_is_noise_not_a_step(self):
+        # Seen on a real low-traffic property: 0.1 -> 0.0 clicks a day was
+        # reported as a 100% drop.
+        from adloop.gsc.analysis import _step_down
+
+        daily = [(f"d{i}", 1 if i in (7, 14) else 0) for i in range(56)]
+        assert _step_down(daily, 7) is None
+
+
+class TestDiagnoseDrop:
+    def test_diagnosis_end_to_end(self, config, fake):
+        from adloop.gsc.analysis import FINAL_DATA_LAG_DAYS, diagnose_gsc_traffic_drop
+
+        days = 14
+        end = date.today() - timedelta(days=FINAL_DATA_LAG_DAYS)
+        cur = ((end - timedelta(days=days - 1)).isoformat(), end.isoformat())
+        prev_start = end - timedelta(days=2 * days - 1)
+        prev = (prev_start.isoformat(), (end - timedelta(days=days)).isoformat())
+
+        fake.analytics[(*cur, ())] = [_row([], 140, 5000, 7.0)]
+        fake.analytics[(*prev, ())] = [_row([], 700, 6000, 3.0)]
+        fake.analytics[(prev_start.isoformat(), end.isoformat(), ("date",))] = [
+            _row([(prev_start + timedelta(days=i)).isoformat()], 50 if i < days else 10, 400, 4.0)
+            for i in range(2 * days)
+        ]
+        fake.analytics[(*cur, ("page",))] = [_row(["https://example.com/a"], 20, 900, 9.0)]
+        fake.analytics[(*prev, ("page",))] = [_row(["https://example.com/a"], 500, 1000, 2.0)]
+        fake.analytics[(*prev, ("device",))] = [_row(["MOBILE"], 600, 5000, 3.0)]
+        fake.analytics[(*cur, ("device",))] = [_row(["MOBILE"], 100, 4000, 7.0)]
+        fake.inspections["https://example.com/a"] = _inspection(
+            verdict="NEUTRAL", coverage="Excluded by 'noindex' tag",
+            indexingState="BLOCKED_BY_META_TAG",
+        )
+
+        result = diagnose_gsc_traffic_drop(config, days=days, inspect_top=2)
+
+        assert result["step_down"]["date"] == cur[0]
+        assert result["pages"]["losers"][0]["page"] == "https://example.com/a"
+        assert result["inspections"][0]["issues"] == ["not_indexed", "noindex"]
+        text = " ".join(result["insights"])
+        assert "The drop starts around" in text
+        assert "indexing issue" in text
+        assert "MOBILE" in text
+        assert len(result["daily_clicks"]) == 2 * days
+        # Only the one losing page was inspected.
+        assert [b["inspectionUrl"] for b in fake.inspected] == ["https://example.com/a"]
+
+    def test_no_drop_says_so_and_inspects_nothing(self, config, fake):
+        from adloop.gsc.analysis import diagnose_gsc_traffic_drop
+
+        result = diagnose_gsc_traffic_drop(config, days=7)
+        assert any("did not fall" in i for i in result["insights"])
+        assert fake.inspected == []
+
+    def test_a_few_lost_clicks_are_called_noise(self, config, fake):
+        # Seen on a real creator profile property: 2 -> 0 clicks was reported
+        # as a gradual 100% loss.
+        from adloop.gsc.analysis import FINAL_DATA_LAG_DAYS, diagnose_gsc_traffic_drop
+
+        days = 7
+        end = date.today() - timedelta(days=FINAL_DATA_LAG_DAYS)
+        cur = ((end - timedelta(days=days - 1)).isoformat(), end.isoformat())
+        prev = ((end - timedelta(days=2 * days - 1)).isoformat(),
+                (end - timedelta(days=days)).isoformat())
+        fake.analytics[(*cur, ())] = [_row([], 0, 150, 19.0)]
+        fake.analytics[(*prev, ())] = [_row([], 2, 130, 23.0)]
+
+        result = diagnose_gsc_traffic_drop(config, days=days)
+
+        text = " ".join(result["insights"])
+        assert "within normal variation" in text
+        assert "gradual" not in text
+
+    def test_creator_profile_skips_url_inspection(self, config, fake):
+        from adloop.gsc.analysis import FINAL_DATA_LAG_DAYS, diagnose_gsc_traffic_drop
+
+        days = 7
+        end = date.today() - timedelta(days=FINAL_DATA_LAG_DAYS)
+        cur = ((end - timedelta(days=days - 1)).isoformat(), end.isoformat())
+        prev = ((end - timedelta(days=2 * days - 1)).isoformat(),
+                (end - timedelta(days=days)).isoformat())
+        fake.analytics[(*cur, ())] = [_row([], 10, 500, 8.0)]
+        fake.analytics[(*prev, ())] = [_row([], 100, 900, 4.0)]
+        fake.analytics[(*cur, ("page",))] = [_row(["https://www.instagram.com/p/x/"], 5, 200, 9.0)]
+        fake.analytics[(*prev, ("page",))] = [_row(["https://www.instagram.com/p/x/"], 90, 600, 3.0)]
+
+        result = diagnose_gsc_traffic_drop(
+            config, site_url="sc-creator-profile:instagram.com/example", days=days,
+        )
+
+        assert fake.inspected == []
+        assert any("creator profile" in n for n in result["notes"])
+
+
 def test_read_tools_registered_under_gsc():
     import asyncio
 
     from adloop import server
 
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
-    for name in ("inspect_gsc_url", "check_gsc_indexing", "list_gsc_sitemaps", "get_gsc_sitemap"):
+    for name in ("inspect_gsc_url", "check_gsc_indexing", "list_gsc_sitemaps", "get_gsc_sitemap",
+                 "compare_gsc_periods", "diagnose_gsc_traffic_drop"):
         assert server._TOOL_TAGS[name] == frozenset({"gsc"}), name
         assert tools[name].annotations.read_only_hint, name

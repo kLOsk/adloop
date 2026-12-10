@@ -36,7 +36,7 @@ def resolve_site(
             "error": (
                 f"'{site_url}' is a creator profile property (a social profile, "
                 "not a website): Search Console has search performance data for "
-                "it (run_gsc_report) but no sitemaps or URL "
+                "it (run_gsc_report, compare_gsc_periods) but no sitemaps or URL "
                 "Inspection. Use the website's property instead (see list_gsc_sites)."
             )
         }
