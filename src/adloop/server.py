@@ -1717,6 +1717,128 @@ def run_gsc_report(
     )
 
 
+@_tool(title="Inspect a URL in Search Console", annotations=_READONLY, tags={"gsc"})
+@_safe
+def inspect_gsc_url(
+    url: str,
+    site_url: str = "",
+    language_code: str = "",
+) -> dict:
+    """Inspect one URL's index status in Google Search Console.
+
+    The same data as the URL Inspection tool in Search Console: verdict,
+    coverage state ("Submitted and indexed", "Crawled - currently not
+    indexed", ...), robots.txt and noindex blocks, the last fetch result and
+    crawl time, the canonical Google chose next to the one the page declares,
+    the sitemaps and pages that link to it, and rich result issues. Returns
+    issue codes and insights. Shows Google's indexed state, not a live test,
+    and cannot request indexing. Counts against the property's inspection
+    quota (2,000 a day, 600 a minute).
+
+    Queries the URL Inspection API:
+    https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect
+
+    Args:
+        url: Full URL of the page, inside the property (e.g.
+            "https://example.com/pricing").
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        language_code: Optional IETF language for the issue messages, e.g.
+            "en-US" (default) or "de-DE".
+    """
+    from adloop.gsc.inspection import inspect_gsc_url as _impl
+
+    return _impl(current_config(), url=url, site_url=site_url, language_code=language_code)
+
+
+@_tool(title="Check indexing of several URLs", annotations=_READONLY, tags={"gsc"})
+@_safe
+def check_gsc_indexing(
+    urls: _StrList,
+    site_url: str = "",
+    language_code: str = "",
+) -> dict:
+    """Inspect up to 50 URLs in Search Console and group them by indexing issue.
+
+    Runs the URL Inspection API once per URL and returns, per URL, the
+    verdict, coverage state, fetch result, last crawl, canonicals and issue
+    codes, plus counts by verdict and coverage state and the URLs grouped by
+    issue: not indexed, blocked by robots.txt, noindex, fetch errors, never
+    crawled, canonical mismatch, rich result errors. Stops and lists the URLs
+    it did not inspect when the property's inspection quota runs out
+    (2,000 a day, 600 a minute). Use inspect_gsc_url for the full detail of
+    one URL.
+
+    Queries the URL Inspection API:
+    https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect
+
+    Args:
+        urls: Full page URLs inside the property, at most 50 (duplicates are
+            dropped). Good candidates: top landing pages, pages that lost
+            clicks, new pages.
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        language_code: Optional IETF language for the issue messages.
+    """
+    from adloop.gsc.inspection import check_gsc_indexing as _impl
+
+    return _impl(current_config(), urls=urls, site_url=site_url, language_code=language_code)
+
+
+@_tool(title="List Search Console sitemaps", annotations=_READONLY, tags={"gsc"})
+@_safe
+def list_gsc_sitemaps(
+    site_url: str = "",
+    sitemap_index: str = "",
+) -> dict:
+    """List the sitemaps submitted for a Search Console property.
+
+    Per sitemap: type, whether it is an index, pending, last submitted and
+    last downloaded, error and warning counts, and the URLs submitted per
+    content type. Insights flag errors, warnings, sitemaps Google never
+    downloaded or has not downloaded for 30 days, and a property without
+    sitemaps.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/sitemaps/list
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        sitemap_index: Optional URL of a sitemap index: lists the sitemaps
+            inside it instead.
+    """
+    from adloop.gsc.sitemaps import list_gsc_sitemaps as _impl
+
+    return _impl(current_config(), site_url=site_url, sitemap_index=sitemap_index)
+
+
+@_tool(title="Search Console sitemap details", annotations=_READONLY, tags={"gsc"})
+@_safe
+def get_gsc_sitemap(
+    sitemap_url: str,
+    site_url: str = "",
+) -> dict:
+    """Status of one submitted sitemap in Search Console.
+
+    Returns when it was submitted and last downloaded, whether it is pending
+    or an index, its error and warning counts and the URLs submitted per
+    content type, with insights.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/sitemaps/get
+
+    Args:
+        sitemap_url: Full URL of the sitemap as submitted (see
+            list_gsc_sitemaps).
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+    """
+    from adloop.gsc.sitemaps import get_gsc_sitemap as _impl
+
+    return _impl(current_config(), sitemap_url=sitemap_url, site_url=site_url)
+
+
 # ---------------------------------------------------------------------------
 # Google Ads Read Tools
 # ---------------------------------------------------------------------------

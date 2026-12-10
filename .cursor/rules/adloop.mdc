@@ -205,10 +205,16 @@ These tools call both APIs internally and return unified results with computed `
 |------|-------------|----------------|
 | `list_gsc_sites` | First-time discovery — which GSC properties the connected account can access | (none) |
 | `run_gsc_report` | Organic search analytics: clicks, impressions, CTR, avg position by query/page/country/device/date/searchAppearance/hour | `site_url` (falls back to `gsc.site_url` config), `dimensions`, date range (ISO or "28daysAgo"), `dimension_filter_groups`, `search_type`, `data_state`, `aggregation_type`, `start_row` |
+| `inspect_gsc_url` | "Is this page indexed?": Google's indexed state of one URL — verdict, coverage state, robots.txt and noindex, last crawl, Google- vs user-declared canonical, mobile usability and rich result issues, plus `issues[]` | `url` (must belong to the property), `site_url`, `language_code` |
+| `check_gsc_indexing` | Indexing check for up to 50 URLs (ad final URLs, a sitemap's pages, the pages that lost traffic): counts by verdict and coverage state, URLs grouped by issue | `urls`, `site_url`, `language_code` |
+| `list_gsc_sitemaps` | The property's submitted sitemaps: errors, warnings, pending, last downloaded, submitted URLs per content type | `site_url`, `sitemap_index` (lists the children of a sitemap index) |
+| `get_gsc_sitemap` | One sitemap's detail | `sitemap_url`, `site_url` |
+
+**URL inspection:** it reports Google's indexed version, not a live test, and the API cannot request indexing — that stays in the Search Console UI ("Request indexing"). Google allows 2,000 inspections a day and 600 a minute per property: `check_gsc_indexing` takes at most 50 URLs per call and stops at the first quota error, listing the URLs it did not inspect. A URL outside the property is refused; check `list_gsc_sites` for the right property.
 
 **GSC parameters:** `data_state="final"` (default) returns finalized data only; `"all"` adds the last days' fresh data, which can still change (the response `metadata` names the first incomplete date). The `hour` dimension covers roughly the last 10 days and switches `data_state` to `"hourly_all"` automatically. `aggregation_type` is `"auto"` (default), `"byPage"` or `"byProperty"`; `byProperty` cannot be combined with grouping or filtering by page. One request returns at most 25,000 rows: when a response carries `next_start_row`, pass it as `start_row` for the next page.
 
-**GSC prerequisites:** the Search Console API must be enabled in the user's GCP project and their Google account needs access to the property in Search Console. Tokens granted before the GSC scope existed must re-consent (`INSUFFICIENT_SCOPES` error tells the user how). Property formats: `https://example.com/` (URL-prefix) vs `sc-domain:example.com` (domain property) — use `list_gsc_sites` rather than guessing.
+**GSC prerequisites:** the Search Console API must be enabled in the user's GCP project and their Google account needs access to the property in Search Console. Tokens granted before the GSC scope existed must re-consent (`INSUFFICIENT_SCOPES` error tells the user how). Property formats: `https://example.com/` (URL-prefix) vs `sc-domain:example.com` (domain property) — use `list_gsc_sites` rather than guessing. `sc-creator-profile:` properties are social profiles (an Instagram or TikTok account): they have search performance data (`run_gsc_report`) but no sitemaps or URL Inspection.
 
 ### Web Performance Tools
 
@@ -323,7 +329,8 @@ Microsoft Advertising (Bing, Yahoo, AOL, DuckDuckGo search ads) through the REST
 2. **Paid/organic cannibalization** ("am I paying for clicks I'd get anyway?"): pull `run_gsc_report` with `dimensions=["query"]` and `get_keyword_performance` for the same window. Flag queries where organic position ≤ 3 AND a paid keyword also serves — quantify the paid spend on those queries as potential savings, but warn that pausing brand keywords can still lose total clicks (competitors bid on brands; incrementality varies)
 3. **Keyword mining** ("what should I bid on?"): organic queries with high impressions but position > 5 are demand you're not capturing — cross-check against `get_keyword_performance` to skip terms already covered, then propose via `draft_keywords`
 4. **Organic drop diagnosis**: `run_gsc_report` with `dimensions=["date"]` to find the drop date, then `dimensions=["page"]` filtered to the window to find which pages lost — cross-reference with `list_gtm_versions` (a publish near the drop date) and GA4
-5. GSC data lags ~2 days — never compare a GSC window against an Ads/GA4 window that includes yesterday
+5. **Indexing and sitemaps** ("is my page indexed?", "why isn't Google showing this page?"): `inspect_gsc_url` for one page, `check_gsc_indexing` for ad final URLs or a list of pages, `list_gsc_sitemaps` for sitemap errors and stale downloads. Indexing a single page is requested in the Search Console UI
+6. GSC data lags ~2 days — never compare a GSC window against an Ads/GA4 window that includes yesterday
 
 ### When user asks "is everything tagged correctly" or wants a GTM audit
 

@@ -206,6 +206,10 @@ The Google account also needs **Edit** permission on the container (and **Publis
 |------|-------------|
 | `list_gsc_sites` | List Search Console properties the connected account can access |
 | `run_gsc_report` | Organic search analytics: clicks, impressions, CTR, position by query/page/country/device/date/searchAppearance/hour. Supports fresh data (`data_state="all"`), `aggregation_type`, and paging past 25,000 rows with `start_row` |
+| `inspect_gsc_url` | Google's indexed state of one URL: verdict, coverage state, robots.txt and noindex, last crawl, Google- vs user-declared canonical, rich result issues |
+| `check_gsc_indexing` | Indexing check for up to 50 URLs (ad final URLs, a sitemap's pages) with the URLs grouped by issue; stops cleanly at the inspection quota |
+| `list_gsc_sitemaps` | Submitted sitemaps with errors, warnings, last download and submitted URLs; flags sitemaps Google stopped reading |
+| `get_gsc_sitemap` | Detail of one sitemap |
 
 ### Web Performance Tools
 
