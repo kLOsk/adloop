@@ -166,6 +166,8 @@ def draft_demand_gen_campaign(
 
 def build_demand_gen_campaign_operations(client: object, cid: str, changes: dict) -> list:
     """The atomic mutate for a Demand Gen campaign (see module doc)."""
+    from adloop.ads.currency import to_micros
+
     service = client.get_service("GoogleAdsService")
     budget_path = service.campaign_budget_path(cid, _BUDGET)
     campaign_path = service.campaign_path(cid, _CAMPAIGN)
@@ -176,7 +178,7 @@ def build_demand_gen_campaign_operations(client: object, cid: str, changes: dict
     budget = op.campaign_budget_operation.create
     budget.resource_name = budget_path
     budget.name = f"Budget - {changes['campaign_name']}"
-    budget.amount_micros = int(changes["daily_budget"] * 1_000_000)
+    budget.amount_micros = to_micros(changes["daily_budget"])
     budget.delivery_method = client.enums.BudgetDeliveryMethodEnum.STANDARD
     budget.explicitly_shared = False
     operations.append(op)
@@ -192,11 +194,11 @@ def build_demand_gen_campaign_operations(client: object, cid: str, changes: dict
     if bs == "TARGET_SPEND":
         campaign.target_spend.target_spend_micros = 0
         if changes.get("max_cpc"):
-            campaign.target_spend.cpc_bid_ceiling_micros = int(changes["max_cpc"] * 1_000_000)
+            campaign.target_spend.cpc_bid_ceiling_micros = to_micros(changes["max_cpc"])
     elif bs == "MAXIMIZE_CONVERSIONS":
         campaign.maximize_conversions.target_cpa_micros = 0
     elif bs == "TARGET_CPA":
-        campaign.target_cpa.target_cpa_micros = int(changes["target_cpa"] * 1_000_000)
+        campaign.target_cpa.target_cpa_micros = to_micros(changes["target_cpa"])
     # Account time zone; 00:00:00 / 23:59:59 are Google's whole-day values.
     if changes.get("start_date"):
         campaign.start_date_time = f"{changes['start_date']} 00:00:00"

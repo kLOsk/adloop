@@ -5318,6 +5318,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
 def _apply_update_ad_group(client: object, cid: str, changes: dict) -> dict:
     """Update an ad group's name and/or manual CPC bid."""
     from google.protobuf import field_mask_pb2
+    from adloop.ads.currency import to_micros
 
     service = client.get_service("AdGroupService")
     operation = client.get_type("AdGroupOperation")
@@ -5329,7 +5330,7 @@ def _apply_update_ad_group(client: object, cid: str, changes: dict) -> dict:
         ad_group.name = changes["ad_group_name"]
         field_paths.append("name")
     if changes.get("max_cpc"):
-        ad_group.cpc_bid_micros = int(changes["max_cpc"] * 1_000_000)
+        ad_group.cpc_bid_micros = to_micros(changes["max_cpc"])
         field_paths.append("cpc_bid_micros")
 
     operation.update_mask = field_mask_pb2.FieldMask(paths=field_paths)
@@ -5339,6 +5340,8 @@ def _apply_update_ad_group(client: object, cid: str, changes: dict) -> dict:
 
 def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     """Create campaign + budget + ad group + optional keywords atomically."""
+    from adloop.ads.currency import to_micros
+
     service = client.get_service("GoogleAdsService")
     campaign_service = client.get_service("CampaignService")
     budget_service = client.get_service("CampaignBudgetService")
@@ -5351,7 +5354,7 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     budget = budget_op.campaign_budget_operation.create
     budget.resource_name = budget_service.campaign_budget_path(cid, "-1")
     budget.name = f"Budget - {changes['campaign_name']}"
-    budget.amount_micros = int(changes["daily_budget"] * 1_000_000)
+    budget.amount_micros = to_micros(changes["daily_budget"])
     budget.delivery_method = client.enums.BudgetDeliveryMethodEnum.STANDARD
     budget.explicitly_shared = False
     operations.append(budget_op)
@@ -5373,13 +5376,9 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     if bs == "MAXIMIZE_CONVERSIONS":
         campaign.maximize_conversions.target_cpa_micros = 0
         if changes.get("target_cpa"):
-            campaign.maximize_conversions.target_cpa_micros = int(
-                changes["target_cpa"] * 1_000_000
-            )
+            campaign.maximize_conversions.target_cpa_micros = to_micros(changes["target_cpa"])
     elif bs == "TARGET_CPA":
-        campaign.maximize_conversions.target_cpa_micros = int(
-            changes["target_cpa"] * 1_000_000
-        )
+        campaign.maximize_conversions.target_cpa_micros = to_micros(changes["target_cpa"])
     elif bs == "MAXIMIZE_CONVERSION_VALUE":
         campaign.maximize_conversion_value.target_roas = 0
         if changes.get("target_roas"):
@@ -5389,9 +5388,7 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     elif bs == "TARGET_SPEND":
         campaign.target_spend.target_spend_micros = 0
         if changes.get("max_cpc"):
-            campaign.target_spend.cpc_bid_ceiling_micros = int(
-                changes["max_cpc"] * 1_000_000
-            )
+            campaign.target_spend.cpc_bid_ceiling_micros = to_micros(changes["max_cpc"])
     elif bs == "MANUAL_CPC":
         campaign.manual_cpc.enhanced_cpc_enabled = False
 
@@ -5436,7 +5433,7 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     ad_group.status = client.enums.AdGroupStatusEnum.ENABLED
     ad_group.type_ = client.enums.AdGroupTypeEnum.SEARCH_STANDARD
     if bs == "MANUAL_CPC" and changes.get("max_cpc"):
-        ad_group.cpc_bid_micros = int(changes["max_cpc"] * 1_000_000)
+        ad_group.cpc_bid_micros = to_micros(changes["max_cpc"])
     operations.append(ag_op)
 
     # 4. Keywords (reference ad_group -3)
@@ -5640,6 +5637,7 @@ def _custom_parameter(client: object, param: dict) -> object:
 def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
     """Update an existing campaign's settings."""
     from google.protobuf import field_mask_pb2
+    from adloop.ads.currency import to_micros
 
     service = client.get_service("GoogleAdsService")
     campaign_service = client.get_service("CampaignService")
@@ -5680,14 +5678,10 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
         if bs == "MAXIMIZE_CONVERSIONS":
             campaign.maximize_conversions.target_cpa_micros = 0
             if changes.get("target_cpa"):
-                campaign.maximize_conversions.target_cpa_micros = int(
-                    changes["target_cpa"] * 1_000_000
-                )
+                campaign.maximize_conversions.target_cpa_micros = to_micros(changes["target_cpa"])
             field_paths.append("maximize_conversions.target_cpa_micros")
         elif bs == "TARGET_CPA":
-            campaign.maximize_conversions.target_cpa_micros = int(
-                changes["target_cpa"] * 1_000_000
-            )
+            campaign.maximize_conversions.target_cpa_micros = to_micros(changes["target_cpa"])
             field_paths.append("maximize_conversions.target_cpa_micros")
         elif bs == "MAXIMIZE_CONVERSION_VALUE":
             campaign.maximize_conversion_value.target_roas = 0
@@ -5707,9 +5701,7 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
             field_paths.append("manual_cpc.enhanced_cpc_enabled")
 
         if changes.get("max_cpc"):
-            campaign.target_spend.cpc_bid_ceiling_micros = int(
-                changes["max_cpc"] * 1_000_000
-            )
+            campaign.target_spend.cpc_bid_ceiling_micros = to_micros(changes["max_cpc"])
             field_paths.append("target_spend.cpc_bid_ceiling_micros")
 
         if search_partners_enabled is not None:
@@ -5774,7 +5766,7 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
         budget_op = client.get_type("MutateOperation")
         budget = budget_op.campaign_budget_operation.update
         budget.resource_name = budget_rn
-        budget.amount_micros = int(new_budget * 1_000_000)
+        budget.amount_micros = to_micros(new_budget)
         budget_op.campaign_budget_operation.update_mask.CopyFrom(
             field_mask_pb2.FieldMask(paths=["amount_micros"])
         )
