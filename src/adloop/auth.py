@@ -61,6 +61,13 @@ _GSC_SCOPES = [
     "https://www.googleapis.com/auth/webmasters.readonly",
 ]
 
+# Opt-in via gsc.write_enabled — never part of the default grant. Search
+# Console has one read-write scope; it covers sitemap submits/removals and
+# adding/removing properties.
+_GSC_WRITE_SCOPES = [
+    "https://www.googleapis.com/auth/webmasters",
+]
+
 # The Merchant API (Content API successor) has no read-only variant —
 # this is its only scope. AdLoop's merchant tools use it read-only.
 _MERCHANT_SCOPES = [
@@ -86,6 +93,8 @@ class CredentialsProvider(Protocol):
     def gtm_write_credentials(self, config: AdLoopConfig) -> Credentials: ...
 
     def gsc_credentials(self, config: AdLoopConfig) -> Credentials: ...
+
+    def gsc_write_credentials(self, config: AdLoopConfig) -> Credentials: ...
 
     def merchant_credentials(self, config: AdLoopConfig) -> Credentials: ...
 
@@ -131,6 +140,10 @@ class LocalFileCredentialsProvider:
     def gsc_credentials(self, config: AdLoopConfig) -> Credentials:
         self._guard_local_only()
         return _local_credentials(config, _GSC_SCOPES)
+
+    def gsc_write_credentials(self, config: AdLoopConfig) -> Credentials:
+        self._guard_local_only()
+        return _local_credentials(config, _GSC_SCOPES + _GSC_WRITE_SCOPES)
 
     def merchant_credentials(self, config: AdLoopConfig) -> Credentials:
         self._guard_local_only()
@@ -276,6 +289,30 @@ def get_gsc_credentials(config: AdLoopConfig) -> Credentials:
     return provider.gsc_credentials(config)
 
 
+def get_gsc_write_credentials(config: AdLoopConfig) -> Credentials:
+    """Return credentials carrying the Search Console read-write scope.
+
+    Separate from :func:`get_gsc_credentials` so a hosted provider can keep
+    serving Search Console reads without ever minting write-capable tokens:
+    providers that don't implement ``gsc_write_credentials`` get a capability
+    error.
+    """
+    if not config.gsc.write_enabled:
+        raise RuntimeError(
+            "Search Console writes are disabled. Set 'write_enabled: true' under "
+            "'gsc:' in the AdLoop config and restart the MCP server; the next "
+            "call asks you to re-consent with the Search Console read-write scope."
+        )
+    provider = _active_provider
+    if not hasattr(provider, "gsc_write_credentials"):
+        raise RuntimeError(
+            "This deployment's credentials provider does not support Search "
+            "Console writes. GSC write tools are only available where the "
+            "provider implements gsc_write_credentials()."
+        )
+    return provider.gsc_write_credentials(config)
+
+
 def get_merchant_credentials(config: AdLoopConfig) -> Credentials:
     """Return authenticated credentials for the Merchant API (Merchant Center)."""
     provider = _active_provider
@@ -313,11 +350,15 @@ def get_microsoft_ads_credentials(config: AdLoopConfig) -> MicrosoftCredentials:
 
 
 def _requested_scopes(config: AdLoopConfig) -> list[str]:
-    """Scopes for the shared local token: the base set, plus GTM write
-    scopes only when the user opted in via ``gtm.write_enabled``."""
+    """Scopes for the shared local token: the base set, plus the GTM and
+    Search Console write scopes only when the user opted in via
+    ``gtm.write_enabled`` / ``gsc.write_enabled``."""
+    scopes = list(_ALL_SCOPES)
     if config.gtm.write_enabled:
-        return _ALL_SCOPES + _GTM_WRITE_SCOPES
-    return list(_ALL_SCOPES)
+        scopes += _GTM_WRITE_SCOPES
+    if config.gsc.write_enabled:
+        scopes += _GSC_WRITE_SCOPES
+    return scopes
 
 
 def _oauth_flow(

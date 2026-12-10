@@ -20,3 +20,19 @@ def get_gsc_client(config: AdLoopConfig) -> Resource:
     return build(
         "searchconsole", "v1", credentials=credentials, cache_discovery=False
     )
+
+
+def get_gsc_write_client(config: AdLoopConfig) -> Resource:
+    """Search Console API client with the read-write scope.
+
+    Raises unless ``gsc.write_enabled`` is set (see
+    :func:`adloop.auth.get_gsc_write_credentials`).
+    """
+    from googleapiclient.discovery import build
+
+    from adloop.auth import get_gsc_write_credentials
+
+    credentials = get_gsc_write_credentials(config)
+    return build(
+        "searchconsole", "v1", credentials=credentials, cache_discovery=False
+    )

@@ -220,6 +220,19 @@ These tools call both APIs internally and return unified results with computed `
 
 **GSC prerequisites:** the Search Console API must be enabled in the user's GCP project and their Google account needs access to the property in Search Console. Tokens granted before the GSC scope existed must re-consent (`INSUFFICIENT_SCOPES` error tells the user how). Property formats: `https://example.com/` (URL-prefix) vs `sc-domain:example.com` (domain property) — use `list_gsc_sites` rather than guessing. `sc-creator-profile:` properties are social profiles (an Instagram or TikTok account): they have search performance data (`run_gsc_report`, `compare_gsc_periods`, `diagnose_gsc_traffic_drop` without URL Inspection) but no sitemaps or URL Inspection.
 
+### Google Search Console Write Tools (opt-in: `gsc.write_enabled`)
+
+| Tool | What It Does | Key Parameters |
+|------|-------------|----------------|
+| `draft_gsc_sitemap` | Submit (or resubmit) a sitemap so Google reads it, or delete a submitted one from Search Console. Delete is destructive and needs a double confirmation | `sitemap_url`, `site_url`, `action` (`submit`/`delete`) |
+
+**GSC write rules:**
+- Writes are off unless the user sets `gsc.write_enabled: true`; enabling it asks for re-consent with the Search Console read-write scope. Sitemap changes need Owner or Full user permission on the property; the draft checks it.
+- The submit draft checks that the sitemap is reachable and belongs to the property. Submitting does not make pages index faster than Google decides, and there is no API to request indexing of a page: point the user to "Request indexing" in the Search Console UI for single URLs.
+- Deleting a sitemap removes it from Search Console and its report only; pages stay indexed and Google can still read the file if robots.txt names it. The plan pins the sitemap's last submission, so apply refuses if it was resubmitted meanwhile.
+- The dry run re-reads the sitemap and the permission; Search Console has no validate-only mode.
+- Adding or removing a Search Console property is not offered: it is account management and stays in Search Console's own settings.
+
 ### Web Performance Tools
 
 | Tool | When to Use | Key Parameters |
@@ -333,7 +346,7 @@ Microsoft Advertising (Bing, Yahoo, AOL, DuckDuckGo search ads) through the REST
 2. **Paid/organic cannibalization** ("am I paying for clicks I'd get anyway?"): pull `run_gsc_report` with `dimensions=["query"]` and `get_keyword_performance` for the same window. Flag queries where organic position ≤ 3 AND a paid keyword also serves — quantify the paid spend on those queries as potential savings, but warn that pausing brand keywords can still lose total clicks (competitors bid on brands; incrementality varies)
 3. **Keyword mining** ("what should I bid on?"): organic queries with high impressions but position > 5 are demand you're not capturing — cross-check against `get_keyword_performance` to skip terms already covered, then propose via `draft_keywords`
 4. **Organic drop diagnosis**: `diagnose_gsc_traffic_drop` first — it finds the day the clicks stepped down, the pages, queries, devices and countries that lost, and inspects the top losing pages for indexing causes. Drill into one dimension or a custom pair of periods (year over year) with `compare_gsc_periods`, and check more pages with `check_gsc_indexing`. Cross-reference the drop date with `list_gtm_versions` (a publish near it), `get_change_history` and GA4
-5. **Indexing and sitemaps** ("is my page indexed?", "why isn't Google showing this page?"): `inspect_gsc_url` for one page, `check_gsc_indexing` for ad final URLs or a list of pages, `list_gsc_sitemaps` for sitemap errors and stale downloads. Indexing a single page is requested in the Search Console UI
+5. **Indexing and sitemaps** ("is my page indexed?", "why isn't Google showing this page?"): `inspect_gsc_url` for one page, `check_gsc_indexing` for ad final URLs or a list of pages, `list_gsc_sitemaps` for sitemap errors and stale downloads. A fixed sitemap can be resubmitted with the Search Console write tools where they are enabled; indexing a single page is requested in the Search Console UI
 6. GSC data lags ~2 days — never compare a GSC window against an Ads/GA4 window that includes yesterday
 
 ### When user asks "is everything tagged correctly" or wants a GTM audit

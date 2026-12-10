@@ -1947,6 +1947,40 @@ def diagnose_gsc_traffic_drop(
 
 
 # ---------------------------------------------------------------------------
+# Google Search Console — writes (opt-in: gsc.write_enabled)
+# ---------------------------------------------------------------------------
+
+
+@_tool(title="Draft submitting or removing a sitemap", annotations=_DESTRUCTIVE, tags={"gsc"})
+@_safe
+def draft_gsc_sitemap(
+    sitemap_url: str,
+    site_url: str = "",
+    action: str = "submit",
+) -> dict:
+    """Draft submitting a sitemap to Search Console, or removing one — returns a PREVIEW.
+
+    action "submit" asks Google to read the sitemap (a resubmit asks for a
+    re-read); the draft checks that the file is reachable and belongs to the
+    property. action "delete" removes a submitted sitemap from Search Console
+    and its report; pages stay indexed, and it needs a double confirmation.
+    Refused unless gsc.write_enabled is set; the Google account needs Owner
+    or Full user permission on the property. Returns the current state of
+    the sitemap and a plan_id for confirm_and_apply.
+
+    Args:
+        sitemap_url: Full URL of the sitemap file, inside the property (e.g.
+            "https://example.com/sitemap.xml").
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        action: "submit" (default) or "delete".
+    """
+    from adloop.gsc.write import draft_gsc_sitemap as _impl
+
+    return _impl(current_config(), sitemap_url=sitemap_url, site_url=site_url, action=action)
+
+
+# ---------------------------------------------------------------------------
 # Google Ads Read Tools
 # ---------------------------------------------------------------------------
 

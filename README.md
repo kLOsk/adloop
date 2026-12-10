@@ -213,6 +213,14 @@ The Google account also needs **Edit** permission on the container (and **Publis
 | `compare_gsc_periods` | Two periods side by side (default: last 28 final days vs the 28 before, or year over year): totals with the change explained, plus the queries/pages that lost and gained most, new and lost ones included |
 | `diagnose_gsc_traffic_drop` | One call for "organic traffic dropped": the day it stepped down, the pages, queries, devices and countries that lost, and the indexing state of the top losing pages |
 
+#### Search Console write tools (opt-in)
+
+Off by default. Set `gsc.write_enabled: true` in `~/.adloop/config.yaml` and restart; the next call asks you to re-consent with the Search Console read-write scope, which is never part of the default grant. Everything follows the usual draft → preview → `confirm_and_apply` flow.
+
+| Tool | What It Does |
+|------|-------------|
+| `draft_gsc_sitemap` | Submit or resubmit a sitemap (checked for reachability and property first), or delete one from Search Console (double confirmation; pages stay indexed) |
+
 ### Web Performance Tools
 
 | Tool | What It Does |

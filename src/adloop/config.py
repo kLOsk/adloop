@@ -37,6 +37,10 @@ class AdsConfig:
 @dataclass
 class GscConfig:
     site_url: str = ""  # e.g. "https://example.com/" or "sc-domain:example.com"
+    # Opt-in: Search Console write tools (submit/remove sitemaps, add/remove
+    # properties). Off by default so nobody grants the read-write
+    # ``webmasters`` scope unless they use it.
+    write_enabled: bool = False
 
 
 @dataclass
@@ -313,6 +317,7 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
         ),
         gsc=GscConfig(
             site_url=_text(gsc_raw, "site_url"),
+            write_enabled=_flag(gsc_raw, "write_enabled"),
         ),
         gtm=GtmConfig(
             account_id=_text(gtm_raw, "account_id"),

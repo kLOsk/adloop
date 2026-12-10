@@ -88,12 +88,15 @@ CLOUD_NOTE = (
 # heading line. Each runs until the next heading of the same or a higher level.
 CLOUD_DROPPED_SECTIONS = [
     "### Google Tag Manager Write Tools",
+    "### Google Search Console Write Tools",
 ]
 
 # Anything matching these after the drop names a tool Cloud doesn't offer.
 CLOUD_UNAVAILABLE_MARKERS = [
     r"gtm\.write_enabled",
     r"\bdraft_\w*gtm\w*",
+    r"gsc\.write_enabled",
+    r"\bdraft_gsc_\w*",
 ]
 
 # (old, new) pairs. Every ``old`` must occur in the source at least once.
@@ -346,6 +349,7 @@ SUBSECTION_ROUTES: list[tuple[str, str]] = [
     ("### Google Tag Manager Read Tools", ANALYTICS),
     ("### Google Tag Manager Write Tools", ANALYTICS),
     ("### Google Search Console Read Tools", ANALYTICS),
+    ("### Google Search Console Write Tools", ANALYTICS),
     ("### Web Performance Tools", ANALYTICS),
     ("### Merchant Center Read Tools", ADS_TOOLS),
     ("### Reddit Ads Read Tools", REDDIT),

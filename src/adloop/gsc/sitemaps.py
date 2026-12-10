@@ -150,7 +150,8 @@ def get_gsc_sitemap(
             return {
                 "error": (
                     f"'{sitemap_url}' is not submitted for '{site_url}'. "
-                    "list_gsc_sitemaps shows the submitted ones."
+                    "list_gsc_sitemaps shows the submitted ones; "
+                    "draft_gsc_sitemap submits a new one."
                 )
             }
         raise
