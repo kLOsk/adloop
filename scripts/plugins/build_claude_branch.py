@@ -10,11 +10,11 @@ directory follows the ``claude`` branch, which holds the Claude plugin alone:
   - ``skills/`` (the orchestration rules)
   - ``.claude-plugin/icon.png`` (the icon, which ``main`` keeps under
     ``assets/``; the directory looks for it beside the manifest), ``LICENSE``
-  - ``README.md``, without the sections on what you need and how to install
+  - ``README.md``, a short one written for the branch (``BRANCH_README``)
 
 The directory's policy check also refuses a plugin whose text holds web
-addresses, commands or similar (see ``SKILL_REFUSED``). The skill files and
-the README are reworded for that on the way; ``main`` keeps its wording.
+addresses, commands or similar (see ``SKILL_REFUSED``). The skill files are
+reworded for that on the way; ``main`` keeps its wording.
 
 Run it after the release commit on the plugins repository's ``main``:
 
@@ -75,51 +75,37 @@ ALLOWED_SUFFIXES = {
 }
 ALLOWED_NAMES = {"LICENSE"}
 
-# README sections left out, matched by their heading line. Each runs until the
-# next heading of the same or a higher level. "Install" goes as a whole: its
-# other parts are about the other assistants, and the directory's policy check
-# refuses install steps, also in plain words and also in the README. It reads
-# "What you need" (sign up, connect, sign in) as such steps too.
-README_DROPPED_SECTIONS = [
-    "## What you need",
-    "## Install",
-]
-README_REPLACED_SECTIONS = {
-    "## What's in this repository": (
-        "## About this branch\n"
-        "\n"
-        "This branch holds the Claude plugin only: the manifest, the MCP server "
-        "entry and the skill with AdLoop's orchestration rules. It is built from "
-        "the [main branch](https://github.com/kLOsk/adloop-plugins), which also "
-        "packages AdLoop Cloud for Cursor, Gemini CLI, and ChatGPT and Codex.\n"
-    ),
-}
+# The branch has a README of its own. The directory's automatic policy check
+# (since December 2026) refuses a plugin when a file holds install steps (also
+# in plain words), commands, hook names, command-line options or key headers,
+# and outside the top-level README, changelog and licence also web addresses,
+# bare domains, email addresses, variables such as $TOKEN and names of
+# settings files. The check matches words, so harmless text is refused too:
+# main's README, cut down section by section, kept being read as install
+# steps. This one says what the branch is and where the rest is described.
+BRANCH_README = """\
+# AdLoop Cloud for Claude
 
+Google Ads, Microsoft Advertising, Reddit Ads and Google Analytics in Claude, with a preview and your approval before every change.
 
-# The directory's automatic policy check (since December 2026) refuses a
-# plugin when a file other than the top-level README, changelog or licence
-# holds a web address, a bare domain, an email address, an install, download
-# or shell command, a variable such as $TOKEN, or the name of a settings file.
-# It also flags hook names, command-line options and steps that start another
-# AI agent, in the README too. The check matches words, so harmless text is
-# refused as well. The branch's copies are reworded; each phrase must still be
-# in the source, so a change upstream stops the build instead of slipping by.
-README_REPLACEMENTS: list[tuple[str, str]] = [
-    (
-        "The plugins contain no executable code. No hooks, no local servers, "
-        "nothing that runs on your machine.",
-        "The plugins contain no executable code and nothing that runs on your "
-        "machine.",
-    ),
-]
-# What must not be left in the README, which may keep its web addresses.
-README_REFUSED: list[tuple[str, re.Pattern[str]]] = [
-    ("install step", re.compile(r"\binstall", re.IGNORECASE)),
-    ("hook", re.compile(r"\bhooks?\b", re.IGNORECASE)),
-    ("command-line option", re.compile(r"(?<![\w-])--[a-z]")),
-    ("credentials", re.compile(r"\bAPI keys?\b|\bBearer\b", re.IGNORECASE)),
-]
+This branch holds the Claude edition of AdLoop Cloud: the manifest, the entry for AdLoop's hosted MCP server and the skill with AdLoop's orchestration rules. It contains no executable code. The [main branch](https://github.com/kLOsk/adloop-plugins) describes the product, its safety model and the editions for other assistants.
 
+## Links
+
+- Website: [getadloop.com](https://getadloop.com)
+- Documentation: [docs.getadloop.com](https://docs.getadloop.com)
+- Privacy policy: [getadloop.com/privacy](https://getadloop.com/privacy)
+- Terms of service: [getadloop.com/terms](https://getadloop.com/terms)
+- Support: [hello@getadloop.com](mailto:hello@getadloop.com)
+
+## License
+
+[MIT](LICENSE)
+"""
+
+# The skill files are main's, reworded for the same check. Each phrase must
+# still be in the source, so a change upstream stops the build instead of
+# slipping by.
 SKILLS = "skills/"
 # The note sync_skill.py puts on top of every generated file names a script
 # path, a repository address and a rules file.
@@ -210,72 +196,6 @@ def resolve(ref: str) -> str | None:
         return None
 
 
-def heading_level(line: str) -> int:
-    stripped = line.lstrip("#")
-    hashes = len(line) - len(stripped)
-    return hashes if hashes and stripped.startswith(" ") else 0
-
-
-def rewrite_sections(text: str) -> str:
-    """Drop or replace whole README sections, failing when one is missing."""
-    lines = text.split("\n")
-    wanted = {heading: None for heading in README_DROPPED_SECTIONS}
-    wanted.update(README_REPLACED_SECTIONS)
-    seen: set[str] = set()
-    out: list[str] = []
-    skipping = 0  # heading level of the section being left out
-    in_code = False
-    for line in lines:
-        if line.startswith("```"):
-            in_code = not in_code
-        level = 0 if in_code else heading_level(line)
-        if level and skipping and level <= skipping:
-            skipping = 0
-        if level and line.strip() in wanted:
-            seen.add(line.strip())
-            skipping = level
-            replacement = wanted[line.strip()]
-            if replacement is not None:
-                out.extend(replacement.split("\n"))
-            continue
-        if not skipping:
-            out.append(line)
-    missing = sorted(set(wanted) - seen)
-    if missing:
-        raise BuildError(
-            "README.md no longer has these sections: "
-            + ", ".join(missing)
-            + f". Update {Path(__file__).name}."
-        )
-    return "\n".join(out)
-
-
-def reword_readme(text: str) -> str:
-    """The README without the phrases the policy check refuses."""
-    missing = [old for old, _ in README_REPLACEMENTS if old not in text]
-    if missing:
-        raise BuildError(
-            "README.md no longer has these phrases: "
-            + "; ".join(repr(old.strip()[:60]) for old in missing)
-            + f". Update README_REPLACEMENTS in {Path(__file__).name}."
-        )
-    for old, new in README_REPLACEMENTS:
-        text = text.replace(old, new)
-    refused = [
-        f"  {README}:{number}: {what}: {found.group(0)!r}"
-        for number, line in enumerate(text.splitlines(), start=1)
-        for what, pattern in README_REFUSED
-        if (found := pattern.search(line))
-    ]
-    if refused:
-        raise BuildError(
-            "Claude's plugin directory refuses this text in the README. Add a "
-            f"rewording to README_REPLACEMENTS in {Path(__file__).name}:\n"
-            + "\n".join(refused)
-        )
-    return text
-
-
 def reword_skills(files: dict[str, str]) -> dict[str, str]:
     """The skill files (path → text) without what the policy check refuses."""
     unused = [
@@ -348,13 +268,12 @@ def move_icon(manifest: str) -> str:
 def build_tree(source: str) -> tuple[str, str]:
     """Write the branch's tree to the object store; return (tree, version)."""
     entries = selected_entries(source)
-    readme = reword_readme(rewrite_sections(git("show", f"{source}:{README}"))) + "\n"
     manifest = git("show", f"{source}:{MANIFEST}")
     version = json.loads(manifest).get("version")
     if not version:
         raise BuildError(f"{MANIFEST} has no version")
     rewritten = {
-        README: git("hash-object", "-w", "--stdin", stdin=readme),
+        README: git("hash-object", "-w", "--stdin", stdin=BRANCH_README),
         MANIFEST: git("hash-object", "-w", "--stdin", stdin=move_icon(manifest) + "\n"),
     }
     skills = reword_skills({

@@ -6,8 +6,9 @@ plugins repository keeps it under assets/ for the other assistants. So the
 icon moves on the way, and the manifest has to name the place it moved to.
 
 The directory's policy check refuses web addresses, commands and similar text
-in the plugin's files, so the branch's copies of the skill and the README are
-reworded, and the build stops when such text is left in a skill file.
+in the plugin's files, so the branch's copies of the skill files are reworded,
+the build stops when such text is left in one, and the branch has a short
+README of its own.
 """
 
 import importlib.util
@@ -192,7 +193,7 @@ def test_only_the_claude_plugin_is_on_the_branch(repo, build):
         "skills/adloop/references/tools.md",
     }
     readme = run(repo, "show", "claude:README.md")
-    assert "Intro." in readme
+    assert readme.startswith("# AdLoop Cloud for Claude")
     assert "Cursor steps" not in readme
 
 
@@ -267,21 +268,21 @@ def test_the_skill_files_lose_what_the_directory_policy_refuses(repo, build):
     assert run(repo, "show", "main:skills/adloop/SKILL.md") == SKILL.strip()
 
 
-def test_the_readme_loses_what_the_directory_policy_refuses(repo, build):
+def test_the_branch_has_a_readme_of_its_own(repo, build):
     commit(repo)
 
     assert build.main() == 0
 
     readme = run(repo, "show", "claude:README.md")
-    assert "no executable code and nothing that runs on your machine." in readme
+    assert "This branch holds the Claude edition of AdLoop Cloud" in readme
+    assert "[MIT](LICENSE)" in readme
+    # Nothing of main's README, which the directory read as install steps.
     for refused in (
-        "hooks", "--plugin-dir", "API key", "What you need", "Sign in", "Install",
-        "Claude steps", "header",
+        "Intro.", "hooks", "--plugin-dir", "API key", "What you need", "Sign in",
+        "Install", "install", "Claude steps", "header",
     ):
         assert refused not in readme
-    # The top-level README may keep web addresses.
-    assert "`https://mcp.getadloop.com/mcp`" in readme
-    assert "## What's in this repository" not in readme and "## About this branch" in readme
+    assert (repo / "README.md").read_text(encoding="utf-8") == README
 
 
 @pytest.mark.parametrize(
@@ -317,25 +318,4 @@ def test_a_rewording_that_matches_nothing_any_more_stops_the_build(repo, build, 
     out = capsys.readouterr().out
     assert "no longer have these phrases" in out
     assert "Headlines are for punchy hooks." in out
-    assert run(repo, "branch", "--list", "claude") == ""
-
-
-def test_a_readme_phrase_that_is_gone_stops_the_build(repo, build, capsys):
-    write(repo, "README.md", README.replace("No hooks, no local servers, ", ""))
-    commit(repo)
-
-    assert build.main() == 1
-
-    assert "README.md no longer has these phrases" in capsys.readouterr().out
-    assert run(repo, "branch", "--list", "claude") == ""
-
-
-def test_refused_text_left_in_the_readme_stops_the_build(repo, build, capsys):
-    write(repo, "README.md", README.replace("Intro.", "Intro. Create an API key first."))
-    commit(repo)
-
-    assert build.main() == 1
-
-    out = capsys.readouterr().out
-    assert "README.md:3: credentials: 'API key'" in out
     assert run(repo, "branch", "--list", "claude") == ""
