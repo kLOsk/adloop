@@ -89,6 +89,18 @@ Display paths appear in the display URL (e.g. `example.com/Products/Pricing`).
 
 Property formats: `https://example.com/` (URL-prefix) vs `sc-domain:example.com` (domain property).
 
+Google accepts a wrong language ID silently, so confirm anything not listed here with:
+`SELECT language_constant.id, language_constant.code, language_constant.name FROM language_constant`
+
+| ID | Code | Language |
+|----|------|----------|
+| 1000 | en | English |
+| 1017 | zh_CN | Chinese (simplified) |
+
+| ID | Country |
+|----|---------|
+| 2276 | Germany |
+
 Reddit downloads `image_url` when the post is created. Use compact mode for audits. In harnesses with subagents, heavy multi-tool audits can additionally be delegated to a subagent that returns only the summary.
 """
 
@@ -178,7 +190,7 @@ def test_only_the_claude_plugin_is_on_the_branch(repo, build):
         "skills/adloop/references/tools.md",
     }
     readme = run(repo, "show", "claude:README.md")
-    assert "Claude steps" in readme
+    assert "Intro." in readme
     assert "Cursor steps" not in readme
 
 
@@ -239,6 +251,11 @@ def test_the_skill_files_lose_what_the_directory_policy_refuses(repo, build):
     assert "the domain followed by `Products/Pricing`" in reference
     assert "`sc-domain:` followed by the domain (domain property)" in reference
     assert "Reddit fetches `image_url`" in reference
+    assert "| ID | Language |\n|----|----------|\n| 1000 | English |" in reference
+    assert "| 1017 | Chinese (simplified) |" in reference
+    assert "| 2276 | Germany |" in reference
+    assert "zh_CN" not in reference and "language_constant.code" not in reference
+    assert "confirm anything not listed here with a `run_gaql` query on that resource." in reference
     assert reference.rstrip().endswith("Use compact mode for audits.")
     # Query fields are not web addresses and stay as they are.
     assert "`SELECT campaign.id, campaign.name FROM campaign`" in skill
@@ -256,11 +273,11 @@ def test_the_readme_loses_what_the_directory_policy_refuses(repo, build):
     readme = run(repo, "show", "claude:README.md")
     assert "no executable code and nothing that runs on your machine." in readme
     assert "Nothing has to be copied or set up by hand." in readme
-    for refused in ("hooks", "--plugin-dir", "API key", "Any other MCP client", "header"):
+    for refused in ("hooks", "--plugin-dir", "API key", "Install", "Claude steps", "header"):
         assert refused not in readme
     # The top-level README may keep web addresses.
     assert "`https://mcp.getadloop.com/mcp`" in readme
-    assert "Claude steps." in readme
+    assert "## What's in this repository" not in readme and "## About this branch" in readme
 
 
 @pytest.mark.parametrize(
@@ -306,4 +323,15 @@ def test_a_readme_phrase_that_is_gone_stops_the_build(repo, build, capsys):
     assert build.main() == 1
 
     assert "README.md no longer has these phrases" in capsys.readouterr().out
+    assert run(repo, "branch", "--list", "claude") == ""
+
+
+def test_refused_text_left_in_the_readme_stops_the_build(repo, build, capsys):
+    write(repo, "README.md", README.replace("Intro.", "Intro. Create an API key first."))
+    commit(repo)
+
+    assert build.main() == 1
+
+    out = capsys.readouterr().out
+    assert "README.md:3: credentials: 'API key'" in out
     assert run(repo, "branch", "--list", "claude") == ""
