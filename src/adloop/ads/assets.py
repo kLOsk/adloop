@@ -1475,11 +1475,6 @@ def _amount(value: object, label: str, errors: list[str]) -> float:
     return amount
 
 
-def _micros(amount: float) -> int:
-    """Currency units to micros, rounded (19.99 -> 19_990_000)."""
-    return round(float(amount) * 1_000_000)
-
-
 def _iso_date(value: str) -> bool:
     from datetime import date
 
@@ -1775,17 +1770,19 @@ def update_promotion(
 
 
 def _populate_promotion(client, asset, promo: dict) -> None:
+    from adloop.ads.currency import to_micros
+
     p = asset.promotion_asset
     p.promotion_target = promo["promotion_target"]
     if promo.get("money_off"):
-        p.money_amount_off.amount_micros = _micros(promo["money_off"])
+        p.money_amount_off.amount_micros = to_micros(promo["money_off"])
         p.money_amount_off.currency_code = promo["currency_code"]
     elif promo.get("percent_off"):
         p.percent_off = round(float(promo["percent_off"]) * 10_000)
     if promo.get("promotion_code"):
         p.promotion_code = promo["promotion_code"]
     elif promo.get("orders_over_amount"):
-        p.orders_over_amount.amount_micros = _micros(promo["orders_over_amount"])
+        p.orders_over_amount.amount_micros = to_micros(promo["orders_over_amount"])
         p.orders_over_amount.currency_code = promo["currency_code"]
     if promo.get("occasion"):
         p.occasion = getattr(client.enums.PromotionExtensionOccasionEnum, promo["occasion"])
@@ -1808,6 +1805,8 @@ def _apply_create_promotion(client, cid: str, changes: dict) -> dict:
 
 
 def _apply_update_promotion(client, cid: str, changes: dict) -> dict:
+    from adloop.ads.currency import to_micros
+
     _check_unchanged(client, cid, changes, _PROMOTION_FIELDS)
     changed, promo, before = changes["set"], changes["promotion"], changes["previous"]
 
@@ -1832,7 +1831,7 @@ def _apply_update_promotion(client, cid: str, changes: dict) -> dict:
                 if before.get("money_off"):
                     paths.append("promotion_asset.money_amount_off")
             else:
-                p.money_amount_off.amount_micros = _micros(promo["money_off"])
+                p.money_amount_off.amount_micros = to_micros(promo["money_off"])
                 p.money_amount_off.currency_code = promo["currency_code"]
                 paths += [f"promotion_asset.money_amount_off.{f}" for f in ("amount_micros", "currency_code")]
                 if before.get("percent_off"):
@@ -1844,7 +1843,7 @@ def _apply_update_promotion(client, cid: str, changes: dict) -> dict:
                 if before.get("orders_over_amount"):
                     paths.append("promotion_asset.orders_over_amount")
             elif promo["orders_over_amount"]:
-                p.orders_over_amount.amount_micros = _micros(promo["orders_over_amount"])
+                p.orders_over_amount.amount_micros = to_micros(promo["orders_over_amount"])
                 p.orders_over_amount.currency_code = promo["currency_code"]
                 paths += [f"promotion_asset.orders_over_amount.{f}" for f in ("amount_micros", "currency_code")]
                 if before.get("promotion_code"):
@@ -1963,6 +1962,8 @@ def draft_price_asset(
 
 
 def _apply_create_price_asset(client, cid: str, changes: dict) -> dict:
+    from adloop.ads.currency import to_micros
+
     def populate(asset, price):
         p = asset.price_asset
         p.type_ = getattr(client.enums.PriceExtensionTypeEnum, price["price_type"])
@@ -1973,7 +1974,7 @@ def _apply_create_price_asset(client, cid: str, changes: dict) -> dict:
             offering = client.get_type("PriceOffering")
             offering.header = row["header"]
             offering.description = row["description"]
-            offering.price.amount_micros = _micros(row["price"])
+            offering.price.amount_micros = to_micros(row["price"])
             offering.price.currency_code = price["currency_code"]
             offering.final_url = row["final_url"]
             if row.get("final_mobile_url"):

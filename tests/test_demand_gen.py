@@ -111,6 +111,15 @@ class TestCampaignMutate:
         client = _FakeClient()
         return client, demand_gen.build_demand_gen_campaign_operations(client, "1234567890", changes)
 
+    def test_money_is_converted_to_micros_without_truncating(self):
+        # int(2.01 * 1_000_000) is 2_009_999
+        _, ops = self._ops(daily_budget=2.01, target_cpa=4.02)
+        assert ops[0].campaign_budget_operation.create.amount_micros == 2_010_000
+        assert ops[1].campaign_operation.create.target_cpa.target_cpa_micros == 4_020_000
+
+        _, capped = self._ops(bidding_strategy="TARGET_SPEND", target_cpa=None, max_cpc=2.05)
+        assert capped[1].campaign_operation.create.target_spend.cpc_bid_ceiling_micros == 2_050_000
+
     def test_operations_follow_googles_flow(self):
         client, ops = self._ops()
         assert [op._pb.WhichOneof("operation") for op in ops] == [

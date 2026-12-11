@@ -2897,3 +2897,70 @@ def test_url_check_refuses_a_name_that_resolves_to_an_internal_address(monkeypat
     errors, _ = write._validate_urls([url], timeout=2)
 
     assert "non-public" in errors[url]
+
+
+def test_apply_update_ad_group_converts_cpc_to_micros_without_truncating():
+    # int(2.01 * 1_000_000) is 2_009_999
+    ad_group_service = _FakeAdGroupService()
+    client = _FakeClient({"AdGroupService": ad_group_service})
+
+    write._apply_update_ad_group(client, "1234567890", {"ad_group_id": "2002", "max_cpc": 2.01})
+
+    assert ad_group_service.operations[0].update.cpc_bid_micros == 2_010_000
+
+
+def test_apply_create_campaign_converts_money_to_micros_without_truncating():
+    def create(**changes):
+        google_ads_service = _FakeGoogleAdsService(
+            [
+                _FakeMutateOperationResponse("campaign_budget_result", "customers/1234567890/campaignBudgets/1"),
+                _FakeMutateOperationResponse("campaign_result", "customers/1234567890/campaigns/2"),
+                _FakeMutateOperationResponse("ad_group_result", "customers/1234567890/adGroups/3"),
+            ]
+        )
+        client = _FakeClient(
+            {
+                "GoogleAdsService": google_ads_service,
+                "CampaignService": _FakePathService("campaigns"),
+                "CampaignBudgetService": _FakePathService("campaignBudgets"),
+                "AdGroupService": _FakePathService("adGroups"),
+            }
+        )
+        write._apply_create_campaign(
+            client,
+            "1234567890",
+            {
+                "campaign_name": "Launch",
+                "channel_type": "SEARCH",
+                "ad_group_name": "Terms",
+                "geo_target_ids": [],
+                "language_ids": [],
+                **changes,
+            },
+        )
+        return google_ads_service.operations
+
+    manual = create(daily_budget=2.01, bidding_strategy="MANUAL_CPC", max_cpc=2.03)
+    assert manual[0].campaign_budget_operation.create.amount_micros == 2_010_000
+    assert manual[2].ad_group_operation.create.cpc_bid_micros == 2_030_000
+
+    target_cpa = create(daily_budget=50, bidding_strategy="TARGET_CPA", target_cpa=4.02)
+    assert target_cpa[1].campaign_operation.create.maximize_conversions.target_cpa_micros == 4_020_000
+
+    target_spend = create(daily_budget=50, bidding_strategy="TARGET_SPEND", max_cpc=2.05)
+    assert target_spend[1].campaign_operation.create.target_spend.cpc_bid_ceiling_micros == 2_050_000
+
+
+def test_apply_update_campaign_converts_money_to_micros_without_truncating():
+    def update(**changes):
+        google_ads_service = _FakeGoogleAdsService(
+            [_FakeMutateOperationResponse("campaign_result", "customers/1234567890/campaigns/1")]
+        )
+        client = _FakeClient(
+            {"GoogleAdsService": google_ads_service, "CampaignService": _FakePathService("campaigns")}
+        )
+        write._apply_update_campaign(client, "1234567890", {"campaign_id": "1001", **changes})
+        return google_ads_service.operations[0].campaign_operation.update
+
+    assert update(max_cpc=2.01).target_spend.cpc_bid_ceiling_micros == 2_010_000
+    assert update(bidding_strategy="TARGET_CPA", target_cpa=4.02).maximize_conversions.target_cpa_micros == 4_020_000
