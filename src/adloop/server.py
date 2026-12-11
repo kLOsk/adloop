@@ -3554,6 +3554,24 @@ def run_gaql(
     )
 
 
+@_tool(title="Google Ads query reference", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_gaql_reference() -> dict:
+    """Return a quick reference for GAQL, the Google Ads Query Language.
+
+    The syntax, the common resources and fields, date ranges, the rules
+    behind the most frequent query errors and ready-made example queries,
+    as markdown in `reference`. It is the text run_gaql queries are written
+    from. The server returns it from its own files: no account is read.
+
+    Full language reference of the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/query/overview
+    """
+    from adloop.ads.gaql_reference import gaql_reference as _impl
+
+    return _impl()
+
+
 # ---------------------------------------------------------------------------
 # Google Ads Write Tools (Safety Layer)
 # ---------------------------------------------------------------------------

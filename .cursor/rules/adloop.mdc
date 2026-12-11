@@ -91,6 +91,7 @@ You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertisi
 | `get_campaign_settings` | Every setting that decides how far a Search campaign reaches, one flat record per campaign: networks, location option, campaign-level broad match, bidding and budget, tracking template / URL suffix / custom parameters, and the AI Max state. `widening_settings` and `insights[]` name anything that lets ads reach beyond the chosen keywords and locations. The one call for a recurring "did Google switch something on?" audit | `campaign_id` (optional) |
 | `get_custom_conversion_goals` | Custom conversion goals (named sets of conversion actions) and one campaign's goal config | `campaign_id` (optional) |
 | `run_gaql` | Custom queries not covered by other tools | `query`, `format` (table/json/csv) |
+| `get_gaql_reference` | Before writing a `run_gaql` query: the GAQL Quick Reference (syntax, common resources and fields, date ranges, the rules behind most query errors, ready-made queries), returned by the server. Reads no account | (none) |
 
 **Return format notes:**
 - Ads read tools automatically compute `metrics.cost` and `metrics.cpa` from `metrics.cost_micros` — no manual division needed. `metrics.currency` contains the account's currency code (auto-detected).
@@ -981,6 +982,27 @@ LIMIT 20
 SELECT ad_group.id, ad_group.name, ad_group.status
 FROM ad_group
 WHERE campaign.id = 12345678
+```
+
+**Locations a campaign targets or excludes** (`negative` true = excluded; the value is `geoTargetConstants/<ID>`):
+```sql
+SELECT campaign_criterion.location.geo_target_constant, campaign_criterion.negative
+FROM campaign_criterion
+WHERE campaign.id = 12345678 AND campaign_criterion.type = 'LOCATION'
+```
+
+**Languages a campaign targets** (the value is `languageConstants/<ID>`):
+```sql
+SELECT campaign_criterion.language.language_constant
+FROM campaign_criterion
+WHERE campaign.id = 12345678 AND campaign_criterion.type = 'LANGUAGE'
+```
+
+**Language IDs by code** (Google accepts a wrong language ID silently, so look it up):
+```sql
+SELECT language_constant.id, language_constant.code, language_constant.name
+FROM language_constant
+WHERE language_constant.code IN ('en', 'de')
 ```
 
 ## Ad Copy Character Limits
