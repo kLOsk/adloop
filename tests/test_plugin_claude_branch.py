@@ -84,7 +84,15 @@ Apps such as claude.ai cache the tool list. Tell the user to contact AdLoop supp
 
 Headlines are for punchy hooks. Set the display URL (e.g. `example.com/Features/Pricing` instead of bare `example.com`).
 
-Query `SELECT campaign.id, campaign.name FROM campaign` and divide `metrics.cost_micros`.
+## GAQL Quick Reference
+
+See [references/gaql.md](references/gaql.md). Read it before writing a `run_gaql` query.
+
+Read both back with `run_gaql` (`campaign.start_date_time`) and divide `metrics.cost_micros`.
+"""
+GAQL = NOTE + """
+
+`SELECT campaign.id, campaign.name FROM campaign WHERE segments.date DURING LAST_7_DAYS`
 """
 REFERENCE = NOTE + """
 
@@ -103,6 +111,18 @@ Google accepts a wrong language ID silently, so confirm anything not listed here
 | ID | Country |
 |----|---------|
 | 2276 | Germany |
+
+5. Present a summary with the key metrics: spend (`metrics.cost`), clicks, conversions, CPA (`metrics.cpa`), CTR
+1. Call `get_campaign_performance` to find the right `campaign.id`
+4. Call `get_campaign_performance` to get the right `campaign.id`
+3. Use `run_gaql` to find ad group IDs: `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}`
+   - Check existing ad groups via `run_gaql`: `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}` — avoid duplicate ad group names
+   - For an ad group: `run_gaql` with `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}` (or filter by name)
+   - Geo: `SELECT campaign_criterion.location.geo_target_constant FROM campaign_criterion WHERE campaign.id = {id} AND campaign_criterion.type = 'LOCATION'`
+   - Language: `SELECT campaign_criterion.language.language_constant FROM campaign_criterion WHERE campaign.id = {id} AND campaign_criterion.type = 'LANGUAGE'`
+- Ads read tools automatically compute `metrics.cost` and `metrics.cpa` from `metrics.cost_micros` — no manual division needed.
+- `get_recommendations` returns each recommendation's `recommendation.id` (what `draft_dismiss_recommendations` takes).
+| `draft_dismiss_recommendations` | Dismiss | `recommendation_ids` (`recommendation.id` from `get_recommendations`) |
 
 Reddit downloads `image_url` when the post is created. Use compact mode for audits. In harnesses with subagents, heavy multi-tool audits can additionally be delegated to a subagent that returns only the summary.
 """
@@ -139,6 +159,7 @@ def repo(tmp_path):
     write(repo, "rules/adloop.mdc", "rule\n")
     write(repo, "skills/adloop/SKILL.md", SKILL)
     write(repo, "skills/adloop/references/tools.md", REFERENCE)
+    write(repo, "skills/adloop/references/gaql.md", GAQL)
     return repo
 
 
@@ -260,8 +281,8 @@ def test_the_skill_files_lose_what_the_directory_policy_refuses(repo, build):
     assert "zh_CN" not in reference and "language_constant.code" not in reference
     assert "confirm anything not listed here with a `run_gaql` query on that resource." in reference
     assert reference.rstrip().endswith("Use compact mode for audits.")
-    # Query fields are not web addresses and stay as they are.
-    assert "`SELECT campaign.id, campaign.name FROM campaign`" in skill
+    # Query fields whose ending is not a domain ending stay as they are.
+    assert "`campaign.start_date_time`" in skill
     assert "`metrics.cost_micros`" in skill
     # main keeps its wording: the other assistants' copies are built from it.
     assert (repo / "skills/adloop/SKILL.md").read_text(encoding="utf-8") == SKILL
@@ -319,3 +340,55 @@ def test_a_rewording_that_matches_nothing_any_more_stops_the_build(repo, build, 
     assert "no longer have these phrases" in out
     assert "Headlines are for punchy hooks." in out
     assert run(repo, "branch", "--list", "claude") == ""
+
+
+def test_the_query_reference_stays_off_the_branch(repo, build):
+    """Fields such as campaign.id read as web addresses to the directory's
+    check, so the reference comes from the server's get_gaql_reference tool."""
+    commit(repo)
+
+    assert build.main() == 0
+
+    files = run(repo, "ls-tree", "-r", "--name-only", "claude").splitlines()
+    assert "skills/adloop/references/gaql.md" not in files
+    assert "skills/adloop/references/gaql.md" in run(
+        repo, "ls-tree", "-r", "--name-only", "main"
+    ).splitlines()
+    skill = run(repo, "show", "claude:skills/adloop/SKILL.md")
+    reference = run(repo, "show", "claude:skills/adloop/references/tools.md")
+    assert "Call `get_gaql_reference` before writing a `run_gaql` query." in skill
+    assert "gaql.md" not in skill
+    for text in (skill, reference):
+        assert "SELECT" not in text
+        for field in ("campaign.id", "ad_group.id", "ad_group.name", "metrics.cpa", "recommendation.id"):
+            assert field not in text
+    assert "spend (`cost`), clicks, conversions, CPA (`cpa`), CTR" in reference
+    assert "find the right campaign ID" in reference
+    assert "ad group IDs (the query for a campaign's ad groups is in `get_gaql_reference`)" in reference
+    assert "- Geo: the query for a campaign's locations in `get_gaql_reference`" in reference
+    assert "- Language: the query for a campaign's languages in `get_gaql_reference`" in reference
+    assert "each recommendation's `id` (what" in reference
+
+
+def test_a_query_field_left_in_a_skill_file_stops_the_build(repo, build, capsys):
+    write(
+        repo,
+        "skills/adloop/references/tools.md",
+        REFERENCE + "\nFilter with `segments.date DURING LAST_30_DAYS`.\n",
+    )
+    commit(repo)
+
+    assert build.main() == 1
+
+    out = capsys.readouterr().out
+    assert "query field that reads as a web address: 'segments.date'" in out
+    assert run(repo, "branch", "--list", "claude") == ""
+
+
+def test_a_missing_query_reference_stops_the_build(repo, build, capsys):
+    (repo / "skills/adloop/references/gaql.md").unlink()
+    commit(repo)
+
+    assert build.main() == 1
+
+    assert "missing on main: skills/adloop/references/gaql.md" in capsys.readouterr().out
