@@ -32,6 +32,8 @@ Intro.
 
 The plugins contain no executable code. No hooks, no local servers, nothing that runs on your machine. The only network connection they make is to `https://mcp.getadloop.com/mcp`.
 
+## What you need
+
 Sign in to AdLoop Cloud there and approve the connection. You don't paste an API key anywhere.
 
 ## Install
@@ -272,8 +274,10 @@ def test_the_readme_loses_what_the_directory_policy_refuses(repo, build):
 
     readme = run(repo, "show", "claude:README.md")
     assert "no executable code and nothing that runs on your machine." in readme
-    assert "Nothing has to be copied or set up by hand." in readme
-    for refused in ("hooks", "--plugin-dir", "API key", "Install", "Claude steps", "header"):
+    for refused in (
+        "hooks", "--plugin-dir", "API key", "What you need", "Sign in", "Install",
+        "Claude steps", "header",
+    ):
         assert refused not in readme
     # The top-level README may keep web addresses.
     assert "`https://mcp.getadloop.com/mcp`" in readme

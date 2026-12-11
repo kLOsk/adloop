@@ -10,7 +10,7 @@ directory follows the ``claude`` branch, which holds the Claude plugin alone:
   - ``skills/`` (the orchestration rules)
   - ``.claude-plugin/icon.png`` (the icon, which ``main`` keeps under
     ``assets/``; the directory looks for it beside the manifest), ``LICENSE``
-  - ``README.md``, without the install section (the other assistants' steps)
+  - ``README.md``, without the sections on what you need and how to install
 
 The directory's policy check also refuses a plugin whose text holds web
 addresses, commands or similar (see ``SKILL_REFUSED``). The skill files and
@@ -78,8 +78,10 @@ ALLOWED_NAMES = {"LICENSE"}
 # README sections left out, matched by their heading line. Each runs until the
 # next heading of the same or a higher level. "Install" goes as a whole: its
 # other parts are about the other assistants, and the directory's policy check
-# refuses install steps, also in plain words and also in the README.
+# refuses install steps, also in plain words and also in the README. It reads
+# "What you need" (sign up, connect, sign in) as such steps too.
 README_DROPPED_SECTIONS = [
+    "## What you need",
     "## Install",
 ]
 README_REPLACED_SECTIONS = {
@@ -108,10 +110,6 @@ README_REPLACEMENTS: list[tuple[str, str]] = [
         "nothing that runs on your machine.",
         "The plugins contain no executable code and nothing that runs on your "
         "machine.",
-    ),
-    (
-        "You don't paste an API key anywhere.",
-        "Nothing has to be copied or set up by hand.",
     ),
 ]
 # What must not be left in the README, which may keep its web addresses.
