@@ -81,7 +81,14 @@ CLOUD_NOTE = (
     "> **AdLoop Cloud edition.** These rules are for the hosted AdLoop server "
     "(`https://mcp.getadloop.com/mcp`). Google, Microsoft and Reddit connections, the "
     "maximum daily budget, the dry-run switch and the change log all live in "
-    f"{DASHBOARD}. Nothing is configured on the user's machine."
+    f"{DASHBOARD}. Nothing is configured on the user's machine.\n"
+    ">\n"
+    "> **When a tool answers that setup is not finished** (no ad platform "
+    "connected yet, or no account chosen), give the user the link from that "
+    "answer, say that only they can do this step in their browser, and wait "
+    "until they say it is done; then call the tool again. This app is already "
+    "connected to the workspace: don't ask the user to reconnect AdLoop and "
+    "don't call the tool again before they answer."
 )
 
 # Sections for tools AdLoop Cloud doesn't offer, matched by the start of their
