@@ -128,6 +128,9 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_campaign_settings` | One flat record per Search campaign — networks, location option, campaign-level broad match, bidding, budget, URL options and AI Max — with the settings that widen reach flagged |
 | `get_custom_conversion_goals` | Custom conversion goals with their actions, plus one campaign's goal config |
 | `run_gaql` | Arbitrary GAQL queries for anything else |
+| `get_keyword_bids` | Keywords of an ad group or campaign with their own and effective max CPC bids |
+| `get_bid_adjustments` | A campaign's device, location and ad schedule bid adjustments, and whether its bidding strategy uses them |
+| `get_labels` | Labels and what they are on (campaigns, ad groups, ads, keywords) |
 | `get_gaql_reference` | GAQL quick reference: syntax, common fields, ready-made queries |
 
 > **Brand lists** — a list is a `SharedSet` of type `BRANDS`; attaching it to a campaign is a `CampaignCriterion.brand_list` (`negative=true` excludes, `false` restricts), **not** a `CampaignSharedSet` like negative keyword lists. `remove_from_brand_list` and `detach_brand_list_from_campaigns` remove for real — `SharedCriterion` has no status field.
@@ -309,6 +312,10 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
+| `update_keyword_bids` | Set max CPC bids on keywords (MANUAL_CPC campaigns); raises capped by `max_bid_increase_pct`, bids re-read before applying |
+| `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window; refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
+| `draft_label` | Create, change or remove a label |
+| `draft_label_assignment` | Put a label on campaigns, ad groups, ads and keywords, or take it off |
 | `draft_responsive_search_ad` | Create RSA preview (3-15 headlines ≤30 chars, 2-4 descriptions ≤90 chars). Warns if headline/description count is below best practice. |
 | `draft_callouts` | Create callout assets (1-25 characters) for an ad group, a campaign or the account. |
 | `draft_structured_snippets` | Create structured snippet assets for an ad group, a campaign or the account, using official header values and 3-10 values. |

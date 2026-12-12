@@ -59,6 +59,12 @@ def probe_data_api(config: AdLoopConfig, property_name: str) -> None:
 
 # String match types accepted in dimension filters (GA4 StringFilter.MatchType).
 _STRING_OPS = ("EXACT", "BEGINS_WITH", "ENDS_WITH", "CONTAINS", "FULL_REGEXP", "PARTIAL_REGEXP")
+# The label GA4 shows for a dimension it received no value for. From early 2027
+# Google stores an empty string there instead, and a filter comparing against
+# the label finds nothing: GA4's EmptyFilter is the way to ask for those rows.
+# A filter for the label is therefore widened to "the label or empty", so it
+# returns the same rows before and after Google's change.
+NOT_SET = "(not set)"
 # Numeric comparisons accepted in metric filters (GA4 NumericFilter.Operation),
 # plus the symbols a caller is likely to type.
 _NUMERIC_OPS = {
@@ -118,7 +124,7 @@ def _build_filter(condition, *, kind: str, where: str, errors: list[str]):
     ``kind`` is "dimension" (string match or in-list) or "metric" (numeric
     comparison or BETWEEN).
     """
-    from google.analytics.data_v1beta.types import Filter, FilterExpression
+    from google.analytics.data_v1beta.types import Filter, FilterExpression, FilterExpressionList
 
     if not isinstance(condition, dict):
         errors.append(f"{where}: each condition must be an object like "
@@ -139,8 +145,14 @@ def _build_filter(condition, *, kind: str, where: str, errors: list[str]):
     case_sensitive = bool(condition.get("case_sensitive", False))
 
     flt = None
+    widened = None
     if kind == "dimension":
-        if op == "IN_LIST":
+        if op == "EMPTY":
+            if value not in (None, ""):
+                errors.append(f"{where}: EMPTY takes no value (it matches rows without one)")
+                return None
+            widened = _empty_or_label(field)
+        elif op == "IN_LIST":
             if isinstance(value, str) or not isinstance(value, (list, tuple)) or not value:
                 errors.append(f"{where}: IN_LIST needs 'values' as a non-empty list of strings")
                 return None
@@ -150,6 +162,13 @@ def _build_filter(condition, *, kind: str, where: str, errors: list[str]):
                     values=[str(v) for v in value], case_sensitive=case_sensitive,
                 ),
             )
+            if any(str(v).strip().lower() == NOT_SET for v in value):
+                widened = FilterExpression(or_group=FilterExpressionList(expressions=[
+                    FilterExpression(filter=flt),
+                    FilterExpression(filter=Filter(field_name=field, empty_filter=Filter.EmptyFilter())),
+                ]))
+        elif op == "EXACT" and isinstance(value, str) and value.strip().lower() == NOT_SET:
+            widened = _empty_or_label(field)
         elif op in _STRING_OPS:
             if not isinstance(value, (str, int, float)) or isinstance(value, bool) or value == "":
                 errors.append(f"{where}: {op} needs 'value' as a non-empty string")
@@ -165,7 +184,7 @@ def _build_filter(condition, *, kind: str, where: str, errors: list[str]):
         else:
             errors.append(
                 f"{where}: op {op!r} is not valid for dimensions; use one of "
-                f"{', '.join(_STRING_OPS)} or IN_LIST"
+                f"{', '.join(_STRING_OPS)}, IN_LIST or EMPTY"
             )
             return None
     else:
@@ -200,10 +219,25 @@ def _build_filter(condition, *, kind: str, where: str, errors: list[str]):
             )
             return None
 
-    expression = FilterExpression(filter=flt)
+    expression = widened if widened is not None else FilterExpression(filter=flt)
     if condition.get("not"):
         expression = FilterExpression(not_expression=expression)
     return expression
+
+
+def _empty_or_label(field: str):
+    """Rows where the dimension has no value: empty, or still labelled "(not set)"."""
+    from google.analytics.data_v1beta.types import Filter, FilterExpression, FilterExpressionList
+
+    return FilterExpression(or_group=FilterExpressionList(expressions=[
+        FilterExpression(filter=Filter(field_name=field, empty_filter=Filter.EmptyFilter())),
+        FilterExpression(filter=Filter(
+            field_name=field,
+            string_filter=Filter.StringFilter(
+                match_type=Filter.StringFilter.MatchType.EXACT, value=NOT_SET,
+            ),
+        )),
+    ]))
 
 
 # GA4 accepts deeper trees, but three levels already express any sensible

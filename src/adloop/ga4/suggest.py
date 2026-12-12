@@ -95,6 +95,10 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         return "Google Ads", f"{name}: AI Max settings changed"
     if op == "add_ad_schedule":
         return "Google Ads", f"{name}: ad schedule added"
+    if op == "update_bid_adjustments":
+        return "Google Ads", f"{name}: bid adjustments changed"
+    if op == "update_keyword_bids":
+        return "Google Ads", f"{name}: {changes.get('count') or 'some'} keyword bid(s) changed"
     if op == "reddit_set_status" and plan.entity_type in ("campaign", "ad_group"):
         verb = _REDDIT_STATUS.get(str(changes.get("target_status") or ""), "status changed")
         return "Reddit Ads", f"{plan.entity_type.replace('_', ' ')} {name} {verb}"

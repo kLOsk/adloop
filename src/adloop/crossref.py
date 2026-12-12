@@ -107,7 +107,8 @@ def analyze_campaign_conversions(
     non_paid: dict[tuple[str, str], dict] = {}
 
     for row in ga4_result.get("rows", []):
-        campaign = row.get("sessionCampaignName", "(not set)")
+        # Google is replacing the "(not set)" label with an empty value (early 2027).
+        campaign = row.get("sessionCampaignName") or "(not set)"
         source = row.get("sessionSource", "")
         medium = row.get("sessionMedium", "")
         sessions = _safe_int(row.get("sessions", 0))

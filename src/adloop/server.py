@@ -1145,8 +1145,9 @@ def run_ga4_report(
         dimension_filter: Conditions on dimensions, all of which must hold
             (AND). Each is {"field": <dimension>, "op": <match>, "value":
             <string>}; op is EXACT (default), BEGINS_WITH, ENDS_WITH,
-            CONTAINS, FULL_REGEXP, PARTIAL_REGEXP, or IN_LIST with "values":
-            [<strings>]. Optional keys: "case_sensitive" (default false) and
+            CONTAINS, FULL_REGEXP, PARTIAL_REGEXP, IN_LIST with "values":
+            [<strings>], or EMPTY (no value; rows where the dimension is
+            empty or "(not set)"). Optional keys: "case_sensitive" (default false) and
             "not": true to exclude matches. Example: [{"field":
             "sessionDefaultChannelGroup", "op": "EXACT", "value": "Paid
             Search"}]. For OR, put a group in the list: {"any_of":
@@ -3570,6 +3571,253 @@ def get_gaql_reference() -> dict:
     from adloop.ads.gaql_reference import gaql_reference as _impl
 
     return _impl()
+
+
+@_tool(title="Keyword bids", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_keyword_bids(ad_group_id: str = "", campaign_id: str = "", customer_id: str = "") -> dict:
+    """The keywords of one ad group or campaign with their maximum CPC bids.
+
+    Each keyword carries its keyword_id, its own bid (max_cpc, null when it
+    has none), the bid that applies (effective_max_cpc) and where it comes
+    from (bid_source: keyword or ad_group), plus the ad group's bid and the
+    campaign's bidding strategy. keyword_bids_apply is false when the
+    strategy sets bids itself and ignores keyword bids.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        ad_group_id: Numeric ad group ID. Pass this or campaign_id.
+        campaign_id: Numeric campaign ID. Pass this or ad_group_id.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import get_keyword_bids as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        ad_group_id=ad_group_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft keyword bids", annotations=_WRITE, tags={"ads"})
+@_safe
+def update_keyword_bids(bids: _DictList, customer_id: str = "") -> dict:
+    """Draft new maximum CPC bids for keywords — returns a PREVIEW.
+
+    Keyword bids apply only in campaigns on MANUAL_CPC: automated strategies
+    set bids themselves and ignore them, so such a change is refused. A raise
+    above safety.max_bid_increase_pct of the bid that applies now (the
+    keyword's own or its ad group's) is refused. The preview shows current
+    and new bid per keyword and returns a plan_id; nothing changes until
+    confirm_and_apply applies it, which refuses if a bid changed meanwhile.
+
+    Changes bids through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        bids: [{"keyword_id", "max_cpc"}]. keyword_id is
+            "<ad group id>~<keyword id>" as get_keyword_bids returns it.
+            max_cpc is an amount in the account's currency (not micros); 0 or
+            null removes the keyword's own bid so the ad group's applies.
+            Up to 100 keywords.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import update_keyword_bids as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        bids=bids,
+    )
+
+
+@_tool(title="Bid adjustments", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_bid_adjustments(campaign_id: str, customer_id: str = "") -> dict:
+    """A campaign's bid adjustments for devices, locations and ad schedule windows.
+
+    Each entry carries adjustment_pct (20 is +20%, -30 is -30%, 0 is no
+    adjustment, -100 on a device means no ads there). adjustments_used says
+    what Google does with each kind under the campaign's bidding strategy:
+    manual bidding and Maximize clicks use all of them, Smart Bidding uses
+    only a device adjustment of -100%, and a target CPA treats device
+    adjustments as changes of the target.
+
+    Queries the Google Ads API. Google's rules for bid adjustments:
+    https://support.google.com/google-ads/answer/2732132
+
+    Args:
+        campaign_id: Numeric campaign ID.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import get_bid_adjustments as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft bid adjustments", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_bid_adjustments(campaign_id: str, adjustments: _DictList, customer_id: str = "") -> dict:
+    """Draft bid adjustments for a campaign's devices, locations or ad schedule windows — returns a PREVIEW.
+
+    An adjustment raises or lowers bids for one device, one targeted location
+    or one schedule window: device -100 to 900 percent, location and schedule
+    -90 to 900. A device at -100 gets no ads at all, which needs a double
+    confirmation. An adjustment the campaign's bidding strategy does not use
+    is refused, and a raise above safety.max_bid_increase_pct in one step is
+    refused. The preview shows current and new adjustment and returns a
+    plan_id; nothing changes until confirm_and_apply applies it.
+
+    Changes bid modifiers through the Google Ads API. Google's rules:
+    https://support.google.com/google-ads/answer/2732132
+
+    Args:
+        campaign_id: Numeric campaign ID.
+        adjustments: List of objects, each naming one target and its
+            adjustment_pct: {"device": "MOBILE", "adjustment_pct": -20},
+            {"geo_target_id": "2276", "adjustment_pct": 15} (a location the
+            campaign targets) or {"schedule_id": "...", "adjustment_pct": 20}
+            (a window from get_bid_adjustments). 0 removes an adjustment.
+            Devices: DESKTOP, MOBILE, TABLET, CONNECTED_TV.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import draft_bid_adjustments as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+        adjustments=adjustments,
+    )
+
+
+@_tool(title="Labels", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_labels(label_id: str = "", customer_id: str = "") -> dict:
+    """The account's labels and how many campaigns, ad groups, ads and keywords each is on.
+
+    Labels group things for filtering and reports; they do not change how
+    anything serves. With label_id the result also lists the entities that
+    carry that label.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        label_id: Numeric label ID to list what it is on. Empty lists every
+            label with counts only.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import get_labels as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        label_id=label_id,
+    )
+
+
+@_tool(title="Draft a label", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_label(
+    action: str = "create",
+    name: str = "",
+    description: str = "",
+    color: str = "",
+    label_id: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a Google Ads label — returns a PREVIEW.
+
+    A label is a name with a colour for grouping campaigns, ad groups, ads
+    and keywords. Creating one with a name that exists returns that label.
+    Removing a label takes it off everything it is on, cannot be undone and
+    needs a double confirmation; the labelled entities are not touched. The
+    preview returns a plan_id; nothing changes until confirm_and_apply
+    applies it.
+
+    Changes labels through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Label name, up to 80 characters. Required for create; for
+            update the new name (empty keeps it).
+        description: Optional description, up to 200 characters.
+        color: Optional background colour as hex, e.g. "#1A73E8".
+        label_id: Numeric label ID, for update and remove.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import draft_label as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        description=description,
+        color=color,
+        label_id=label_id,
+    )
+
+
+@_tool(title="Draft label assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_label_assignment(
+    label_id: str,
+    campaign_ids: _StrListOpt = None,
+    ad_group_ids: _StrListOpt = None,
+    ad_ids: _StrListOpt = None,
+    keyword_ids: _StrListOpt = None,
+    remove: bool = False,
+    customer_id: str = "",
+) -> dict:
+    """Draft putting a label on campaigns, ad groups, ads or keywords, or taking it off — returns a PREVIEW.
+
+    Entities that already carry the label (or, when removing, do not) are
+    left out and named. All links of one change apply together or not at
+    all. Nothing serves differently. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes label links through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        label_id: Numeric label ID (see get_labels).
+        campaign_ids: Numeric campaign IDs.
+        ad_group_ids: Numeric ad group IDs.
+        ad_ids: Ads as "<ad group id>~<ad id>".
+        keyword_ids: Keywords as "<ad group id>~<keyword id>", as
+            get_keyword_bids returns them.
+        remove: False (default) puts the label on; true takes it off.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import draft_label_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        label_id=label_id,
+        campaign_ids=campaign_ids,
+        ad_group_ids=ad_group_ids,
+        ad_ids=ad_ids,
+        keyword_ids=keyword_ids,
+        remove=remove,
+    )
 
 
 # ---------------------------------------------------------------------------

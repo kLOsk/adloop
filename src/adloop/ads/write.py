@@ -5219,6 +5219,14 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     from adloop.ads.pmax import apply_asset_group_assets as _apply_asset_group_assets
     from adloop.ads.pmax import apply_asset_group_signals as _apply_asset_group_signals
     from adloop.ads.pmax import apply_pmax_product_filter as _apply_pmax_product_filter
+    from adloop.ads.bids import apply_bid_adjustments, apply_keyword_bids
+    from adloop.ads.labels import (
+        apply_attach_labels,
+        apply_create_label,
+        apply_detach_labels,
+        apply_remove_label,
+        apply_update_label,
+    )
     from adloop.ads.recommendations import _apply_dismiss_recommendations
     from adloop.ads.recommendation_subscriptions import (
         _apply_pause_recommendation_subscriptions,
@@ -5243,6 +5251,13 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "create_ad_group": _apply_create_ad_group,
         "update_campaign": _apply_update_campaign,
         "update_ad_group": _apply_update_ad_group,
+        "update_keyword_bids": apply_keyword_bids,
+        "update_bid_adjustments": apply_bid_adjustments,
+        "create_label": apply_create_label,
+        "update_label": apply_update_label,
+        "remove_label": apply_remove_label,
+        "attach_labels": apply_attach_labels,
+        "detach_labels": apply_detach_labels,
         "create_responsive_search_ad": _apply_create_rsa,
         "update_responsive_search_ad": _apply_update_rsa,
         "add_keywords": _apply_add_keywords,
