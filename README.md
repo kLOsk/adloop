@@ -130,6 +130,8 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `run_gaql` | Arbitrary GAQL queries for anything else |
 | `get_keyword_bids` | Keywords of an ad group or campaign with their own and effective max CPC bids |
 | `get_bid_adjustments` | A campaign's device, location and ad schedule bid adjustments, and whether its bidding strategy uses them |
+| `get_shared_budgets` | Shared budgets and the campaigns on each |
+| `get_bid_strategies` | Portfolio bid strategies with their targets and campaigns |
 | `get_labels` | Labels and what they are on (campaigns, ad groups, ads, keywords) |
 | `get_gaql_reference` | GAQL quick reference: syntax, common fields, ready-made queries |
 
@@ -314,6 +316,10 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
 | `update_keyword_bids` | Set max CPC bids on keywords (MANUAL_CPC campaigns); raises capped by `max_bid_increase_pct`, bids re-read before applying |
 | `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window; refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
+| `draft_shared_budget` | Create, change or remove a shared budget, optionally moving campaigns onto it |
+| `draft_shared_budget_assignment` | Move campaigns onto a shared budget, or back to budgets of their own |
+| `draft_bid_strategy` | Create, change or remove a portfolio bid strategy (Maximize conversions, Maximize conversion value, Maximize clicks) |
+| `draft_bid_strategy_assignment` | Move campaigns onto a portfolio bid strategy |
 | `draft_label` | Create, change or remove a label |
 | `draft_label_assignment` | Put a label on campaigns, ad groups, ads and keywords, or take it off |
 | `draft_responsive_search_ad` | Create RSA preview (3-15 headlines ≤30 chars, 2-4 descriptions ≤90 chars). Warns if headline/description count is below best practice. |

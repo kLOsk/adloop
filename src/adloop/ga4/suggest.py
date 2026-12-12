@@ -79,6 +79,18 @@ def _reddit_parts(changes: dict) -> list[str]:
     return parts
 
 
+# Shared budgets and portfolio strategies: the changes that move spend or bids.
+_SHARED_HEADLINES = {
+    "create_shared_budget": "shared budget created",
+    "update_shared_budget": "shared budget changed",
+    "assign_shared_budget": "campaigns moved onto shared budget",
+    "leave_shared_budget": "campaigns moved to budgets of their own",
+    "create_bid_strategy": "portfolio bid strategy created",
+    "update_bid_strategy": "portfolio bid strategy changed",
+    "assign_bid_strategy": "campaigns moved onto portfolio bid strategy",
+}
+
+
 def _headline(plan: ChangePlan) -> tuple[str, str] | None:
     """(platform, what happened) for changes worth a note, else None."""
     op, changes = plan.operation, plan.changes
@@ -95,6 +107,17 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         return "Google Ads", f"{name}: AI Max settings changed"
     if op == "add_ad_schedule":
         return "Google Ads", f"{name}: ad schedule added"
+    if op in _SHARED_HEADLINES:
+        # A new budget or strategy nobody uses, or a rename, moves no traffic.
+        moves = bool(changes.get("campaigns")) and (
+            op not in ("update_shared_budget", "update_bid_strategy")
+            or any(k in changes for k in ("current_daily_budget", "current_target_cpa",
+                                          "current_target_roas", "current_max_cpc"))
+        )
+        if not moves:
+            return None
+        label = changes.get("name") or changes.get("budget_name") or changes.get("strategy_name") or plan.entity_id
+        return "Google Ads", f"{label}: {_SHARED_HEADLINES[op]}"
     if op == "update_bid_adjustments":
         return "Google Ads", f"{name}: bid adjustments changed"
     if op == "update_keyword_bids":

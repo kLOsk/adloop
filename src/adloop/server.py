@@ -3820,6 +3820,238 @@ def draft_label_assignment(
     )
 
 
+@_tool(title="Shared budgets", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_shared_budgets(customer_id: str = "") -> dict:
+    """The account's shared budgets with their daily amount and the campaigns on each.
+
+    A shared budget's amount is what all its campaigns spend together per
+    day. A campaign that is not listed under one has a budget of its own.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import get_shared_budgets as _impl
+
+    return _impl(current_config(), customer_id=customer_id or current_config().ads.customer_id)
+
+
+@_tool(title="Draft a shared budget", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_shared_budget(
+    action: str = "create",
+    name: str = "",
+    daily_budget: float = 0,
+    budget_id: str = "",
+    campaign_ids: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a shared budget — returns a PREVIEW.
+
+    A shared budget is one daily amount for several campaigns together.
+    Creating one can move campaigns onto it in the same change; they leave
+    their own budgets. The amount is checked against safety.max_daily_budget.
+    Moving running campaigns, changing the amount of a budget in use and
+    removing a budget need a double confirmation; a budget that campaigns
+    still use cannot be removed. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes budgets through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Budget name. Required for create; for update the new name
+            (empty keeps it).
+        daily_budget: Daily amount in the account's currency for all
+            campaigns on the budget together. Required for create; for
+            update 0 keeps the amount.
+        budget_id: Numeric budget ID, for update and remove (see
+            get_shared_budgets).
+        campaign_ids: For create only: numeric IDs of campaigns to move
+            onto the new budget.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_shared_budget as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        daily_budget=daily_budget,
+        budget_id=budget_id,
+        campaign_ids=campaign_ids,
+    )
+
+
+@_tool(title="Draft shared budget assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_shared_budget_assignment(
+    budget_id: str,
+    campaign_ids: _StrList,
+    remove: bool = False,
+    own_daily_budget: float = 0,
+    customer_id: str = "",
+) -> dict:
+    """Draft moving campaigns onto a shared budget, or back to budgets of their own — returns a PREVIEW.
+
+    Joining: the campaigns leave their current budgets and spend from the
+    shared amount together. Leaving (remove=true): each campaign gets a new
+    budget of its own with own_daily_budget, created in the same change.
+    Either way a running campaign's spending changes, so the preview asks
+    for a double confirmation. The apply refuses if a campaign's budget
+    changed after the preview. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes campaign budgets through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        budget_id: Numeric ID of the shared budget (see get_shared_budgets).
+        campaign_ids: Numeric IDs of the campaigns to move.
+        remove: False (default) moves them onto the shared budget; true
+            takes them off it.
+        own_daily_budget: With remove=true: the daily amount each leaving
+            campaign gets as its own budget, in the account's currency.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_shared_budget_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        budget_id=budget_id,
+        campaign_ids=campaign_ids,
+        remove=remove,
+        own_daily_budget=own_daily_budget,
+    )
+
+
+@_tool(title="Portfolio bid strategies", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_bid_strategies(customer_id: str = "") -> dict:
+    """The account's portfolio bid strategies with type, targets and the campaigns on each.
+
+    A portfolio strategy bids for all its campaigns toward one target. A
+    campaign that is not listed under one bids with a strategy of its own.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import get_bid_strategies as _impl
+
+    return _impl(current_config(), customer_id=customer_id or current_config().ads.customer_id)
+
+
+@_tool(title="Draft a portfolio bid strategy", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_bid_strategy(
+    action: str = "create",
+    name: str = "",
+    strategy_type: str = "",
+    target_cpa: float = 0,
+    target_roas: float = 0,
+    max_cpc: float = 0,
+    strategy_id: str = "",
+    campaign_ids: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a portfolio bid strategy — returns a PREVIEW.
+
+    A portfolio strategy is one bid strategy for several campaigns:
+    Maximize conversions (optionally with a target CPA), Maximize conversion
+    value (optionally with a target ROAS) or Maximize clicks (optionally
+    with a maximum CPC). Creating one can move campaigns onto it in the same
+    change, which starts Google's learning phase for them. A new target on a
+    strategy applies to all its campaigns at once. A strategy that campaigns
+    still use cannot be removed. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes bidding strategies through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Strategy name. Required for create; for update the new name
+            (empty keeps it).
+        strategy_type: For create: MAXIMIZE_CONVERSIONS,
+            MAXIMIZE_CONVERSION_VALUE or TARGET_SPEND (Maximize clicks).
+            TARGET_CPA and TARGET_ROAS are taken as the first two with a
+            target. A strategy's type cannot change later.
+        target_cpa: Target cost per conversion in the account's currency,
+            for Maximize conversions. 0 means none (create) or unchanged
+            (update).
+        target_roas: Target return on ad spend as a factor (3.5 = 350%), for
+            Maximize conversion value. 0 means none or unchanged.
+        max_cpc: Maximum CPC limit in the account's currency, for Maximize
+            clicks. 0 means none or unchanged.
+        strategy_id: Numeric strategy ID, for update and remove (see
+            get_bid_strategies).
+        campaign_ids: For create only: numeric IDs of campaigns to move
+            onto the new strategy.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_bid_strategy as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        strategy_type=strategy_type,
+        target_cpa=target_cpa,
+        target_roas=target_roas,
+        max_cpc=max_cpc,
+        strategy_id=strategy_id,
+        campaign_ids=campaign_ids,
+    )
+
+
+@_tool(title="Draft bid strategy assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_bid_strategy_assignment(strategy_id: str, campaign_ids: _StrList, customer_id: str = "") -> dict:
+    """Draft moving campaigns onto a portfolio bid strategy — returns a PREVIEW.
+
+    The campaigns give up their current bidding and Google bids for them
+    toward the portfolio's target, after a learning phase. A campaign with
+    campaign-level broad match is refused for a strategy that is not Smart
+    Bidding. Taking a campaign out of a portfolio is done by giving it a
+    strategy of its own with update_campaign. The apply refuses if a
+    campaign's bidding changed after the preview. The preview returns a
+    plan_id; nothing changes until confirm_and_apply applies it.
+
+    Changes campaign bidding through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        strategy_id: Numeric ID of the portfolio strategy (see
+            get_bid_strategies).
+        campaign_ids: Numeric IDs of the campaigns to move onto it.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_bid_strategy_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        strategy_id=strategy_id,
+        campaign_ids=campaign_ids,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Google Ads Write Tools (Safety Layer)
 # ---------------------------------------------------------------------------

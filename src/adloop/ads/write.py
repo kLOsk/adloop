@@ -2888,7 +2888,8 @@ def update_campaign(
         warnings.append(
             f"Shared budget: '{shared['budget_name']}' also funds {others}. The new "
             "amount is the daily budget of ALL of them together, not of this campaign "
-            "alone. To change only this campaign, give it its own budget in Google Ads first."
+            "alone. To change only this campaign, give it its own budget first "
+            "(draft_shared_budget_assignment with remove=true)."
         )
         requires_double_confirm = True
     if (bs or max_cpc) and shared.get("bidding_strategy_resource"):
@@ -2897,7 +2898,7 @@ def update_campaign(
             f"Portfolio bid strategy: this campaign uses '{shared['portfolio_name']}' "
             f"(also used by {others}). This change gives the campaign its own strategy "
             "and takes it out of the portfolio; the portfolio and its other campaigns stay "
-            "as they are. To change the portfolio's targets for all of them, edit it in Google Ads."
+            "as they are. To change the portfolio's targets for all of them, use draft_bid_strategy."
         )
         requires_double_confirm = True
 
@@ -5227,6 +5228,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         apply_remove_label,
         apply_update_label,
     )
+    from adloop.ads import shared as _shared
     from adloop.ads.recommendations import _apply_dismiss_recommendations
     from adloop.ads.recommendation_subscriptions import (
         _apply_pause_recommendation_subscriptions,
@@ -5258,6 +5260,15 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "remove_label": apply_remove_label,
         "attach_labels": apply_attach_labels,
         "detach_labels": apply_detach_labels,
+        "create_shared_budget": _shared.apply_create_shared_budget,
+        "update_shared_budget": _shared.apply_update_shared_budget,
+        "remove_shared_budget": _shared.apply_remove_shared_budget,
+        "assign_shared_budget": _shared.apply_assign_shared_budget,
+        "leave_shared_budget": _shared.apply_leave_shared_budget,
+        "create_bid_strategy": _shared.apply_create_bid_strategy,
+        "update_bid_strategy": _shared.apply_update_bid_strategy,
+        "remove_bid_strategy": _shared.apply_remove_bid_strategy,
+        "assign_bid_strategy": _shared.apply_assign_bid_strategy,
         "create_responsive_search_ad": _apply_create_rsa,
         "update_responsive_search_ad": _apply_update_rsa,
         "add_keywords": _apply_add_keywords,
