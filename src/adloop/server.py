@@ -1718,6 +1718,235 @@ def run_gsc_report(
     )
 
 
+@_tool(title="Inspect a URL in Search Console", annotations=_READONLY, tags={"gsc"})
+@_safe
+def inspect_gsc_url(
+    url: str,
+    site_url: str = "",
+    language_code: str = "",
+) -> dict:
+    """Inspect one URL's index status in Google Search Console.
+
+    The same data as the URL Inspection tool in Search Console: verdict,
+    coverage state ("Submitted and indexed", "Crawled - currently not
+    indexed", ...), robots.txt and noindex blocks, the last fetch result and
+    crawl time, the canonical Google chose next to the one the page declares,
+    the sitemaps and pages that link to it, and rich result issues. Returns
+    issue codes and insights. Shows Google's indexed state, not a live test,
+    and cannot request indexing. Counts against the property's inspection
+    quota (2,000 a day, 600 a minute).
+
+    Queries the URL Inspection API:
+    https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect
+
+    Args:
+        url: Full URL of the page, inside the property (e.g.
+            "https://example.com/pricing").
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        language_code: Optional IETF language for the issue messages, e.g.
+            "en-US" (default) or "de-DE".
+    """
+    from adloop.gsc.inspection import inspect_gsc_url as _impl
+
+    return _impl(current_config(), url=url, site_url=site_url, language_code=language_code)
+
+
+@_tool(title="Check indexing of several URLs", annotations=_READONLY, tags={"gsc"})
+@_safe
+def check_gsc_indexing(
+    urls: _StrList,
+    site_url: str = "",
+    language_code: str = "",
+) -> dict:
+    """Inspect up to 50 URLs in Search Console and group them by indexing issue.
+
+    Runs the URL Inspection API once per URL and returns, per URL, the
+    verdict, coverage state, fetch result, last crawl, canonicals and issue
+    codes, plus counts by verdict and coverage state and the URLs grouped by
+    issue: not indexed, blocked by robots.txt, noindex, fetch errors, never
+    crawled, canonical mismatch, rich result errors. Stops and lists the URLs
+    it did not inspect when the property's inspection quota runs out
+    (2,000 a day, 600 a minute). Use inspect_gsc_url for the full detail of
+    one URL.
+
+    Queries the URL Inspection API:
+    https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect
+
+    Args:
+        urls: Full page URLs inside the property, at most 50 (duplicates are
+            dropped). Good candidates: top landing pages, pages that lost
+            clicks, new pages.
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        language_code: Optional IETF language for the issue messages.
+    """
+    from adloop.gsc.inspection import check_gsc_indexing as _impl
+
+    return _impl(current_config(), urls=urls, site_url=site_url, language_code=language_code)
+
+
+@_tool(title="List Search Console sitemaps", annotations=_READONLY, tags={"gsc"})
+@_safe
+def list_gsc_sitemaps(
+    site_url: str = "",
+    sitemap_index: str = "",
+) -> dict:
+    """List the sitemaps submitted for a Search Console property.
+
+    Per sitemap: type, whether it is an index, pending, last submitted and
+    last downloaded, error and warning counts, and the URLs submitted per
+    content type. Insights flag errors, warnings, sitemaps Google never
+    downloaded or has not downloaded for 30 days, and a property without
+    sitemaps.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/sitemaps/list
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        sitemap_index: Optional URL of a sitemap index: lists the sitemaps
+            inside it instead.
+    """
+    from adloop.gsc.sitemaps import list_gsc_sitemaps as _impl
+
+    return _impl(current_config(), site_url=site_url, sitemap_index=sitemap_index)
+
+
+@_tool(title="Search Console sitemap details", annotations=_READONLY, tags={"gsc"})
+@_safe
+def get_gsc_sitemap(
+    sitemap_url: str,
+    site_url: str = "",
+) -> dict:
+    """Status of one submitted sitemap in Search Console.
+
+    Returns when it was submitted and last downloaded, whether it is pending
+    or an index, its error and warning counts and the URLs submitted per
+    content type, with insights.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/sitemaps/get
+
+    Args:
+        sitemap_url: Full URL of the sitemap as submitted (see
+            list_gsc_sitemaps).
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+    """
+    from adloop.gsc.sitemaps import get_gsc_sitemap as _impl
+
+    return _impl(current_config(), sitemap_url=sitemap_url, site_url=site_url)
+
+
+@_tool(title="Compare Search Console periods", annotations=_READONLY, tags={"gsc"})
+@_safe
+def compare_gsc_periods(
+    site_url: str = "",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    compare_start: str = "",
+    compare_end: str = "",
+    dimensions: _StrListOpt = None,
+    dimension_filter_groups: _DictListOpt = None,
+    search_type: str = "web",
+    limit: int = 25,
+    data_state: str = "final",
+) -> dict:
+    """Compare organic search performance between two periods.
+
+    Returns clicks, impressions, CTR and average position for both periods
+    with the change, and per dimension value (query, page, country, device,
+    searchAppearance or a combination) the rows that lost and gained the most
+    clicks, including rows that are new or gone. Insights say whether the
+    change comes from impressions (demand, indexing), ranking or CTR.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/searchanalytics/query
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        date_range_start: Start of the current period (YYYY-MM-DD,
+            "28daysAgo", ...). Default: 28 days ending date_range_end.
+        date_range_end: End of the current period. Default: 3 days ago,
+            where Search Console's final data ends.
+        compare_start: Start of the comparison period. Leave both compare_*
+            empty for the same number of days right before the current
+            period; pass the same dates a year earlier for a year-over-year
+            comparison.
+        compare_end: End of the comparison period.
+        dimensions: Dimensions to break the change down by. Default
+            ["query"]; [] compares totals only. The hour dimension is not
+            supported here.
+        dimension_filter_groups: Optional GSC DimensionFilterGroup objects,
+            as in run_gsc_report; applied to both periods.
+        search_type: "web" (default), "image", "video", "news", "discover"
+            or "googleNews".
+        limit: Rows returned per list (losers, gainers); default 25, max 500.
+        data_state: "final" (default) or "all" (adds fresh data that can
+            still change).
+    """
+    from adloop.gsc.analysis import compare_gsc_periods as _impl
+
+    return _impl(
+        current_config(),
+        site_url=site_url,
+        date_range_start=date_range_start,
+        date_range_end=date_range_end,
+        compare_start=compare_start,
+        compare_end=compare_end,
+        dimensions=dimensions,
+        dimension_filter_groups=dimension_filter_groups,
+        search_type=search_type,
+        limit=limit,
+        data_state=data_state,
+    )
+
+
+@_tool(title="Diagnose an organic traffic drop", annotations=_READONLY, tags={"gsc"})
+@_safe
+def diagnose_gsc_traffic_drop(
+    site_url: str = "",
+    days: int = 28,
+    search_type: str = "web",
+    inspect_top: int = 3,
+) -> dict:
+    """Diagnose a drop in organic clicks from Google Search Console.
+
+    Compares the last `days` of final data with the `days` before: totals,
+    the daily clicks with the day the drop starts (largest step down between
+    the week before and after), and the pages, queries, devices and countries
+    that lost the most clicks. Inspects the top losing pages with URL
+    Inspection for indexing causes (noindex, robots.txt, fetch errors,
+    canonical changes). Insights separate ranking loss, lower impressions and
+    lower CTR, and say whether the loss is concentrated or spread out.
+
+    Queries the Search Console API:
+    https://developers.google.com/webmaster-tools/v1/searchanalytics/query
+
+    Args:
+        site_url: The GSC property (see list_gsc_sites). Defaults to
+            gsc.site_url.
+        days: Length of each period, 7-180 (default 28). Both periods end
+            3 days ago, where Search Console's final data ends.
+        search_type: "web" (default), "image", "video", "news", "discover"
+            or "googleNews".
+        inspect_top: How many of the top losing pages to inspect (0-10,
+            default 3). Each costs one call of the inspection quota.
+    """
+    from adloop.gsc.analysis import diagnose_gsc_traffic_drop as _impl
+
+    return _impl(
+        current_config(),
+        site_url=site_url,
+        days=days,
+        search_type=search_type,
+        inspect_top=inspect_top,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Google Ads Read Tools
 # ---------------------------------------------------------------------------
