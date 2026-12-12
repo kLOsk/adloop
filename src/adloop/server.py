@@ -3820,6 +3820,138 @@ def draft_label_assignment(
     )
 
 
+@_tool(title="Draft a Performance Max campaign", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_pmax_campaign(
+    campaign_name: str,
+    daily_budget: float,
+    geo_target_ids: _StrList,
+    final_url: str = "",
+    headlines: _StrListOpt = None,
+    long_headlines: _StrListOpt = None,
+    descriptions: _StrListOpt = None,
+    business_name: str = "",
+    marketing_image_asset_ids: _StrListOpt = None,
+    square_image_asset_ids: _StrListOpt = None,
+    logo_asset_ids: _StrListOpt = None,
+    portrait_image_asset_ids: _StrListOpt = None,
+    landscape_logo_asset_ids: _StrListOpt = None,
+    youtube_video_ids: _StrListOpt = None,
+    language_ids: _StrListOpt = None,
+    bidding_strategy: str = "MAXIMIZE_CONVERSIONS",
+    target_cpa: float = 0,
+    target_roas: float = 0,
+    asset_group_name: str = "",
+    search_themes: _StrListOpt = None,
+    merchant_id: str = "",
+    feed_label: str = "",
+    final_url_expansion: bool = False,
+    text_customization: bool = False,
+    start_date: str = "",
+    end_date: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a Performance Max campaign with one asset group — returns a PREVIEW.
+
+    Creates budget, campaign (PAUSED), asset group and its assets in one
+    request. Performance Max bids for conversions and serves on Search,
+    Shopping, YouTube, Display, Discover, Gmail and Maps; it cannot be
+    limited to some of them. Images come from the asset library by ID and
+    are checked for their aspect ratio. Final URL expansion and text
+    customization stay off unless asked for. With a linked Merchant Center
+    account the campaign may run on the product feed alone, without assets
+    of its own. The budget is checked against safety.max_daily_budget. The
+    preview returns a plan_id; nothing changes until confirm_and_apply
+    applies it.
+
+    Creates the campaign through the Google Ads API:
+    https://developers.google.com/google-ads/api/performance-max/getting-started
+
+    Args:
+        campaign_name: Campaign name.
+        daily_budget: Daily budget in the account's currency. Performance
+            Max cannot use a shared budget.
+        geo_target_ids: Numeric geo target constant IDs of the locations to
+            target (2276 Germany, 2840 United States).
+        final_url: Landing page of the asset group, checked for
+            reachability. Required unless the campaign runs on a feed alone.
+        headlines: 3 to 15 headlines, up to 30 characters each.
+        long_headlines: 1 to 5 long headlines, up to 90 characters each.
+        descriptions: 2 to 5 descriptions, up to 90 characters each; one
+            must have 60 characters or fewer.
+        business_name: Business name shown with the ads, up to 25
+            characters.
+        marketing_image_asset_ids: 1 to 20 asset IDs of landscape images
+            (1.91:1, at least 600x314) from the asset library.
+        square_image_asset_ids: 1 to 20 asset IDs of square images (1:1, at
+            least 300x300).
+        logo_asset_ids: 1 to 5 asset IDs of square logos (1:1, at least
+            128x128).
+        portrait_image_asset_ids: Optional asset IDs of portrait images
+            (4:5, at least 480x600).
+        landscape_logo_asset_ids: Optional asset IDs of landscape logos
+            (4:1, at least 512x128).
+        youtube_video_ids: Optional YouTube video IDs, up to 5.
+        language_ids: Numeric language constant IDs (1000 English, 1001
+            German). Empty serves to every language.
+        bidding_strategy: MAXIMIZE_CONVERSIONS (default) or
+            MAXIMIZE_CONVERSION_VALUE. TARGET_CPA and TARGET_ROAS are taken
+            as these with a target.
+        target_cpa: Optional target cost per conversion in the account's
+            currency, for Maximize conversions.
+        target_roas: Optional target return on ad spend as a factor (3.5 =
+            350%), for Maximize conversion value.
+        asset_group_name: Name of the asset group. Empty uses the campaign
+            name.
+        search_themes: Optional search themes (what customers search for),
+            up to 25, as a signal for the asset group.
+        merchant_id: Numeric Merchant Center ID, linked to the Google Ads
+            account, to advertise its product feed.
+        feed_label: Optional feed label to limit the products; needs
+            merchant_id.
+        final_url_expansion: True lets Google send traffic to other pages
+            of the site than final_url. Needs text_customization.
+        text_customization: True lets Google write its own headlines and
+            descriptions.
+        start_date: Optional first day, YYYY-MM-DD.
+        end_date: Optional last day, YYYY-MM-DD.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.pmax_create import draft_pmax_campaign as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_name=campaign_name,
+        daily_budget=daily_budget,
+        bidding_strategy=bidding_strategy,
+        target_cpa=target_cpa,
+        target_roas=target_roas,
+        geo_target_ids=geo_target_ids,
+        language_ids=language_ids,
+        final_url=final_url,
+        asset_group_name=asset_group_name,
+        headlines=headlines,
+        long_headlines=long_headlines,
+        descriptions=descriptions,
+        business_name=business_name,
+        marketing_image_asset_ids=marketing_image_asset_ids,
+        square_image_asset_ids=square_image_asset_ids,
+        portrait_image_asset_ids=portrait_image_asset_ids,
+        logo_asset_ids=logo_asset_ids,
+        landscape_logo_asset_ids=landscape_logo_asset_ids,
+        youtube_video_ids=youtube_video_ids,
+        search_themes=search_themes,
+        merchant_id=merchant_id,
+        feed_label=feed_label,
+        final_url_expansion=final_url_expansion,
+        text_customization=text_customization,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
 @_tool(title="Shared budgets", annotations=_READONLY, tags={"ads"})
 @_safe
 def get_shared_budgets(customer_id: str = "") -> dict:

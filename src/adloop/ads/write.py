@@ -5229,6 +5229,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         apply_update_label,
     )
     from adloop.ads import shared as _shared
+    from adloop.ads.pmax_create import apply_create_pmax_campaign
     from adloop.ads.recommendations import _apply_dismiss_recommendations
     from adloop.ads.recommendation_subscriptions import (
         _apply_pause_recommendation_subscriptions,
@@ -5244,6 +5245,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     dispatch = {
         "create_campaign": _apply_create_campaign,
         "create_shopping_campaign": _apply_create_shopping_campaign,
+        "create_pmax_campaign": apply_create_pmax_campaign,
         "create_demand_gen_campaign": apply_create_demand_gen_campaign,
         "create_demand_gen_ad": apply_create_demand_gen_ad,
         "create_library_image_assets": apply_create_library_image_assets,

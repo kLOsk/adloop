@@ -366,6 +366,7 @@ SUBSECTION_ROUTES: list[tuple[str, str]] = [
     ("### When user wants to add keywords", ADS_PLAYBOOKS),
     ("### When user wants to create a new campaign", ADS_PLAYBOOKS),
     ("### When user wants a Shopping campaign", ADS_PLAYBOOKS),
+    ("### When user wants a Performance Max campaign", ADS_PLAYBOOKS),
     ("### When user wants a Demand Gen campaign", ADS_PLAYBOOKS),
     ("### When user wants to add an ad group", ADS_PLAYBOOKS),
     ("### When user wants to change campaign settings", ADS_PLAYBOOKS),
@@ -401,7 +402,7 @@ SPLIT_REFERENCES: dict[str, tuple[str, str]] = {
     ADS_PLAYBOOKS: (
         "Google Ads step-by-step patterns",
         "How to go about Google Ads work: performance reviews, conversion "
-        "drops, new campaigns (Search, Shopping, Demand Gen), ads, ad groups, "
+        "drops, new campaigns (Search, Shopping, Performance Max, Demand Gen), ads, ad groups, "
         "keywords, negative keywords, budgets, shared budgets, bids, bid "
         "adjustments and portfolio bid strategies, "
         "campaign settings, Performance Max, Google's recommendations, "
