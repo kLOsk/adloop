@@ -8202,11 +8202,13 @@ def draft_reddit_ad_group(
             per-day share.
         bid_strategy: BIDLESS, MANUAL_BIDDING, MAXIMIZE_VOLUME or TARGET_CPX.
             Required for non-CBO campaigns; in CBO campaigns it must match the
-            campaign's.
+            campaign's. BIDLESS lets Reddit bid for the lowest cost and needs
+            no bid_value.
         bid_type: CPC, CPM, CPV, CPV6 or CPV15. Required for non-CBO
             campaigns.
-        bid_value: Bid in account currency; MANUAL_BIDDING and TARGET_CPX
-            (target cost per result) need it.
+        bid_value: Bid in account currency; MANUAL_BIDDING, TARGET_CPX
+            (target cost per result) and MAXIMIZE_VOLUME with bid_type CPC
+            need it.
         optimization_goal: The pixel event to optimize for (PURCHASE,
             SIGN_UP, LEAD, PAGE_VISIT, ...). Empty in a CBO campaign inherits
             the campaign's.
