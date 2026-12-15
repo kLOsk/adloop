@@ -62,7 +62,7 @@ _PERCENT = re.compile(r"(?:^|_)percent_off$|_pct$|_percent$")
 _ACRONYMS = {
     "id": "ID", "ids": "IDs", "url": "URL", "urls": "URLs", "cpc": "CPC", "cpa": "CPA",
     "cpm": "CPM", "cpv": "CPV", "roas": "ROAS", "rsa": "RSA", "ai": "AI", "ga4": "GA4",
-    "gtm": "GTM", "utm": "UTM", "pmax": "PMax", "kb": "KB", "html": "HTML", "mime": "MIME",
+    "gtm": "GTM", "gsc": "GSC", "utm": "UTM", "pmax": "PMax", "kb": "KB", "html": "HTML", "mime": "MIME",
     "os": "OS",
 }
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -111,7 +111,7 @@ _ENTITY_NAMES = {
 }
 # Microsoft's previews write a pin into the headline: "Acme [pinned Headline1]".
 _PINNED_SUFFIX = re.compile(r"\s*\[pinned ([A-Za-z]+?)(\d)\]$")
-_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|chatgpt|gtm|ga4)_")
+_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|chatgpt|gtm|gsc|ga4)_")
 _TRAILING_NUMBER = re.compile(r"^([a-z]+)(\d+)$")
 
 # What happens when the change is applied, in the card's two languages.

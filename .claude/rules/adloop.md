@@ -225,6 +225,19 @@ These tools call both APIs internally and return unified results with computed `
 
 **GSC prerequisites:** the Search Console API must be enabled in the user's GCP project and their Google account needs access to the property in Search Console. Tokens granted before the GSC scope existed must re-consent (`INSUFFICIENT_SCOPES` error tells the user how). Property formats: `https://example.com/` (URL-prefix) vs `sc-domain:example.com` (domain property) — use `list_gsc_sites` rather than guessing. `sc-creator-profile:` properties are social profiles (an Instagram or TikTok account): they have search performance data (`run_gsc_report`, `compare_gsc_periods`, `diagnose_gsc_traffic_drop` without URL Inspection) but no sitemaps or URL Inspection.
 
+### Google Search Console Write Tools (opt-in: `gsc.write_enabled`)
+
+| Tool | What It Does | Key Parameters |
+|------|-------------|----------------|
+| `draft_gsc_sitemap` | Submit (or resubmit) a sitemap so Google reads it, or delete a submitted one from Search Console. Delete is destructive and needs a double confirmation | `sitemap_url`, `site_url`, `action` (`submit`/`delete`) |
+
+**GSC write rules:**
+- Writes are off unless the user sets `gsc.write_enabled: true`; enabling it asks for re-consent with the Search Console read-write scope. Sitemap changes need Owner or Full user permission on the property; the draft checks it.
+- The submit draft checks that the sitemap is reachable and belongs to the property. Resubmit a sitemap after its errors were fixed, so Google reads it again. Submitting does not make pages index faster than Google decides, and there is no API to request indexing of a page: point the user to "Request indexing" in the Search Console UI for single URLs.
+- Deleting a sitemap removes it from Search Console and its report only; pages stay indexed and Google can still read the file if robots.txt names it. The plan pins the sitemap's last submission, so apply refuses if it was resubmitted meanwhile.
+- The dry run re-reads the sitemap and the permission, and checks again that a sitemap to submit is reachable; Search Console has no validate-only mode.
+- Adding or removing a Search Console property is not offered: it is account management and stays in Search Console's own settings.
+
 ### Web Performance Tools
 
 | Tool | When to Use | Key Parameters |

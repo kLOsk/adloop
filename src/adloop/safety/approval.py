@@ -416,6 +416,7 @@ _PLATFORM_LABELS = {
     "google": "Google Ads",
     "reddit": "Reddit Ads",
     "gtm": "Google Tag Manager",
+    "gsc": "Google Search Console",
     "ga4": "Google Analytics",
     "microsoft": "Microsoft Advertising",
     "chatgpt": "ChatGPT Ads",

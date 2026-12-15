@@ -45,6 +45,11 @@ gsc:
   #   "sc-domain:example.com"        (Domain property)
   # Leave empty to pass site_url as a parameter in each tool call instead.
   site_url: ""
+  # GSC write tools (draft_gsc_sitemap). Off by default.
+  # Turning it on adds the Search Console read-write scope to the OAuth grant;
+  # you'll be asked to re-consent once. Turning it back off does not revoke an
+  # existing grant; delete ~/.adloop/token.json for that.
+  write_enabled: false
 
 gtm:
   # Default Google Tag Manager account + container for the GTM tools.
