@@ -144,6 +144,8 @@ SKILL_REPLACEMENTS: list[tuple[str, str]] = [
         "`sc-domain:` followed by the domain (domain property)",
     ),
     ("Reddit downloads", "Reddit fetches"),
+    ("pending, last downloaded,", "pending, last read by Google,"),
+    ("sitemap errors and stale downloads.", "sitemap errors and sitemaps Google stopped reading."),
     ("Headlines are for punchy hooks.", "Headlines are for punchy openers."),
     (
         " In harnesses with subagents, heavy multi-tool audits can additionally "
