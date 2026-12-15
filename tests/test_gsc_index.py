@@ -135,6 +135,21 @@ class TestUrlInProperty:
         ("https://example.com/shop/x", "https://example.com/blog/", False),
         ("http://example.com/blog/x", "https://example.com/blog/", False),
         ("example.com/a", "sc-domain:example.com", False),
+        # The same address written another way, as ad final URLs often are.
+        ("https://example.com", "https://example.com/", True),
+        ("https://example.com?gclid=1", "https://example.com/", True),
+        ("HTTPS://Example.COM/a", "https://example.com/", True),
+        ("https://example.com:443/a", "https://example.com/", True),
+        ("http://example.com:80", "http://example.com/", True),
+        ("https://Shop.Example.com:443", "sc-domain:example.com", True),
+        # Still a different address.
+        ("https://example.com:8443/a", "https://example.com/", False),
+        ("http://example.com:443/a", "https://example.com/", False),
+        ("https://example.com.evil.org/", "https://example.com/", False),
+        ("https://example.com@evil.org/", "https://example.com/", False),
+        ("https://example.com/Blog/x", "https://example.com/blog/", False),
+        ("https://example.com", "https://example.com/blog/", False),
+        ("https://example.com:port/", "https://example.com/", False),
     ])
     def test_membership(self, url, site, expected):
         from adloop.gsc.common import url_in_property
@@ -210,11 +225,33 @@ class TestInspectUrl:
         assert "not part of the Search Console property" in result["error"]
         assert fake.inspected == []
 
+    def test_sends_the_url_as_given(self, fake):
+        from adloop.gsc.inspection import check_gsc_indexing, inspect_gsc_url
+
+        config = AdLoopConfig(gsc=GscConfig(site_url="https://example.com/"))
+        url = "https://Example.com:443"
+        fake.inspections[url] = _inspection()
+        assert inspect_gsc_url(config, url=url)["url"] == url
+        assert check_gsc_indexing(config, urls=[url])["inspected"] == 1
+        assert [b["inspectionUrl"] for b in fake.inspected] == [url, url]
+        assert {b["siteUrl"] for b in fake.inspected} == {"https://example.com/"}
+
     def test_requires_a_site(self, fake):
         from adloop.gsc.inspection import inspect_gsc_url
 
         result = inspect_gsc_url(AdLoopConfig(), url="https://example.com/a")
         assert "site_url is required" in result["error"]
+
+
+@pytest.mark.parametrize("google, declared, mismatch", [
+    ("https://example.com", "https://example.com/", False),
+    ("https://example.com/a", "https://example.com/a/", True),
+])
+def test_canonicals_are_compared_as_addresses(google, declared, mismatch):
+    from adloop.gsc.inspection import summarize
+
+    entry = summarize("https://example.com", _inspection(google=google, user=declared))
+    assert ("canonical_mismatch" in entry["issues"]) is mismatch
 
 
 def test_alternate_page_is_not_reported_as_not_indexed():
@@ -292,6 +329,32 @@ class TestCheckIndexing:
         result = check_gsc_indexing(config, urls=["https://example.com/a", "https://example.com/b"])
         assert result["inspected"] == 1
         assert result["errors"][0]["url"] == "https://example.com/a"
+
+    @pytest.mark.parametrize("error", [
+        _HttpError(401, "Request had invalid authentication credentials."),
+        _HttpError(403, "Request had insufficient authentication scopes."),
+        RuntimeError("invalid_grant: Token has been expired or revoked."),
+        TimeoutError("The read operation timed out"),
+    ])
+    def test_error_that_hits_every_url_is_raised(self, config, fake, error):
+        from adloop.gsc.inspection import check_gsc_indexing
+
+        urls = [f"https://example.com/{i}" for i in range(5)]
+        fake.inspect_errors = dict.fromkeys(urls, error)
+        with pytest.raises(type(error)):
+            check_gsc_indexing(config, urls=urls)
+        assert len(fake.inspected) == 1
+
+    def test_missing_scope_reaches_the_reconnect_hint(self, config, fake):
+        from adloop import server
+
+        urls = ["https://example.com/a", "https://example.com/b"]
+        error = _HttpError(403, "Request had insufficient authentication scopes.")
+        fake.inspect_errors = dict.fromkeys(urls, error)
+        with patch.object(server, "current_config", return_value=config):
+            result = server.check_gsc_indexing(urls=urls)
+        assert result["auth_error"] == "INSUFFICIENT_SCOPES"
+        assert result["hint"]
 
     def test_quota_error_stops_and_lists_the_rest(self, config, fake):
         from adloop.gsc.inspection import check_gsc_indexing
@@ -404,6 +467,14 @@ class TestSitemaps:
         result = get_gsc_sitemap(config, sitemap_url="https://example.com/sitemap.xml")
         assert result["is_index"] is True
         assert any("sitemap index" in i for i in result["insights"])
+
+    def test_get_strips_the_url(self, config, fake):
+        from adloop.gsc.sitemaps import get_gsc_sitemap
+
+        fake.sitemap_by_path["https://example.com/sitemap.xml"] = _sitemap()
+        result = get_gsc_sitemap(config, sitemap_url=" https://example.com/sitemap.xml\n")
+        assert "error" not in result
+        assert "required" in get_gsc_sitemap(config, sitemap_url="  ")["error"]
 
     def test_get_missing_is_a_clear_error(self, config, fake):
         from adloop.gsc.sitemaps import get_gsc_sitemap

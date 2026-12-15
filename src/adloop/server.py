@@ -1746,6 +1746,8 @@ def inspect_gsc_url(
             gsc.site_url.
         language_code: Optional IETF language for the issue messages, e.g.
             "en-US" (default) or "de-DE".
+            It also translates coverage_state, and alternate pages are only
+            recognised in English, so leave it empty unless asked.
     """
     from adloop.gsc.inspection import inspect_gsc_url as _impl
 
@@ -1759,7 +1761,7 @@ def check_gsc_indexing(
     site_url: str = "",
     language_code: str = "",
 ) -> dict:
-    """Inspect up to 50 URLs in Search Console and group them by indexing issue.
+    """Inspect up to 25 URLs in Search Console and group them by indexing issue.
 
     Runs the URL Inspection API once per URL and returns, per URL, the
     verdict, coverage state, fetch result, last crawl, canonicals and issue
@@ -1774,12 +1776,14 @@ def check_gsc_indexing(
     https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect
 
     Args:
-        urls: Full page URLs inside the property, at most 50 (duplicates are
+        urls: Full page URLs inside the property, at most 25 (duplicates are
             dropped). Good candidates: top landing pages, pages that lost
             clicks, new pages.
         site_url: The GSC property (see list_gsc_sites). Defaults to
             gsc.site_url.
-        language_code: Optional IETF language for the issue messages.
+        language_code: Optional IETF language for the issue messages. It also
+            translates coverage_state, and alternate pages are only recognised
+            in English, so leave it empty unless asked.
     """
     from adloop.gsc.inspection import check_gsc_indexing as _impl
 

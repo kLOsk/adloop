@@ -9,7 +9,9 @@ run a live test and never requests indexing (the API has no such call).
 
 Quota (per property): 2,000 inspections a day and 600 a minute, so the batch
 tool caps a call at :data:`MAX_BATCH_URLS` URLs and stops on the first quota
-error instead of burning the rest of the day's allowance.
+error instead of burning the rest of the day's allowance. An error that would
+hit every URL (401, 403, or no HTTP answer at all) is raised, not listed once
+per URL.
 """
 
 from __future__ import annotations
@@ -19,7 +21,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
-MAX_BATCH_URLS = 50
+# One inspection takes a second or more and they run one after another, so the
+# cap keeps a full batch inside the call timeouts MCP clients use.
+MAX_BATCH_URLS = 25
 
 # indexStatusResult enums that mean "Google will not index this".
 _NOINDEX_STATES = frozenset({"BLOCKED_BY_META_TAG", "BLOCKED_BY_HTTP_HEADER"})
@@ -88,7 +92,14 @@ def summarize(url: str, response: dict) -> dict[str, Any]:
 
 
 def issues_of(entry: dict) -> list[str]:
-    """Issue codes (see :data:`ISSUE_LABELS`) for one summarized URL."""
+    """Issue codes (see :data:`ISSUE_LABELS`) for one summarized URL.
+
+    ``alternate_page`` is read from the English ``coverageState``. The API
+    translates that text when a ``languageCode`` is sent and has no enum for
+    it, so in another language an alternate page reads as ``not_indexed``.
+    """
+    from adloop.gsc.common import comparable_url
+
     issues: list[str] = []
     if entry.get("verdict") not in ("PASS", None):
         # Search Console lists "Alternate page with proper canonical tag" among
@@ -104,7 +115,10 @@ def issues_of(entry: dict) -> list[str]:
     if not entry.get("last_crawl_time") and entry.get("verdict") != "PASS":
         issues.append("never_crawled")
     google, declared = entry.get("google_canonical"), entry.get("user_canonical")
-    if google and declared and google != declared:
+    # https://example.com and https://example.com/ are the same canonical.
+    if google and declared and (comparable_url(google) or google) != (
+        comparable_url(declared) or declared
+    ):
         issues.append("canonical_mismatch")
     rich = entry.get("rich_results") or {}
     if any(
@@ -254,8 +268,14 @@ def check_gsc_indexing(
     for position, url in enumerate(unique):
         try:
             response = _inspect(client, site_url, url, language_code)
-        except Exception as exc:  # noqa: BLE001 — one bad URL must not hide the rest
-            if http_status(exc) == 429:
+        except Exception as exc:
+            status = http_status(exc)
+            if status is None or status in (401, 403):
+                # An expired token, a missing scope, no access to the property
+                # or no connection: the same for every URL, and the server's
+                # error handling turns it into what to do about it.
+                raise
+            if status == 429:
                 # Quota: every further call fails too. Stop and say which
                 # URLs were not checked rather than reporting them as errors.
                 not_inspected = unique[position:]

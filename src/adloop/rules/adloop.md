@@ -1,5 +1,5 @@
 ---
-description: AdLoop MCP orchestration � Google Ads + GA4 + codebase intelligence
+description: AdLoop MCP orchestration — Google Ads + GA4 + codebase intelligence
 ---
 
 # AdLoop — AI Orchestration Rules
@@ -210,12 +210,12 @@ These tools call both APIs internally and return unified results with computed `
 |------|-------------|----------------|
 | `list_gsc_sites` | First-time discovery — which GSC properties the connected account can access | (none) |
 | `run_gsc_report` | Organic search analytics: clicks, impressions, CTR, avg position by query/page/country/device/date/searchAppearance/hour | `site_url` (falls back to `gsc.site_url` config), `dimensions`, date range (ISO or "28daysAgo"), `dimension_filter_groups`, `search_type`, `data_state`, `aggregation_type`, `start_row` |
-| `inspect_gsc_url` | "Is this page indexed?": Google's indexed state of one URL — verdict, coverage state, robots.txt and noindex, last crawl, Google- vs user-declared canonical, mobile usability and rich result issues, plus `issues[]` | `url` (must belong to the property), `site_url`, `language_code` |
-| `check_gsc_indexing` | Indexing check for up to 50 URLs (ad final URLs, a sitemap's pages, the pages that lost traffic): counts by verdict and coverage state, URLs grouped by issue | `urls`, `site_url`, `language_code` |
+| `inspect_gsc_url` | "Is this page indexed?": Google's indexed state of one URL — verdict, coverage state, robots.txt and noindex, last crawl, Google- vs user-declared canonical and rich result issues, plus `issues[]` | `url` (must belong to the property), `site_url`, `language_code` |
+| `check_gsc_indexing` | Indexing check for up to 25 URLs (ad final URLs, a sitemap's pages, the pages that lost traffic): counts by verdict and coverage state, URLs grouped by issue | `urls`, `site_url`, `language_code` |
 | `list_gsc_sitemaps` | The property's submitted sitemaps: errors, warnings, pending, last downloaded, submitted URLs per content type | `site_url`, `sitemap_index` (lists the children of a sitemap index) |
 | `get_gsc_sitemap` | One sitemap's detail | `sitemap_url`, `site_url` |
 
-**URL inspection:** it reports Google's indexed version, not a live test, and the API cannot request indexing — that stays in the Search Console UI ("Request indexing"). Google allows 2,000 inspections a day and 600 a minute per property: `check_gsc_indexing` takes at most 50 URLs per call and stops at the first quota error, listing the URLs it did not inspect. A URL outside the property is refused; check `list_gsc_sites` for the right property.
+**URL inspection:** it reports Google's indexed version, not a live test, and the API cannot request indexing — that stays in the Search Console UI ("Request indexing"). Google allows 2,000 inspections a day and 600 a minute per property: `check_gsc_indexing` takes at most 25 URLs per call and stops at the first quota error, listing the URLs it did not inspect. A URL outside the property is refused; check `list_gsc_sites` for the right property.
 
 **GSC parameters:** `data_state="final"` (default) returns finalized data only; `"all"` adds the last days' fresh data, which can still change (the response `metadata` names the first incomplete date). The `hour` dimension covers roughly the last 10 days and switches `data_state` to `"hourly_all"` automatically. `aggregation_type` is `"auto"` (default), `"byPage"` or `"byProperty"`; `byProperty` cannot be combined with grouping or filtering by page. One request returns at most 25,000 rows: when a response carries `next_start_row`, pass it as `start_row` for the next page.
 
