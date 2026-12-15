@@ -37,6 +37,7 @@ def estimate_budget(
     forecast_days: number of days to forecast (default 30)
     """
     from adloop.ads.client import get_ads_client, normalize_customer_id
+    from adloop.ads.currency import to_micros
 
     if not keywords:
         return {"error": "At least one keyword is required"}
@@ -50,7 +51,7 @@ def estimate_budget(
     campaign = client.get_type("CampaignToForecast")
 
     max_bid = max(
-        (int(kw.get("max_cpc", 0) * 1_000_000) for kw in keywords),
+        (to_micros(kw.get("max_cpc", 0)) for kw in keywords),
         default=_DEFAULT_MAX_CPC_MICROS,
     )
     if max_bid <= 0:
