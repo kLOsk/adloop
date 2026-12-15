@@ -52,23 +52,49 @@ def resolve_site(
     }
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def comparable_url(url: str) -> str | None:
+    """``url`` in the form used to compare prefixes, None when it is not a URL.
+
+    Scheme and host are case-insensitive, a default port says nothing and an
+    empty path is the root, so ``HTTPS://Example.com:443`` and
+    ``https://example.com/`` are the same address. Path and query keep their
+    case. Only for comparing: the API is sent the URL as the caller wrote it.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:  # a port that is not a number, an unclosed IPv6 host
+        return None
+    if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    if port is not None and port != _DEFAULT_PORTS[parts.scheme]:
+        host = f"{host}:{port}"
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme}://{host}{parts.path or '/'}{query}"
+
+
 def url_in_property(url: str, site_url: str) -> bool:
     """Whether ``url`` belongs to the Search Console property ``site_url``.
 
     A URL-prefix property (``https://example.com/blog/``) covers URLs that
-    start with it, scheme and host included. A domain property
-    (``sc-domain:example.com``) covers every scheme and subdomain of the
-    domain. The API rejects anything else with a bare 400 or 403, so the
-    tools check first and say why.
+    start with it, scheme and host included, compared in the normalized form
+    of :func:`comparable_url`. A domain property (``sc-domain:example.com``)
+    covers every scheme and subdomain of the domain. The API rejects anything
+    else with a bare 400 or 403, so the tools check first and say why.
     """
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    comparable = comparable_url(url)
+    if comparable is None:
         return False
     if site_url.startswith("sc-domain:"):
         domain = site_url[len("sc-domain:"):].strip().lower().rstrip(".")
-        host = parts.hostname.lower().rstrip(".")
+        host = (urlsplit(url).hostname or "").rstrip(".")
         return host == domain or host.endswith("." + domain)
-    return url.startswith(site_url)
+    prefix = comparable_url(site_url)
+    return prefix is not None and comparable.startswith(prefix)
 
 
 def property_mismatch_error(url: str, site_url: str, field: str = "url") -> dict:

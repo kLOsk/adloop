@@ -93,3 +93,12 @@ def format_currency(amount: float, currency_code: str) -> str:
         format_currency(42.50, "USD")  -> "42.50 USD"
     """
     return f"{amount:.2f} {currency_code}"
+
+
+def to_micros(amount: float) -> int:
+    """Currency units to micros, rounded (19.99 -> 19_990_000).
+
+    Truncating with ``int()`` instead is one micro short for some amounts:
+    2.01 * 1_000_000 is 2009999.9999999998, which gives 2_009_999.
+    """
+    return round(float(amount) * 1_000_000)

@@ -1409,6 +1409,12 @@ def draft_reddit_ad_group(
             errors.append(f"bid_strategy is required ({sorted(_AD_GROUP_BID_STRATEGIES)})")
         if not bid_type:
             errors.append(f"bid_type is required ({sorted(_BID_TYPES)})")
+        if bid_strategy == "MAXIMIZE_VOLUME" and bid_type == "CPC" and bid_value is None:
+            errors.append(
+                "MAXIMIZE_VOLUME with bid_type CPC needs bid_value: Reddit refuses the "
+                "ad group without one. To let Reddit bid for the lowest cost without a "
+                "bid, use bid_strategy BIDLESS."
+            )
     if errors:
         return _validation_error(errors)
     if daily_equivalent is not None:
@@ -1508,6 +1514,11 @@ def draft_reddit_ad_group(
         warnings.append(
             "CONVERSIONS campaign without optimization_goal: Reddit will pick a "
             "default event. Pass the pixel event you actually want (e.g. PURCHASE, SIGN_UP)."
+        )
+    if not is_cbo and bid_strategy == "MAXIMIZE_VOLUME" and bid_value is None:
+        warnings.append(
+            f"MAXIMIZE_VOLUME without bid_value: Reddit refuses that for CPC ad groups "
+            f"and may refuse it for {bid_type} too. BIDLESS needs no bid."
         )
     warnings.append("The ad group is created PAUSED; add an ad, then enable.")
     return _store(
