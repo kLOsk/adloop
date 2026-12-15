@@ -9,6 +9,7 @@ dimension values.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from math import sqrt
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -21,12 +22,21 @@ MAX_ROWS_PER_REQUEST = 25_000
 FLAT_THRESHOLD = 0.05
 # A step-down smaller than this (relative) is not reported as the drop date.
 STEP_DOWN_THRESHOLD = 0.20
-# A step down needs this many clicks in the window before it: below that,
-# one click more or less reads as a 100% drop.
-MIN_STEP_DOWN_CLICKS = 10
-# Below this many clicks in the earlier period, a change in clicks is noise:
-# the diagnosis says so instead of calling it a trend.
-MIN_TREND_CLICKS = 20
+# Clicks in the window before and after a possible step: a whole week on each
+# side, so a weekend never reads as a step.
+STEP_WINDOW_DAYS = 7
+# Click counts vary by about the square root of their size, so a change is
+# only called real beyond this many times sqrt(before + after). The step is
+# the largest of many candidate days, which makes a chance outlier likelier
+# than in the single comparison of the two periods, hence the higher bar.
+TREND_NOISE = 3
+STEP_NOISE = 4
+# A worse average position counts as a ranking loss from this relative change
+# on (1.5 to 2.5 matters, 40 to 41 does not), and from half a position.
+POSITION_LOSS_RATIO = 0.10
+MIN_POSITION_LOSS = 0.5
+# Search Console keeps 16 months of data.
+HISTORY_DAYS = 486
 
 
 # ---------------------------------------------------------------------------
@@ -35,11 +45,13 @@ MIN_TREND_CLICKS = 20
 
 
 def _metrics(row: dict) -> dict[str, Any]:
+    # Discover and Google News have no position; 0 would read as a value.
+    position = row.get("position")
     return {
         "clicks": row.get("clicks", 0) or 0,
         "impressions": row.get("impressions", 0) or 0,
         "ctr": round((row.get("ctr", 0.0) or 0.0) * 100, 2),
-        "position": round(row.get("position", 0.0) or 0.0, 1),
+        "position": round(position, 1) if position else None,
     }
 
 
@@ -97,12 +109,58 @@ def _change(current: dict, previous: dict) -> dict[str, Any]:
     }
 
 
+def _beyond_noise(before: int, after: int, factor: float) -> bool:
+    """Whether a fall in clicks is clearly larger than chance variation."""
+    return before - after > factor * sqrt(before + after)
+
+
+_UNKNOWN = {"clicks": None, "impressions": None, "ctr": None, "position": None}
+
+
+def _change_outside(row: dict, limit: int, sign: int) -> dict[str, Any]:
+    """The change of a row that only one period returned, the other being cut off.
+
+    Rows come back by clicks, so the missing side had at most ``limit`` clicks
+    (the last row fetched). The click change is therefore the least it can be,
+    and nothing else is known.
+    """
+    return {
+        "clicks_change": sign * max(0, row["clicks"] - limit),
+        "clicks_change_pct": None,
+        "impressions_change": None,
+        "impressions_change_pct": None,
+        "ctr_change_points": None,
+        "position_change": None,
+    }
+
+
 def _joined(current: dict[tuple, dict], previous: dict[tuple, dict],
-            dimensions: list[str]) -> list[dict]:
+            dimensions: list[str], *, current_capped: bool = False,
+            previous_capped: bool = False) -> list[dict]:
+    """Both periods' rows on their dimension values.
+
+    A row missing from a period that returned all its rows is new or lost. One
+    missing from a period cut off at the row limit may well exist below it, so
+    it is marked as outside the fetched rows and its values stay None.
+    """
+    limit_now = min((r["clicks"] for r in current.values()), default=0)
+    limit_before = min((r["clicks"] for r in previous.values()), default=0)
     rows = []
     for keys in set(current) | set(previous):
-        now = current.get(keys) or dict(_EMPTY)
-        before = previous.get(keys) or dict(_EMPTY)
+        status, change = None, None
+        now, before = current.get(keys), previous.get(keys)
+        if before is None:
+            if previous_capped:
+                status, before = "outside_previous_rows", _UNKNOWN
+                change = _change_outside(now, limit_before, 1)
+            else:
+                status, before = "new", _EMPTY
+        elif now is None:
+            if current_capped:
+                status, now = "outside_current_rows", _UNKNOWN
+                change = _change_outside(before, limit_now, -1)
+            else:
+                status, now = "lost", _EMPTY
         row: dict[str, Any] = dict(zip(dimensions, keys))
         row.update({
             "clicks": now["clicks"],
@@ -114,11 +172,9 @@ def _joined(current: dict[tuple, dict], previous: dict[tuple, dict],
             "position": now["position"],
             "position_previous": before["position"],
         })
-        row.update(_change(now, before))
-        if keys not in previous:
-            row["status"] = "new"
-        elif keys not in current:
-            row["status"] = "lost"
+        row.update(change or _change(now, before))
+        if status:
+            row["status"] = status
         rows.append(row)
     return rows
 
@@ -129,11 +185,12 @@ def _compare(client, site_url: str, current: tuple[str, str], previous: tuple[st
     fetch = min(MAX_ROWS_PER_REQUEST, max(1000, limit * 40))
     now, now_capped = _rows(client, site_url, *current, dimensions, fetch, **kw)
     before, before_capped = _rows(client, site_url, *previous, dimensions, fetch, **kw)
-    rows = _joined(now, before, dimensions)
+    rows = _joined(now, before, dimensions,
+                   current_capped=now_capped, previous_capped=before_capped)
     # Ranked by clicks, then impressions: on a small site most rows have no
     # clicks, and the impressions they gained or lost are the signal.
     def _move(r: dict) -> tuple[float, float]:
-        return (r["clicks_change"], r["impressions_change"])
+        return (r["clicks_change"], r["impressions_change"] or 0)
 
     losers = sorted((r for r in rows if _move(r) < (0, 0)), key=_move)
     gainers = sorted((r for r in rows if _move(r) > (0, 0)), key=_move, reverse=True)
@@ -146,10 +203,15 @@ def _compare(client, site_url: str, current: tuple[str, str], previous: tuple[st
         "gainers": gainers[:limit],
     }
     if now_capped or before_capped:
+        result["rows_outside_fetch"] = sum(
+            1 for r in rows if str(r.get("status")).startswith("outside_")
+        )
         result["note"] = (
-            f"Each period returned the top {fetch} rows by clicks; a row outside "
-            "them counts as 0 in that period, so changes on long-tail rows are "
-            "approximate. Filter (dimension_filter_groups) to compare them exactly."
+            f"At least one period has more than the {fetch} rows fetched (the top "
+            "ones by clicks). A row that only the other period returned has status "
+            "outside_current_rows or outside_previous_rows: it is not known to be "
+            "new or lost, its values there are null and its clicks_change is the "
+            "least it can be. Filter (dimension_filter_groups) to compare it exactly."
         )
     return result
 
@@ -227,19 +289,36 @@ def explain_totals(current: dict, previous: dict) -> list[str]:
     if imp is not None:
         headline += f"; impressions {imp:+.1f}%"
     insights.append(headline + ".")
-    if pct < 0:
-        if pos is not None and pos >= 1:
+    # New impressions at low positions pull the average down, and CTR with it,
+    # without any page losing rank.
+    mix_shift = pos is not None and pos > 0 and imp is not None and imp > 0
+    worse = (
+        pos is not None
+        and pos >= MIN_POSITION_LOSS
+        and pos >= previous["position"] * POSITION_LOSS_RATIO
+    )
+    if pct < 0 and not mix_shift:
+        if worse:
             insights.append(
                 f"Average position worsened by {pos} (from {previous['position']} to "
                 f"{current['position']}): a ranking loss is the likely driver. Find "
                 "the pages and queries that lost position in the breakdowns."
             )
-        elif imp is not None and imp <= -10 and (pos is None or abs(pos) < 1):
+        elif imp is not None and imp <= -10:
+            causes = (
+                "fewer searches (seasonality, demand) or fewer pages shown "
+                "(indexing, removed pages)"
+            )
             insights.append(
-                "Impressions fell while the average position held: fewer searches "
-                "(seasonality, demand) or fewer pages shown (indexing, removed "
-                "pages), rather than worse rankings. Compare with the same period "
-                "last year and inspect the pages that lost impressions."
+                (
+                    f"Impressions fell: {causes}. There is no average position "
+                    "here to tell a ranking loss apart."
+                    if pos is None
+                    else f"Impressions fell while the average position held: {causes}, "
+                    "rather than worse rankings."
+                )
+                + " Compare with the same weeks last year (364 days earlier) and "
+                "inspect the pages that lost impressions."
             )
         elif ctr <= -0.5 and (imp is None or imp > -10):
             insights.append(
@@ -247,23 +326,33 @@ def explain_totals(current: dict, previous: dict) -> list[str]:
                 "titles or new SERP features (AI overviews, ads, rich results of "
                 "competitors) take the clicks."
             )
-    if pos is not None and pos > 0 and imp is not None and imp > 0:
+    if mix_shift:
         insights.append(
             "Average position is weighted by impressions: new impressions at low "
-            "positions worsen it without any page losing rank."
+            "positions worsen it without any page losing rank. Impressions rose "
+            "here, so that is more likely than a ranking loss; the breakdowns "
+            "show whether a page or query did lose position."
         )
     return insights
 
 
-def _step_down(daily: list[tuple[str, int]], window: int) -> dict | None:
-    """The day with the largest drop between the window before and after it."""
+def _step_down(daily: list[tuple[str, int]], window: int = STEP_WINDOW_DAYS) -> dict | None:
+    """The day with the largest drop between the window before and after it.
+
+    Only days whose drop is clearly larger than noise are candidates. None
+    when no day qualifies, or when the series is too short to have a choice
+    of days: then the only candidate is the boundary between the periods.
+    """
+    if not _can_date_step(daily, window):
+        return None
     best = None
     for i in range(window, len(daily) - window + 1):
         before_clicks = sum(c for _, c in daily[i - window:i])
-        if before_clicks < MIN_STEP_DOWN_CLICKS:
+        after_clicks = sum(c for _, c in daily[i:i + window])
+        if not _beyond_noise(before_clicks, after_clicks, STEP_NOISE):
             continue
         before = before_clicks / window
-        after = sum(c for _, c in daily[i:i + window]) / window
+        after = after_clicks / window
         change = (after - before) / before
         if best is None or change < best["change"]:
             best = {"date": daily[i][0], "before": before, "after": after, "change": change}
@@ -276,6 +365,36 @@ def _step_down(daily: list[tuple[str, int]], window: int) -> dict | None:
         "change_pct": round(best["change"] * 100, 1),
         "window_days": window,
     }
+
+
+def _can_date_step(daily: list, window: int = STEP_WINDOW_DAYS) -> bool:
+    return len(daily) > 2 * window
+
+
+def _sum_notes(dimensions: list[str]) -> list[str]:
+    """Why the rows of these breakdowns do not add up to the totals."""
+    notes = []
+    if "query" in dimensions:
+        notes.append(
+            "Rows by query leave out anonymized queries, so they sum to less than "
+            "the totals, which include them."
+        )
+    if "page" in dimensions:
+        notes.append(
+            "Rows by page count an impression for every page shown; the totals, "
+            "unless filtered by page, count one per search for the whole "
+            "property. Page rows can therefore sum to more than the totals."
+        )
+    return notes
+
+
+def _history_note(previous_start: date) -> list[str]:
+    if previous_start >= date.today() - timedelta(days=HISTORY_DAYS):
+        return []
+    return [
+        "Search Console keeps about 16 months of data and the comparison period "
+        "starts before that: missing days there count as no clicks, not as a gain."
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +430,11 @@ def compare_gsc_periods(
     dimensions = ["query"] if dimensions is None else [_normalize_dimension(d) for d in dimensions]
     if "hour" in dimensions:
         return {"error": "The hour dimension cannot be compared; use run_gsc_report with it."}
+    if "date" in dimensions:
+        return {
+            "error": "Two periods share no dates, so the date dimension cannot be "
+                     "compared; use run_gsc_report with it."
+        }
     try:
         current, previous = _periods(date_range_start, date_range_end, compare_start, compare_end)
     except ValueError as exc:
@@ -354,11 +478,7 @@ def compare_gsc_periods(
             "The current period includes the last few days, whose final data is "
             "not complete yet; it reads lower than it will be."
         )
-    if dimensions and "query" in dimensions:
-        notes.append(
-            "Rows by query leave out anonymized queries, so they sum to less than "
-            "the totals, which include them."
-        )
+    notes += _sum_notes(dimensions) + _history_note(previous[0])
     payload["insights"] = insights
     if notes:
         payload["notes"] = notes
@@ -375,7 +495,7 @@ def diagnose_gsc_traffic_drop(
 ) -> dict:
     """Last ``days`` against the ``days`` before: where clicks were lost and why."""
     from adloop.gsc.client import get_gsc_client
-    from adloop.gsc.common import is_creator_profile, resolve_site
+    from adloop.gsc.common import http_status, is_creator_profile, resolve_site
     from adloop.gsc.inspection import ISSUE_LABELS, _inspect, summarize
 
     site_url, error = resolve_site(config, site_url)
@@ -405,7 +525,6 @@ def diagnose_gsc_traffic_drop(
     while day <= end:
         daily.append((day.isoformat(), (by_day.get((day.isoformat(),)) or _EMPTY)["clicks"]))
         day += timedelta(days=1)
-    step = _step_down(daily, 7 if days >= 14 else 3)
 
     periods = (_iso(current), _iso(previous))
     pages = _compare(client, site_url, *periods, ["page"], 10, **kw)
@@ -416,6 +535,7 @@ def diagnose_gsc_traffic_drop(
     change = _change(now, before)
     insights = explain_totals(now, before)
     lost = -change["clicks_change"] if change["clicks_change"] < 0 else 0
+    step = _step_down(daily) if lost else None
 
     if step:
         insights.insert(1, (
@@ -425,11 +545,16 @@ def diagnose_gsc_traffic_drop(
             "what changed then: a deploy, a migration, a Tag Manager publish "
             "(list_gtm_versions), robots.txt or a Google update."
         ))
-    elif lost and before["clicks"] < MIN_TREND_CLICKS:
+    elif lost and not _beyond_noise(before["clicks"], now["clicks"], TREND_NOISE):
         insights.insert(1, (
-            f"Only {before['clicks']} clicks in the earlier period: a change of "
+            f"At {before['clicks']} clicks in the earlier period, a change of "
             f"{lost} is within normal variation, not a trend. Impressions and "
             "positions say more at this volume; compare a longer period for clicks."
+        ))
+    elif lost and not _can_date_step(daily):
+        insights.insert(1, (
+            f"{days} days are too short to say when the drop started; use a "
+            "longer period (days=14 or more) for that."
         ))
     elif lost:
         insights.insert(1, (
@@ -462,6 +587,8 @@ def diagnose_gsc_traffic_drop(
                 entry = summarize(url, _inspect(client, site_url, url, ""))
             except Exception as exc:  # noqa: BLE001 — the diagnosis stands without it
                 inspections.append({"url": url, "error": str(exc)[:300]})
+                if http_status(exc) == 429:  # quota: the next ones fail too
+                    break
                 continue
             inspections.append({
                 "url": url,
@@ -485,7 +612,7 @@ def diagnose_gsc_traffic_drop(
         insights.append(
             f"Clicks did not fall in the last {days} days compared with the "
             f"{days} before. For a longer view, compare_gsc_periods with the "
-            "same period last year."
+            "same weeks last year (364 days earlier)."
         )
 
     payload: dict[str, Any] = {
@@ -504,7 +631,7 @@ def diagnose_gsc_traffic_drop(
         "notes": [
             f"Both periods end {FINAL_DATA_LAG_DAYS} days ago, where Search "
             "Console's final data ends.",
-            "Rows by query leave out anonymized queries.",
+            *_sum_notes(["query", "page"]),
         ],
     }
     if inspections:

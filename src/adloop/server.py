@@ -1863,8 +1863,11 @@ def compare_gsc_periods(
     Returns clicks, impressions, CTR and average position for both periods
     with the change, and per dimension value (query, page, country, device,
     searchAppearance or a combination) the rows that lost and gained the most
-    clicks, including rows that are new or gone. Insights say whether the
-    change comes from impressions (demand, indexing), ranking or CTR.
+    clicks, including rows that are new or gone. On large sites only the top
+    rows of each period are fetched; a row outside them is marked
+    outside_current_rows or outside_previous_rows instead of lost or new.
+    Insights say whether the change comes from impressions (demand,
+    indexing), ranking or CTR.
 
     Queries the Search Console API:
     https://developers.google.com/webmaster-tools/v1/searchanalytics/query
@@ -1878,12 +1881,12 @@ def compare_gsc_periods(
             where Search Console's final data ends.
         compare_start: Start of the comparison period. Leave both compare_*
             empty for the same number of days right before the current
-            period; pass the same dates a year earlier for a year-over-year
-            comparison.
+            period. For year over year pass dates 364 days earlier, so the
+            weekdays line up. Search Console keeps 16 months of data.
         compare_end: End of the comparison period.
         dimensions: Dimensions to break the change down by. Default
-            ["query"]; [] compares totals only. The hour dimension is not
-            supported here.
+            ["query"]; [] compares totals only. The date and hour
+            dimensions are not supported here.
         dimension_filter_groups: Optional GSC DimensionFilterGroup objects,
             as in run_gsc_report; applied to both periods.
         search_type: "web" (default), "image", "video", "news", "discover"
@@ -1921,7 +1924,8 @@ def diagnose_gsc_traffic_drop(
 
     Compares the last `days` of final data with the `days` before: totals,
     the daily clicks with the day the drop starts (largest step down between
-    the week before and after), and the pages, queries, devices and countries
+    the week before and after, only when clearly larger than normal
+    variation), and the pages, queries, devices and countries
     that lost the most clicks. Inspects the top losing pages with URL
     Inspection for indexing causes (noindex, robots.txt, fetch errors,
     canonical changes). Insights separate ranking loss, lower impressions and
@@ -1933,8 +1937,9 @@ def diagnose_gsc_traffic_drop(
     Args:
         site_url: The GSC property (see list_gsc_sites). Defaults to
             gsc.site_url.
-        days: Length of each period, 7-180 (default 28). Both periods end
-            3 days ago, where Search Console's final data ends.
+        days: Length of each period, 7-180 (default 28); dating the drop
+            needs more than 7. Both periods end 3 days ago, where Search
+            Console's final data ends.
         search_type: "web" (default), "image", "video", "news", "discover"
             or "googleNews".
         inspect_top: How many of the top losing pages to inspect (0-10,
