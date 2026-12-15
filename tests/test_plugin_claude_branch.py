@@ -124,6 +124,9 @@ Google accepts a wrong language ID silently, so confirm anything not listed here
 - `get_recommendations` returns each recommendation's `recommendation.id` (what `draft_dismiss_recommendations` takes).
 | `draft_dismiss_recommendations` | Dismiss | `recommendation_ids` (`recommendation.id` from `get_recommendations`) |
 
+| `list_gsc_sitemaps` | The property's sitemaps: errors, warnings, pending, last downloaded, submitted URLs |
+`list_gsc_sitemaps` for sitemap errors and stale downloads.
+
 Reddit downloads `image_url` when the post is created. Use compact mode for audits. In harnesses with subagents, heavy multi-tool audits can additionally be delegated to a subagent that returns only the summary.
 """
 
