@@ -165,19 +165,10 @@ def list_linkedin_ad_accounts(config: AdLoopConfig) -> dict:
         if len(batch) < 100:
             break
         start += 100
-    accounts: list[dict] = []
-    ids = sorted(i for i in roles if i.isdigit())
-    for i in range(0, len(ids), 50):
-        chunk = ids[i:i + 50]
-        payload = li_get(config, "adAccounts", {"ids": restli_list(chunk, encode=False)})
-        results = payload.get("results") or {}
-        for account_id in chunk:
-            a = results.get(account_id) or results.get(str(account_id))
-            if isinstance(a, dict):
-                accounts.append(_account_row(a, roles.get(account_id)))
-            else:
-                accounts.append({"ad_account_id": account_id, "role": roles.get(account_id),
-                                 "note": "LinkedIn returned no details for this account."})
+    # The search finder without criteria returns every account the member can
+    # reach; the batch GET (ids=List(...)) answers 404 on the versioned API.
+    accounts = [_account_row(a, roles.get(str(a.get("id")))) for a in
+                paged(config, "adAccounts", {"q": "search"}, page_size=100)]
     accounts.sort(key=lambda a: (a.get("status") != "ACTIVE", str(a.get("name") or "")))
     return {
         "accounts": accounts,
@@ -327,6 +318,22 @@ def _creative_copy(config: AdLoopConfig, account: str, creative_id: str) -> dict
     }
 
 
+def _content_reference(content: Any) -> str | None:
+    """The post (or InMail) a creative promotes.
+
+    Older versions put it at ``content.reference``; since 202610 it sits one
+    level down, e.g. ``content.standardUpdateAd.reference`` or ``content.videoAd.reference``.
+    """
+    if not isinstance(content, dict):
+        return None
+    if content.get("reference"):
+        return str(content["reference"])
+    for inner in content.values():
+        if isinstance(inner, dict) and inner.get("reference"):
+            return str(inner["reference"])
+    return None
+
+
 def get_linkedin_creatives(
     config: AdLoopConfig,
     *,
@@ -351,8 +358,7 @@ def get_linkedin_creatives(
     for c in creatives:
         cid = urn_id(c.get("id"))
         camp = urn_id(c.get("campaign"))
-        content = c.get("content") or {}
-        reference = content.get("reference") if isinstance(content, dict) else None
+        reference = _content_reference(c.get("content"))
         rows.append({
             "creative_id": cid,
             "name": c.get("name"),

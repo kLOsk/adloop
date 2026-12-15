@@ -307,7 +307,8 @@ def api(monkeypatch):
         if path == "adAccountUsers":
             return {"elements": [{"account": "urn:li:sponsoredAccount:512345", "role": "ACCOUNT_MANAGER"}]}
         if path == "adAccounts":
-            return {"results": {"512345": ACCOUNT}}
+            assert params.get("q") == "search"
+            return {"elements": [ACCOUNT]}
         if path.endswith("adCampaignGroups"):
             return {"elements": GROUPS}
         if path.endswith("adCampaigns"):
@@ -315,7 +316,7 @@ def api(monkeypatch):
         if path.endswith("/creatives"):
             return {"elements": [{"id": "urn:li:sponsoredCreative:31", "campaign": "urn:li:sponsoredCampaign:21",
                                   "intendedStatus": "ACTIVE", "review": {"status": "REJECTED"},
-                                  "content": {"reference": "urn:li:share:9"}}]}
+                                  "content": {"standardUpdateAd": {"reference": "urn:li:share:9"}}}]}
         if path == "adAnalytics":
             return {"elements": [
                 {"pivotValues": ["urn:li:sponsoredCampaign:21"], "impressions": 1000, "clicks": 20,
@@ -355,6 +356,7 @@ def test_creatives_flag_rejections(api):
     result = li_read.get_linkedin_creatives(_config(ad_account_id="512345"))
     assert result["creatives"][0]["creative_id"] == "31"
     assert result["creatives"][0]["campaign_name"] == "Agencies DACH"
+    assert result["creatives"][0]["content_reference"] == "urn:li:share:9"
     assert any("rejected" in i for i in result["insights"])
 
 
