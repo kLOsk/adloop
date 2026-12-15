@@ -8870,6 +8870,44 @@ def get_linkedin_creatives(
                  include_copy=include_copy, include_archived=include_archived)
 
 
+@_tool(title="LinkedIn audience demographics", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_demographics(
+    ad_account_id: str = "",
+    dimension: str = "overview",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    campaign_id: str = "",
+    limit: int = 25,
+) -> dict:
+    """Who saw the LinkedIn ads: impressions, clicks and spend by job function, seniority, industry, company size, company, job title, country or region, with readable names.
+
+    "overview" returns the top 5 job functions, seniorities, industries and
+    company sizes in one call. Per segment: impressions, share of
+    impressions, clicks, landing page clicks, spend, conversions, leads,
+    CTR; plus the account totals and how much of them the rows cover.
+    LinkedIn's demographics are approximate and attribute spend and clicks
+    only in part, so compare segments on impressions and share.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        dimension: "overview" (default), "job_function", "seniority",
+            "industry", "company_size", "company", "job_title", "country"
+            or "region".
+        date_range_start: First day, YYYY-MM-DD. Empty means 29 days before
+            date_range_end.
+        date_range_end: Last day (inclusive). Empty means the day before
+            yesterday (demographics arrive 24 to 48 hours late).
+        campaign_id: Limit to one campaign; empty means the whole account.
+        limit: Rows per dimension (1-100, default 25; overview shows 5).
+    """
+    from adloop.linkedin_ads.demographics import get_linkedin_demographics as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, dimension=dimension,
+                 date_range_start=date_range_start, date_range_end=date_range_end,
+                 campaign_id=campaign_id, limit=limit)
+
+
 @_tool(title="LinkedIn Ads performance", annotations=_READONLY, tags={"linkedin_ads"})
 @_safe
 def get_linkedin_performance(
