@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from adloop.ads.currency import to_micros
+
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
@@ -384,7 +386,7 @@ def build_pmax_operations(client: object, cid: str, changes: dict) -> list:
     budget = op.campaign_budget_operation.create
     budget.resource_name = budget_path
     budget.name = f"Budget - {changes['campaign_name']}"
-    budget.amount_micros = int(round(changes["daily_budget"] * 1_000_000))
+    budget.amount_micros = to_micros(changes["daily_budget"])
     budget.delivery_method = client.enums.BudgetDeliveryMethodEnum.STANDARD
     budget.explicitly_shared = False
     operations.append(op)
@@ -440,7 +442,7 @@ def build_pmax_operations(client: object, cid: str, changes: dict) -> list:
     else:
         campaign._pb.maximize_conversions.SetInParent()
         if changes.get("target_cpa"):
-            campaign.maximize_conversions.target_cpa_micros = int(round(changes["target_cpa"] * 1_000_000))
+            campaign.maximize_conversions.target_cpa_micros = to_micros(changes["target_cpa"])
     if changes.get("start_date"):
         campaign.start_date_time = f"{changes['start_date']} 00:00:00"
     if changes.get("end_date"):

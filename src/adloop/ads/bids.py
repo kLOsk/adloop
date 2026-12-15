@@ -35,6 +35,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from adloop.ads.currency import to_micros
+
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
@@ -65,9 +67,6 @@ _APPLIES_TEXT = {
     _IGNORED: "not used by this bidding strategy",
 }
 
-
-def _micros(amount: float) -> int:
-    return int(round(float(amount) * 1_000_000))
 
 
 def _money(micros: object) -> float | None:
@@ -296,8 +295,8 @@ def update_keyword_bids(
         rows.append(row)
         payload.append({
             "keyword_id": item["keyword_id"],
-            "cpc_bid_micros": _micros(new_own) if new_own is not None else None,
-            "expected_cpc_bid_micros": _micros(keyword["max_cpc"]) if keyword["max_cpc"] else 0,
+            "cpc_bid_micros": to_micros(new_own) if new_own is not None else None,
+            "expected_cpc_bid_micros": to_micros(keyword["max_cpc"]) if keyword["max_cpc"] else 0,
         })
 
     if errors:

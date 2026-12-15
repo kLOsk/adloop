@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from adloop.ads.currency import to_micros
+
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
@@ -73,9 +75,6 @@ def _blocked(operation: str, config: AdLoopConfig) -> dict | None:
 
     return blocked_operation_error(operation, config.safety)
 
-
-def _micros(amount: float) -> int:
-    return int(round(float(amount) * 1_000_000))
 
 
 def _money(micros: object) -> float:
@@ -387,7 +386,7 @@ def draft_shared_budget(
         operation=UPDATE_BUDGET, entity_type="shared_budget", entity_id=budget_id, customer_id=customer_id,
         changes=changes,
         apply_only_payload={
-            "expected_amount_micros": _micros(current["daily_budget"]),
+            "expected_amount_micros": to_micros(current["daily_budget"]),
             "expected_campaigns": sorted(c["id"] for c in users),
         },
         # Like a budget change through update_campaign on a shared budget.
@@ -491,7 +490,7 @@ def draft_shared_budget_assignment(
         },
         apply_only_payload={
             "campaign_pins": [{"id": campaign_id, "expected_budget_id": budget_id} for campaign_id in ids],
-            "own_amount_micros": _micros(own_daily_budget),
+            "own_amount_micros": to_micros(own_daily_budget),
         },
         requires_double_confirm=any(r["status"] == "ENABLED" for r in rows),
     )
@@ -975,7 +974,7 @@ def apply_create_shared_budget(client: object, cid: str, changes: dict) -> dict:
     pins = changes.get("campaign_pins") or []
     _check_campaigns(client, cid, pins, what="budget")
     resource = f"customers/{cid}/campaignBudgets/-1"
-    operations = [_budget_create(client, resource, changes["name"], _micros(changes["daily_budget"]), True)]
+    operations = [_budget_create(client, resource, changes["name"], to_micros(changes["daily_budget"]), True)]
     operations += [_campaign_update(client, cid, pin["id"], "campaign_budget", resource) for pin in pins]
     names = _mutate(client, cid, operations)
     created = names[0] if names else ""
@@ -1014,7 +1013,7 @@ def apply_update_shared_budget(client: object, cid: str, changes: dict) -> dict:
         budget.name = changes["name"]
         paths.append("name")
     if "current_daily_budget" in changes:
-        budget.amount_micros = _micros(changes["daily_budget"])
+        budget.amount_micros = to_micros(changes["daily_budget"])
         paths.append("amount_micros")
     operation.campaign_budget_operation.update_mask.CopyFrom(field_mask_pb2.FieldMask(paths=paths))
     _mutate(client, cid, [operation])
@@ -1067,7 +1066,7 @@ def _set_targets(strategy: object, strategy_type: str, changes: dict) -> list[st
     if strategy_type == "MAXIMIZE_CONVERSIONS":
         # SetInParent marks the scheme as chosen even when no target is set.
         strategy._pb.maximize_conversions.SetInParent()
-        strategy.maximize_conversions.target_cpa_micros = _micros(changes.get("target_cpa") or 0)
+        strategy.maximize_conversions.target_cpa_micros = to_micros(changes.get("target_cpa") or 0)
         return ["maximize_conversions.target_cpa_micros"]
     if strategy_type == "MAXIMIZE_CONVERSION_VALUE":
         strategy._pb.maximize_conversion_value.SetInParent()
@@ -1075,7 +1074,7 @@ def _set_targets(strategy: object, strategy_type: str, changes: dict) -> list[st
         return ["maximize_conversion_value.target_roas"]
     strategy._pb.target_spend.SetInParent()
     if changes.get("max_cpc"):
-        strategy.target_spend.cpc_bid_ceiling_micros = _micros(changes["max_cpc"])
+        strategy.target_spend.cpc_bid_ceiling_micros = to_micros(changes["max_cpc"])
     return ["target_spend.cpc_bid_ceiling_micros"]
 
 
