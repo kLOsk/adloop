@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from google.auth.credentials import Credentials
 
     from adloop.config import AdLoopConfig
+    from adloop.linkedin_ads.auth import LinkedInCredentials
     from adloop.microsoft_ads.auth import MicrosoftCredentials
     from adloop.reddit.auth import RedditCredentials
 
@@ -102,6 +103,8 @@ class CredentialsProvider(Protocol):
 
     def microsoft_ads_credentials(self, config: AdLoopConfig) -> MicrosoftCredentials: ...
 
+    def linkedin_ads_credentials(self, config: AdLoopConfig) -> LinkedInCredentials: ...
+
 
 class LocalFileCredentialsProvider:
     """OSS default: local credential files + interactive OAuth.
@@ -162,6 +165,14 @@ class LocalFileCredentialsProvider:
         # (microsoft_ads.token_path), written by `adloop microsoft-login`.
         self._guard_local_only()
         from adloop.microsoft_ads.auth import local_credentials
+
+        return local_credentials(config)
+
+    def linkedin_ads_credentials(self, config: AdLoopConfig) -> LinkedInCredentials:
+        # LinkedIn member OAuth: own developer app, own token file
+        # (linkedin_ads.token_path), written by `adloop linkedin-login`.
+        self._guard_local_only()
+        from adloop.linkedin_ads.auth import local_credentials
 
         return local_credentials(config)
 
@@ -347,6 +358,18 @@ def get_microsoft_ads_credentials(config: AdLoopConfig) -> MicrosoftCredentials:
             "the provider implements microsoft_ads_credentials()."
         )
     return provider.microsoft_ads_credentials(config)
+
+
+def get_linkedin_ads_credentials(config: AdLoopConfig) -> LinkedInCredentials:
+    """Return bearer credentials for the LinkedIn Marketing API."""
+    provider = _active_provider
+    if not hasattr(provider, "linkedin_ads_credentials"):
+        raise RuntimeError(
+            "This deployment's credentials provider does not support "
+            "LinkedIn Ads. LinkedIn tools are only available where the "
+            "provider implements linkedin_ads_credentials()."
+        )
+    return provider.linkedin_ads_credentials(config)
 
 
 def _requested_scopes(config: AdLoopConfig) -> list[str]:

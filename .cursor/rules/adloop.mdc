@@ -1,12 +1,12 @@
 ---
-description: AdLoop MCP orchestration — Google Ads + Reddit Ads + Microsoft Ads + GA4 + codebase intelligence
+description: AdLoop MCP orchestration — Google Ads + Reddit Ads + Microsoft Ads + LinkedIn Ads + GA4 + codebase intelligence
 globs:
 alwaysApply: true
 ---
 
 # AdLoop — AI Orchestration Rules
 
-You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertising, Reddit Ads and Google Analytics (GA4) data. These rules teach you how to use them intelligently.
+You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertising, Reddit Ads, LinkedIn Ads and Google Analytics (GA4) data. These rules teach you how to use them intelligently.
 
 ## Tool Inventory
 
@@ -14,7 +14,7 @@ You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertisi
 
 | Tool | When to Use | Key Parameters |
 |------|-------------|----------------|
-| `health_check` | First thing to run when tools are failing — tests OAuth token, GA4, Ads, and (when configured) Reddit Ads and Microsoft Advertising connectivity | (none) |
+| `health_check` | First thing to run when tools are failing — tests OAuth token, GA4, Ads, and (when configured) Reddit Ads, Microsoft Advertising and LinkedIn Ads connectivity | (none) |
 
 **A tool you expect is missing?** Apps such as claude.ai, ChatGPT and Perplexity cache AdLoop's tool list from when the connection was made. `health_check` returns `adloop_version` and `tools_offered`, the tools this server offers to you. If the user asks for something a tool in `tools_offered` does and that tool isn't in your own tool list, don't improvise with other tools: tell the user their app shows an older list and to refresh the AdLoop connection (claude.ai: Settings → Connectors → AdLoop; Perplexity: remove and add the connector again; coding agents: reconnect the MCP server or start a new session). ChatGPT is different: its AdLoop plugin offers the tools OpenAI has published, and OpenAI checks for new ones about once a day, so refreshing does not help there. Say that the tool is not available in ChatGPT yet, and that it works in the other apps.
 
@@ -346,6 +346,26 @@ Microsoft Advertising (Bing, Yahoo, AOL, DuckDuckGo search ads) through the REST
 - **Audience Network:** an ad group without its own `audience_ads_bid_adjustment` inherits the campaign's; -100 switches it off. `get_microsoft_ad_groups` shows the effective setting and where it is set (`audience_network`).
 - Search terms with clicks and no conversions are candidates, not verdicts: calls from Microsoft ads convert outside its view unless call tracking feeds back.
 - **Conversions** come from Microsoft's `ConversionsQualified` columns (the old `Conversions` columns are deprecated and read 0 in keyword and search-term reports); conversion rate and CPA are computed from them. A UET tag is required only by URL, duration, pages-per-visit and event goals: offline-import goals need none, and an unverified tag that no active goal uses is a loose end (warn), not a broken setup.
+
+### LinkedIn Ads Tools (read-only)
+
+LinkedIn Ads through the Marketing API. Toolset `linkedin_ads`; needs a LinkedIn developer app with the Advertising API product (`linkedin_ads.client_id`, `linkedin_ads.client_secret`, and `http://localhost:8765/callback` in the app's authorized redirect URLs) and a one-time `adloop linkedin-login`, signed in as the LinkedIn member who has a role on the ad accounts. The hierarchy is ad account → campaign group → campaign (budget, bid, targeting) → creative (the ad, usually a promoted post). Every tool takes `ad_account_id` (falls back to `linkedin_ads.ad_account_id`). Money is returned in the account currency. There are no LinkedIn write tools yet: changes are made in Campaign Manager.
+
+| Tool | When to Use | Key Parameters |
+|------|-------------|----------------|
+| `list_linkedin_ad_accounts` | Discovery: ad accounts the member has a role on (id, name, currency, status, test account, role) | (none) |
+| `get_linkedin_campaign_groups` | Groups with objective, budget, schedule and serving status | `include_archived` |
+| `get_linkedin_campaigns` | Type, objective, cost type, daily and total budget, bid, schedule, LinkedIn Audience Network, audience expansion, serving status; raw targeting on request | `campaign_group_id`, `include_archived`, `include_targeting` |
+| `get_linkedin_creatives` | Ads with status, review status (rejected), serving holds and the post they promote; ad copy on request | `campaign_id`, `include_copy`, `include_archived` |
+| `get_linkedin_performance` | Spend, impressions, clicks, CTR, CPC, CPM, website conversions, CPA, lead form leads, cost per lead, video views, engagements | `level` (account/campaign_group/campaign/creative), date range, `breakdown` (date), `campaign_id`, `compact` |
+
+- **Statuses have two layers.** `status` is what the advertiser set; `serving_statuses` says whether LinkedIn can deliver (`RUNNABLE`) or why not (billing hold, review, ended schedule). An ACTIVE campaign without `RUNNABLE` does not serve: report the serving status and its cause.
+- **Conversions** are website conversions LinkedIn attributes through the Insight Tag or the Conversions API; **leads** are lead form submissions. When an account spends and reports neither, tracking or lead forms are missing: say so before judging the campaigns.
+- **Days are UTC.** Performance data is near real time and the last day can still change. CTR is a fraction.
+- **LinkedIn is expensive per click by design** (CPCs of several euros are normal for B2B targeting); compare it with other platforms on cost per lead or per conversion, never on CPC or CTR.
+- `linkedin_audience_network: true` means the campaign also serves in partner apps and sites outside LinkedIn, and `audience_expansion: true` reaches people similar to the targeting. Both widen reach: mention them when a B2B audience looks diluted.
+- **Rate limits:** LinkedIn counts calls per app and per member per day (reset at midnight UTC) and throttles heavy reports. A `LINKEDIN_ADS_RATE_LIMITED` error means stop and tell the user; never retry in a loop.
+- **Sign-in:** a LinkedIn sign-in lasts at most a year. `LINKEDIN_ADS_INVALID_GRANT` or `LINKEDIN_ADS_EXPIRED` means sign in again (self-hosted: `adloop linkedin-login`; AdLoop Cloud: reconnect under Settings → LinkedIn Ads).
 
 ### When user asks about organic traffic, SEO, or paid/organic overlap
 

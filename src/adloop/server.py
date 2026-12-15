@@ -49,6 +49,7 @@ TOOLSETS: dict[str, str] = {
     "merchant": "Merchant Center reads",
     "reddit": "Reddit Ads reads, writes, and planning",
     "microsoft_ads": "Microsoft Advertising (Bing) reads and campaign management",
+    "linkedin_ads": "LinkedIn Ads reads and analytics",
 }
 
 # Finer selections inside "ads" (issue #56): every ads tool also carries
@@ -444,6 +445,7 @@ _API_DOCS: dict[str, str] = {
     "merchant": "Merchant API: https://developers.google.com/merchant/api/overview",
     "reddit": "Reddit Ads API: https://ads-api.reddit.com/docs/v3/",
     "microsoft_ads": "Microsoft Advertising API: https://learn.microsoft.com/advertising/guides/",
+    "linkedin_ads": "LinkedIn Marketing API: https://learn.microsoft.com/linkedin/marketing/",
     # health_check and confirm_and_apply act on whichever platform is set up.
     "core": (
         "Google Ads API: https://developers.google.com/google-ads/api/docs/start, "
@@ -684,6 +686,60 @@ def _microsoft_ads_structured_error(exc: Exception) -> dict | None:
     return None
 
 
+def _linkedin_ads_structured_error(exc: Exception) -> dict | None:
+    """LinkedIn Ads translations, keyed on exception type."""
+    from adloop.linkedin_ads.auth import LinkedInAdsApiError, LinkedInAdsAuthError
+
+    if isinstance(exc, LinkedInAdsAuthError):
+        from adloop.runtime import deployment_mode
+
+        code = "LINKEDIN_ADS_" + (exc.error_code or "auth").upper()
+        if deployment_mode() == "server":
+            hint = (
+                "LinkedIn Ads is not enabled on this deployment yet."
+                if exc.error_code == "missing_client"
+                else "Reconnect LinkedIn Ads in the dashboard with the LinkedIn member who has access "
+                "to the ad accounts, then retry."
+            )
+            return {"error": str(exc), "hint": hint, "auth_error": code}
+        hints = {
+            "missing_client": (
+                "Set linkedin_ads.client_id and client_secret (LinkedIn developer portal → your app → "
+                "Auth), then run `adloop linkedin-login`."
+            ),
+            "missing_scope": "Add the Advertising API product to the LinkedIn app, then run `adloop linkedin-login`.",
+        }
+        return {
+            "error": str(exc),
+            "hint": hints.get(
+                exc.error_code,
+                "Run `adloop linkedin-login` and sign in as the LinkedIn member who has access to the "
+                "ad accounts, then restart the MCP server.",
+            ),
+            "auth_error": code,
+        }
+    if isinstance(exc, LinkedInAdsApiError):
+        if exc.status == 429:
+            result = {
+                "error": str(exc),
+                "hint": "Wait before calling LinkedIn again; do not retry in a loop.",
+                "auth_error": "LINKEDIN_ADS_RATE_LIMITED",
+            }
+            if exc.retry_after:
+                result["retry_after"] = exc.retry_after
+            return result
+        result = {"error": str(exc), "linkedin_ads_code": exc.code or None, "linkedin_ads_status": exc.status}
+        if exc.status == 403:
+            result["hint"] = (
+                "The signed-in LinkedIn member has no role on this ad account (or not one that allows "
+                "this). Check list_linkedin_ad_accounts and the account's users in Campaign Manager."
+            )
+        elif exc.status == 404:
+            result["hint"] = "The id does not exist in this ad account. Check list_linkedin_ad_accounts and get_linkedin_campaigns."
+        return result
+    return None
+
+
 def _structured_error(fn_name: str, exc: Exception) -> dict:
     """Translate common auth failures into actionable structured errors."""
     reddit = _reddit_structured_error(exc)
@@ -694,6 +750,10 @@ def _structured_error(fn_name: str, exc: Exception) -> dict:
     if microsoft is not None:
         microsoft.setdefault("tool", fn_name)
         return microsoft
+    linkedin = _linkedin_ads_structured_error(exc)
+    if linkedin is not None:
+        linkedin.setdefault("tool", fn_name)
+        return linkedin
 
     err = str(exc)
     err_lower = err.lower()
@@ -1014,6 +1074,40 @@ def health_check() -> dict:
         # offer Microsoft Advertising shouldn't send the user to set it up,
         # and a local server that hid it says so under hidden_toolsets.
         status["microsoft_ads"] = "not_configured"
+
+    li_cfg = current_config().linkedin_ads
+    if _linkedin_ads_configured():
+        from adloop.runtime import deployment_mode
+
+        try:
+            if li_cfg.ad_account_id:
+                from adloop.linkedin_ads.read import account_meta as li_account_meta
+
+                meta = li_account_meta(current_config(), "")
+                status["linkedin_ads"] = "ok"
+                status["linkedin_ads_account"] = meta["ad_account_id"]
+                status["linkedin_ads_account_name"] = meta["name"]
+                status["linkedin_ads_account_status"] = meta["status"]
+            else:
+                from adloop.linkedin_ads.client import li_get
+
+                li_get(current_config(), "adAccountUsers", {"q": "authenticatedUser", "count": 1})
+                status["linkedin_ads"] = "ok"
+                status["linkedin_ads_note"] = (
+                    "Signed in; pick the ad account in the dashboard (see list_linkedin_ad_accounts)."
+                    if deployment_mode() == "server"
+                    else "Signed in; set linkedin_ads.ad_account_id (see list_linkedin_ad_accounts)."
+                )
+        except Exception as e:
+            parsed = _structured_error("health_check", e)
+            status["linkedin_ads"] = "error"
+            status["linkedin_ads_error"] = parsed["error"]
+            if "hint" in parsed:
+                status["linkedin_ads_hint"] = parsed["hint"]
+            if "auth_error" in parsed:
+                status["linkedin_ads_auth_error"] = parsed["auth_error"]
+    elif "list_linkedin_ad_accounts" in _offered_tool_names():
+        status["linkedin_ads"] = "not_configured"
 
     if status["ga4"] == "error" or status["ads"] == "error":
         if status.get("ads_hint"):
@@ -8673,6 +8767,145 @@ def draft_reddit_ad(
 
 
 # ---------------------------------------------------------------------------
+# LinkedIn Ads Tools
+# ---------------------------------------------------------------------------
+# Marketing API (versioned REST), read-only. ``ad_account_id`` falls back to
+# linkedin_ads.ad_account_id.
+
+
+def _linkedin_ads_configured() -> bool:
+    """Set up here: hosted, the provider must support LinkedIn and the runtime
+    must offer its tools to this caller; self-hosted, the config names an app."""
+    from adloop.auth import get_credentials_provider
+    from adloop.runtime import deployment_mode
+
+    if deployment_mode() == "server":
+        return hasattr(get_credentials_provider(), "linkedin_ads_credentials") and (
+            "list_linkedin_ad_accounts" in _offered_tool_names()
+        )
+    return bool(current_config().linkedin_ads.client_id)
+
+
+@_tool(title="List LinkedIn ad accounts", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def list_linkedin_ad_accounts() -> dict:
+    """List the LinkedIn ad accounts the signed-in LinkedIn member has a role on.
+
+    Per account: ad_account_id (what the other LinkedIn tools take), name,
+    currency, status, type, whether it is a test account, and the member's
+    role (VIEWER can read only).
+    """
+    from adloop.linkedin_ads.read import list_linkedin_ad_accounts as _impl
+
+    return _impl(current_config())
+
+
+@_tool(title="LinkedIn campaign groups", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_campaign_groups(ad_account_id: str = "", include_archived: bool = False) -> dict:
+    """List LinkedIn campaign groups with status, objective, budget, schedule and serving status.
+
+    Insights flag active groups that cannot serve (billing, review, ended
+    schedule).
+
+    Args:
+        ad_account_id: LinkedIn ad account id (from list_linkedin_ad_accounts).
+            Empty uses linkedin_ads.ad_account_id from the config.
+        include_archived: Also list archived and canceled groups.
+    """
+    from adloop.linkedin_ads.read import get_linkedin_campaign_groups as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, include_archived=include_archived)
+
+
+@_tool(title="LinkedIn campaigns", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_campaigns(
+    ad_account_id: str = "",
+    campaign_group_id: str = "",
+    include_archived: bool = False,
+    include_targeting: bool = False,
+) -> dict:
+    """List LinkedIn campaigns with type, objective, cost type, budgets, bid, schedule and serving status.
+
+    Insights flag active campaigns that cannot serve, campaigns on the
+    LinkedIn Audience Network (outside LinkedIn) and campaigns with
+    audience expansion.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_group_id: Limit to one campaign group; empty means all.
+        include_archived: Also list archived, completed and canceled campaigns.
+        include_targeting: Add each campaign's raw targeting criteria
+            (LinkedIn URNs for locations, job functions, industries, ...).
+    """
+    from adloop.linkedin_ads.read import get_linkedin_campaigns as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_group_id=campaign_group_id,
+                 include_archived=include_archived, include_targeting=include_targeting)
+
+
+@_tool(title="LinkedIn creatives", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_creatives(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    include_copy: bool = False,
+    include_archived: bool = False,
+) -> dict:
+    """List LinkedIn creatives (ads) with status, review status, serving holds and the post they promote.
+
+    Insights flag rejected creatives and active creatives held from serving.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_id: Limit to one campaign; empty means every campaign.
+        include_copy: Also read each creative's headline, introduction text
+            and landing page (one call per creative, at most 25).
+        include_archived: Also list archived and canceled creatives.
+    """
+    from adloop.linkedin_ads.read import get_linkedin_creatives as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
+                 include_copy=include_copy, include_archived=include_archived)
+
+
+@_tool(title="LinkedIn Ads performance", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_performance(
+    ad_account_id: str = "",
+    level: str = "campaign",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    breakdown: str = "",
+    campaign_id: str = "",
+    compact: bool = False,
+) -> dict:
+    """LinkedIn Ads performance: spend, impressions, clicks, CTR, CPC, CPM, conversions, CPA, leads, cost per lead.
+
+    Rows per entity for the chosen level with names and statuses joined,
+    totals and insights (spend without conversions or leads, no conversion
+    tracking, spend under paused campaigns). Days are UTC.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        level: "account", "campaign_group", "campaign" (default) or "creative".
+        date_range_start: First day, YYYY-MM-DD. Empty means 29 days before
+            date_range_end.
+        date_range_end: Last day (inclusive). Empty means yesterday.
+        breakdown: Optional "date" for daily rows.
+        campaign_id: Limit campaign or creative rows to one campaign.
+        compact: Totals, top 10 rows by spend and zero-conversion spenders
+            instead of every row.
+    """
+    from adloop.linkedin_ads.read import get_linkedin_performance as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, level=level,
+                 date_range_start=date_range_start, date_range_end=date_range_end,
+                 breakdown=breakdown, campaign_id=campaign_id, compact=compact)
+
+
+# ---------------------------------------------------------------------------
 # Microsoft Advertising Tools
 # ---------------------------------------------------------------------------
 # Another ad platform (REST API v13). ``ad_account_id`` falls back to
@@ -10894,6 +11127,11 @@ _PLATFORM_SETUP: dict[str, tuple[Callable, str]] = {
     "reddit": (
         _reddit_configured,
         "Reddit Ads: run `adloop init` and complete the Reddit Ads step.",
+    ),
+    "linkedin_ads": (
+        lambda config: bool(config.linkedin_ads.client_id),
+        "LinkedIn Ads: add a `linkedin_ads` section with your LinkedIn app's client_id and "
+        "client_secret to the config (see config.yaml.example), then run `adloop linkedin-login`.",
     ),
     "microsoft_ads": (
         lambda config: bool(config.microsoft_ads.developer_token or config.microsoft_ads.client_id),

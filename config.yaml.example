@@ -126,6 +126,22 @@ microsoft_ads:
   ad_account_id: ""
   token_path: "~/.adloop/microsoft_token.json"
 
+linkedin_ads:
+  # LinkedIn Ads (optional, read-only, Marketing API). Needs:
+  # 1. A LinkedIn developer app (linkedin.com/developers) verified by your
+  #    company page, with the Advertising API product approved.
+  # 2. In the app's Auth tab, an authorized redirect URL
+  #    http://localhost:8765/callback (or the port set below).
+  # 3. `adloop linkedin-login` once, signed in as the LinkedIn member who has
+  #    a role on the ad accounts. The tokens land in token_path; the sign-in
+  #    lasts up to a year, then run the command again.
+  client_id: ""
+  client_secret: ""
+  # Default ad account (list_linkedin_ad_accounts shows them).
+  ad_account_id: ""
+  redirect_port: 8765
+  token_path: "~/.adloop/linkedin_token.json"
+
 safety:
   # Maximum daily budget allowed per campaign (in your account's currency).
   # AdLoop will reject any campaign creation or budget change above this.

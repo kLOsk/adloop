@@ -6,7 +6,7 @@
 
 **The Google Ads MCP server for Claude, ChatGPT and Cursor.**
 
-Plus Microsoft Advertising, Reddit Ads, GA4 and your tracking code, with a preview before every change.
+Plus Microsoft Advertising, Reddit Ads, LinkedIn Ads, GA4 and your tracking code, with a preview before every change.
 
 [![PyPI](https://img.shields.io/pypi/v/adloop.svg)](https://pypi.org/project/adloop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -17,7 +17,7 @@ Plus Microsoft Advertising, Reddit Ads, GA4 and your tracking code, with a previ
 [![GitHub stars](https://img.shields.io/github/stars/kLOsk/adloop?style=social)](https://github.com/kLOsk/adloop)
 [![Smithery](https://img.shields.io/badge/Smithery-adloop-FF5601.svg)](https://smithery.ai/servers/adloop/adloop)
 
-An MCP server that gives your AI assistant read + write access to Google Ads, Microsoft Advertising, Reddit Ads and GA4, with safety guardrails that prevent accidental spend.
+An MCP server that gives your AI assistant read + write access to Google Ads, Microsoft Advertising, Reddit Ads and GA4 (and read access to LinkedIn Ads), with safety guardrails that prevent accidental spend.
 
 **[☁️ Skip the setup — use AdLoop Cloud (free plan, no card)](https://getadloop.com)** &nbsp;·&nbsp; or self-host: `pip install adloop`
 
@@ -293,6 +293,19 @@ Microsoft Advertising (Bing, Yahoo, AOL and DuckDuckGo search ads) through the R
 The same management rules as Google Ads apply: broad match is refused unless the campaign uses conversion-based bidding (at the draft and again at apply; Maximize Clicks does not count), moving to any other strategy is refused while active broad keywords exist, and a campaign's first ad schedule needs a double confirmation. MaxConversions is refused while the account has no active conversion goal, because Microsoft refuses such a campaign.
 
 > **Setup for Microsoft Advertising tools** — You need a developer token (Microsoft Advertising → **Settings → Developer settings**, or [developers.ads.microsoft.com](https://developers.ads.microsoft.com/Account)) and an app registration in Microsoft Entra ID: allow public client flows, add the delegated `msads.manage` permission of Microsoft Advertising, and add `http://localhost/callback` as a mobile and desktop redirect URI (the sign-in listens on a free port; Entra ignores the port of localhost redirects). Put the token and the app's client id under `microsoft_ads` in `~/.adloop/config.yaml`, then run `adloop microsoft-login` and sign in with the user that has access to the ad accounts. It stores the refresh token at `~/.adloop/microsoft_token.json`. Directories with security defaults block the device-code flow (sign-in error 530035), so `adloop microsoft-login --device-code` is only a fallback. Signing in with a Google identity is not supported yet: if the account's users sign in to Microsoft Advertising with Google, invite a Microsoft account or work (Entra) user to the ad account and sign in as that user. Microsoft has no validate-only mode, so `confirm_and_apply(dry_run=true)` re-reads the target, refuses one that changed since the draft and re-checks the caps; the real apply runs the same checks again first.
+
+### LinkedIn Ads Tools
+
+LinkedIn Ads through the Marketing API, read-only for now. Every tool takes `ad_account_id` to pick an account other than the configured default.
+
+| Tool | What It Does |
+|------|-------------|
+| `list_linkedin_ad_accounts` | Ad accounts the signed-in member has a role on, with currency, status, test flag and role |
+| `get_linkedin_campaign_groups` / `get_linkedin_campaigns` | Structure with objective, cost type, budgets, bids, schedules, serving status, LinkedIn Audience Network and audience expansion, raw targeting on request |
+| `get_linkedin_creatives` | Ads with review status, serving holds and the promoted post, ad copy on request |
+| `get_linkedin_performance` | Spend, clicks, CTR, CPC, CPM, website conversions, CPA, lead form leads and cost per lead per account/campaign group/campaign/creative, optional daily rows, compact mode with insights |
+
+> **Setup for LinkedIn Ads tools**: create an app at [linkedin.com/developers](https://www.linkedin.com/developers/apps), verify it with your company page and request the **Advertising API** product. In the app's Auth tab, add `http://localhost:8765/callback` as an authorized redirect URL. Put the client id and client secret under `linkedin_ads` in `~/.adloop/config.yaml`, then run `adloop linkedin-login` and sign in as the member who has a role on the ad accounts. The tokens are stored at `~/.adloop/linkedin_token.json`; a sign-in lasts up to a year.
 
 ### Image Uploads
 

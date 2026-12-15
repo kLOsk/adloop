@@ -414,7 +414,7 @@ class TestToolsets:
 
         assert list(TOOLSETS) == [
             "ads", "ga4", "tracking", "gtm", "gsc", "web", "merchant", "reddit",
-            "microsoft_ads",
+            "microsoft_ads", "linkedin_ads",
         ]
 
     @pytest.mark.asyncio
@@ -603,7 +603,7 @@ class TestUnconfiguredPlatforms:
         server = restore_visibility
         from adloop.config import AdLoopConfig
 
-        assert server.hide_unconfigured_platforms(AdLoopConfig()) == ["microsoft_ads", "reddit"]
+        assert server.hide_unconfigured_platforms(AdLoopConfig()) == ["linkedin_ads", "microsoft_ads", "reddit"]
 
         names = {t.name for t in await server.mcp.list_tools()}
         assert not {n for n in names if "reddit" in n}
@@ -616,7 +616,7 @@ class TestUnconfiguredPlatforms:
         from adloop.config import AdLoopConfig, RedditConfig
 
         config = AdLoopConfig(reddit=RedditConfig(client_id="app"))
-        assert server.hide_unconfigured_platforms(config) == ["microsoft_ads"]
+        assert server.hide_unconfigured_platforms(config) == ["linkedin_ads", "microsoft_ads"]
         names = {t.name for t in await server.mcp.list_tools()}
         assert "get_reddit_campaigns" in names
         assert "get_microsoft_campaigns" not in names
@@ -627,7 +627,7 @@ class TestUnconfiguredPlatforms:
         from adloop.config import AdLoopConfig, MicrosoftAdsConfig
 
         config = AdLoopConfig(microsoft_ads=MicrosoftAdsConfig(developer_token="dev"))
-        assert server.hide_unconfigured_platforms(config) == ["reddit"]
+        assert server.hide_unconfigured_platforms(config) == ["linkedin_ads", "reddit"]
         names = {t.name for t in await server.mcp.list_tools()}
         assert "get_microsoft_campaigns" in names
 
@@ -669,10 +669,21 @@ class TestUnconfiguredPlatforms:
             runtime.set_default_config(None)
 
         assert ran == [True]
-        assert server._HIDDEN_TAGS == {"microsoft_ads", "reddit"}
+        assert server._HIDDEN_TAGS == {"linkedin_ads", "microsoft_ads", "reddit"}
         names = {t.name for t in await server.mcp.list_tools()}
         assert "get_reddit_campaigns" not in names
         assert "get_microsoft_campaigns" not in names
+        assert "get_linkedin_campaigns" not in names
+
+    @pytest.mark.asyncio
+    async def test_linkedin_with_an_app_stays(self, restore_visibility):
+        server = restore_visibility
+        from adloop.config import AdLoopConfig, LinkedInAdsConfig
+
+        config = AdLoopConfig(linkedin_ads=LinkedInAdsConfig(client_id="app"))
+        assert server.hide_unconfigured_platforms(config) == ["microsoft_ads", "reddit"]
+        names = {t.name for t in await server.mcp.list_tools()}
+        assert "get_linkedin_performance" in names
 
 
 class TestDirectoryReadiness:

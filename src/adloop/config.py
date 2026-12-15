@@ -105,6 +105,25 @@ class MicrosoftAdsConfig:
 
 
 @dataclass
+class LinkedInAdsConfig:
+    """LinkedIn Ads (Marketing API, versioned REST).
+
+    Needs a LinkedIn developer app with the Advertising API product
+    (``client_id``, ``client_secret``) and ``http://localhost:<redirect_port>/callback``
+    in its authorized redirect URLs. ``adloop linkedin-login`` signs in once
+    and stores the tokens at ``token_path``. ``ad_account_id`` is the default
+    ad account; ``api_version`` the ``Linkedin-Version`` header (YYYYMM).
+    """
+
+    client_id: str = ""
+    client_secret: str = ""
+    ad_account_id: str = ""
+    token_path: str = "~/.adloop/linkedin_token.json"
+    redirect_port: int = 8765
+    api_version: str = ""  # empty = the version this AdLoop release was tested with
+
+
+@dataclass
 class SafetyConfig:
     max_daily_budget: float = 50.0
     max_bid_increase_pct: int = 100
@@ -144,6 +163,7 @@ class AdLoopConfig:
     pagespeed: PageSpeedConfig = field(default_factory=PageSpeedConfig)
     reddit: RedditConfig = field(default_factory=RedditConfig)
     microsoft_ads: MicrosoftAdsConfig = field(default_factory=MicrosoftAdsConfig)
+    linkedin_ads: LinkedInAdsConfig = field(default_factory=LinkedInAdsConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     views: ViewsConfig = field(default_factory=ViewsConfig)
     # Absolute path the config was resolved from (even if it did not exist
@@ -270,6 +290,24 @@ def _text(raw: dict, key: str, default: str = "") -> str:
 
     return str(value).strip() or default
 
+def _linkedin_account(value: str) -> str:
+    """An ad account id, also when pasted as ``urn:li:sponsoredAccount:123``."""
+    return value.rsplit(":", 1)[-1].strip() if value else value
+
+
+def _port(raw: dict, key: str, default: int) -> int:
+    value = raw.get(key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        port = int(str(value).strip())
+    except ValueError:
+        raise ValueError(f"{key} must be a port number, got {value!r}") from None
+    if not 1024 <= port <= 65535:
+        raise ValueError(f"{key} must be between 1024 and 65535, got {port}")
+    return port
+
+
 def load_config(config_path: str | None = None) -> AdLoopConfig:
     """Load configuration from YAML file.
 
@@ -299,6 +337,7 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
     pagespeed_raw = _section(raw, "pagespeed")
     reddit_raw = _section(raw, "reddit")
     microsoft_raw = _section(raw, "microsoft_ads")
+    linkedin_raw = _section(raw, "linkedin_ads")
     safety_raw = _section(raw, "safety")
 
     return AdLoopConfig(
@@ -348,6 +387,14 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
             customer_id=_text(microsoft_raw, "customer_id"),
             ad_account_id=_text(microsoft_raw, "ad_account_id"),
             token_path=_text(microsoft_raw, "token_path", "~/.adloop/microsoft_token.json"),
+        ),
+        linkedin_ads=LinkedInAdsConfig(
+            client_id=_text(linkedin_raw, "client_id"),
+            client_secret=_text(linkedin_raw, "client_secret"),
+            ad_account_id=_linkedin_account(_text(linkedin_raw, "ad_account_id")),
+            token_path=_text(linkedin_raw, "token_path", "~/.adloop/linkedin_token.json"),
+            redirect_port=_port(linkedin_raw, "redirect_port", 8765),
+            api_version=_text(linkedin_raw, "api_version"),
         ),
         safety=SafetyConfig(
             max_daily_budget=_number(safety_raw, "max_daily_budget", 50.0),

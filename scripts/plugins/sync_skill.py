@@ -279,6 +279,26 @@ CLOUD_REPLACEMENTS: list[tuple[str, str]] = [
         "the dashboard as that user. Tools take `ad_account_id` (the selected account is the default); "
         "`list_microsoft_ads_accounts` lists the accounts the connection reaches.",
     ),
+    # LinkedIn Ads on Cloud: connected in the dashboard, not with a developer
+    # app of the user's own and the sign-in command.
+    (
+        "Toolset `linkedin_ads`; needs a LinkedIn developer app with the Advertising API product "
+        "(`linkedin_ads.client_id`, `linkedin_ads.client_secret`, and `http://localhost:8765/callback` "
+        "in the app's authorized redirect URLs) and a one-time `adloop linkedin-login`, signed in as "
+        "the LinkedIn member who has a role on the ad accounts.",
+        "Toolset `linkedin_ads`; the workspace connects LinkedIn in the AdLoop Cloud dashboard "
+        "(Settings → LinkedIn Ads; agencies pick the ad account per client), signed in as the "
+        "LinkedIn member who has a role on the ad accounts.",
+    ),
+    (
+        "Every tool takes `ad_account_id` (falls back to `linkedin_ads.ad_account_id`).",
+        "Every tool takes `ad_account_id` (the account selected in the dashboard is the default).",
+    ),
+    (
+        "means sign in again (self-hosted: `adloop linkedin-login`; AdLoop Cloud: reconnect under "
+        "Settings → LinkedIn Ads).",
+        "means reconnect LinkedIn under Settings → LinkedIn Ads in the AdLoop Cloud dashboard.",
+    ),
 ]
 
 # Anything matching these after the rewrite only makes sense for the
@@ -337,6 +357,7 @@ ADS_PLAYBOOKS = "references/google-ads-playbooks.md"
 ANALYTICS = "references/analytics-tracking.md"
 REDDIT = "references/reddit-ads.md"
 MICROSOFT = "references/microsoft-ads.md"
+LINKEDIN = "references/linkedin-ads.md"
 
 # The level-2 sections whose level-3 subsections are routed one by one.
 ROUTED_SECTIONS = ["## Tool Inventory", "## Orchestration Patterns"]
@@ -362,6 +383,7 @@ SUBSECTION_ROUTES: list[tuple[str, str]] = [
     ("### Reddit Ads Read Tools", REDDIT),
     ("### When user asks about Reddit performance", REDDIT),
     ("### Microsoft Advertising Tools", MICROSOFT),
+    ("### LinkedIn Ads Tools", LINKEDIN),
     ("### When user asks about organic traffic", ANALYTICS),
     ('### When user asks "is everything tagged correctly"', ANALYTICS),
     ("### Image Uploads", KEEP),
@@ -434,6 +456,10 @@ SPLIT_REFERENCES: dict[str, tuple[str, str]] = {
     MICROSOFT: (
         "Microsoft Advertising",
         "Microsoft Advertising tools and the rules that go with them",
+    ),
+    LINKEDIN: (
+        "LinkedIn Ads",
+        "LinkedIn Ads read tools and how to read LinkedIn's statuses, conversions and leads",
     ),
 }
 
