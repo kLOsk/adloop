@@ -256,6 +256,36 @@ class TestSubmitSitemap:
         assert "Google Search Console has no validate-only mode" in result["note"]
         assert fake.calls == []
 
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_sitemap_gone_since_the_preview_is_refused(self, tmp_path, fake, dry_run):
+        from adloop.gsc.write import draft_gsc_sitemap
+
+        cfg = _config(tmp_path)
+        preview = draft_gsc_sitemap(cfg, sitemap_url=SITEMAP)
+        with patch("adloop.ads.write._validate_urls", return_value=({SITEMAP: "HTTP 404"}, {})):
+            result = _apply(cfg, preview["plan_id"], dry_run=dry_run)
+        assert "not reachable" in json.dumps(result)
+        assert "SUCCESS" not in result.get("status", "")
+        assert fake.calls == []
+
+    def test_inconclusive_check_is_shown_but_does_not_block(self, tmp_path, fake):
+        from adloop.gsc.write import draft_gsc_sitemap
+
+        cfg = _config(tmp_path)
+        preview = draft_gsc_sitemap(cfg, sitemap_url=SITEMAP)
+        with patch("adloop.ads.write._validate_urls",
+                   return_value=({SITEMAP: None}, {SITEMAP: "answered HTTP 429"})):
+            result = _apply(cfg, preview["plan_id"], dry_run=True)
+        assert result["status"] == "DRY_RUN_SUCCESS"
+        assert "429" in result["checks"]["sitemap_reachable"]
+
+    def test_server_mode_refusal_points_to_search_console(self, tmp_path, fake):
+        from adloop.gsc.write import draft_gsc_sitemap
+
+        with patch("adloop.runtime.deployment_mode", return_value="server"), \
+             pytest.raises(RuntimeError, match="not offered on this deployment"):
+            draft_gsc_sitemap(_config(tmp_path, write=False), sitemap_url=SITEMAP)
+
     def test_dry_run_fails_when_permission_was_lost(self, tmp_path, fake):
         from adloop.gsc.write import draft_gsc_sitemap
 

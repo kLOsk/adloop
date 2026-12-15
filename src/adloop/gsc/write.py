@@ -6,7 +6,8 @@ Same safety model as every other AdLoop write:
        returns a PREVIEW — nothing is sent to Search Console.
     2. ``confirm_and_apply(plan_id, dry_run=true)`` runs :func:`preflight`.
        Search Console has no validate-only mode, so the dry run re-reads the
-       property and the sitemap and re-checks every gate.
+       property and the sitemap and re-checks every gate, for a submit also
+       that the file is still reachable.
     3. ``confirm_and_apply(plan_id, dry_run=false)`` runs :func:`apply_plan`,
        which re-checks the state it pinned at draft time before writing.
 
@@ -57,9 +58,8 @@ def _require_writes(config: AdLoopConfig) -> None:
 
     if deployment_mode() == "server":
         raise RuntimeError(
-            "Search Console writes are disabled for this workspace. They are "
-            "enabled on the AdLoop Cloud side; turning them on also asks for a "
-            "re-consent with the Search Console read-write scope."
+            "Search Console writes are not offered on this deployment. Submit "
+            "or remove sitemaps in Search Console itself (Indexing → Sitemaps)."
         )
     raise RuntimeError(
         "Search Console writes are disabled. Set 'write_enabled: true' under "
@@ -176,6 +176,19 @@ def _check_sitemap_permission(sites: dict[str, str], site_url: str) -> str | Non
     return None
 
 
+def _check_reachable(sitemap_url: str) -> tuple[str | None, list[str]]:
+    """(refusal, warnings) for a sitemap Google is about to be asked to read."""
+    from adloop.ads.write import _validate_urls
+
+    bad, inconclusive = _validate_urls([sitemap_url])
+    if bad.get(sitemap_url):
+        return (
+            f"sitemap_url '{sitemap_url}' is not reachable: {bad[sitemap_url]}. "
+            "Google would fail to read it; publish the file first."
+        ), []
+    return None, list(inconclusive.values())
+
+
 # ---------------------------------------------------------------------------
 # Draft tools
 # ---------------------------------------------------------------------------
@@ -223,17 +236,10 @@ def draft_gsc_sitemap(
     warnings: list[str] = []
 
     if action == "submit":
-        from adloop.ads.write import _validate_urls
-
-        bad, inconclusive = _validate_urls([sitemap_url])
-        if bad.get(sitemap_url):
-            return {
-                "error": (
-                    f"sitemap_url '{sitemap_url}' is not reachable: {bad[sitemap_url]}. "
-                    "Google would fail to read it; publish the file first."
-                )
-            }
-        warnings.extend(inconclusive.values())
+        unreachable, inconclusive = _check_reachable(sitemap_url)
+        if unreachable:
+            return {"error": unreachable}
+        warnings.extend(inconclusive)
         changes["already_submitted"] = existing is not None
         if existing is not None:
             current = format_sitemap(existing)
@@ -311,7 +317,11 @@ def _check_state(client, plan: ChangePlan) -> dict:
             )
         checks["sitemap_unchanged"] = True
     else:
+        unreachable, inconclusive = _check_reachable(changes["sitemap_url"])
+        if unreachable:
+            raise RuntimeError(unreachable)
         checks["already_submitted"] = existing is not None
+        checks["sitemap_reachable"] = inconclusive[0] if inconclusive else True
     return checks
 
 
