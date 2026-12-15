@@ -180,6 +180,7 @@ _AUDIENCE_UNATTACHED = (
 _EFFECTS: dict[str, tuple[str, str]] = {
     "create_campaign": _CREATED_PAUSED,
     "create_shopping_campaign": _CREATED_PAUSED,
+    "create_pmax_campaign": _CREATED_PAUSED,
     "create_demand_gen_campaign": _CREATED_PAUSED,
     "create_demand_gen_ad": (
         "The ad is created paused, and Google reviews it. It serves once you enable it and it is approved.",

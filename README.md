@@ -128,6 +128,12 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_campaign_settings` | One flat record per Search campaign — networks, location option, campaign-level broad match, bidding, budget, URL options and AI Max — with the settings that widen reach flagged |
 | `get_custom_conversion_goals` | Custom conversion goals with their actions, plus one campaign's goal config |
 | `run_gaql` | Arbitrary GAQL queries for anything else |
+| `get_keyword_bids` | Keywords of an ad group or campaign with their own and effective max CPC bids |
+| `get_bid_adjustments` | A campaign's device, location and ad schedule bid adjustments, and whether its bidding strategy uses them |
+| `get_shared_budgets` | Shared budgets and the campaigns on each |
+| `get_bid_strategies` | Portfolio bid strategies with their targets and campaigns |
+| `get_labels` | Labels and what they are on (campaigns, ad groups, ads, keywords) |
+| `get_gaql_reference` | GAQL quick reference: syntax, common fields, ready-made queries |
 
 > **Brand lists** — a list is a `SharedSet` of type `BRANDS`; attaching it to a campaign is a `CampaignCriterion.brand_list` (`negative=true` excludes, `false` restricts), **not** a `CampaignSharedSet` like negative keyword lists. `remove_from_brand_list` and `detach_brand_list_from_campaigns` remove for real — `SharedCriterion` has no status field.
 
@@ -207,7 +213,7 @@ The Google account also needs **Edit** permission on the container (and **Publis
 | `list_gsc_sites` | List Search Console properties the connected account can access |
 | `run_gsc_report` | Organic search analytics: clicks, impressions, CTR, position by query/page/country/device/date/searchAppearance/hour. Supports fresh data (`data_state="all"`), `aggregation_type`, and paging past 25,000 rows with `start_row` |
 | `inspect_gsc_url` | Google's indexed state of one URL: verdict, coverage state, robots.txt and noindex, last crawl, Google- vs user-declared canonical, rich result issues |
-| `check_gsc_indexing` | Indexing check for up to 50 URLs (ad final URLs, a sitemap's pages) with the URLs grouped by issue; stops cleanly at the inspection quota |
+| `check_gsc_indexing` | Indexing check for up to 25 URLs (ad final URLs, a sitemap's pages) with the URLs grouped by issue; stops cleanly at the inspection quota |
 | `list_gsc_sitemaps` | Submitted sitemaps with errors, warnings, last download and submitted URLs; flags sitemaps Google stopped reading |
 | `get_gsc_sitemap` | Detail of one sitemap |
 | `compare_gsc_periods` | Two periods side by side (default: last 28 final days vs the 28 before, or year over year): totals with the change explained, plus the queries/pages that lost and gained most, new and lost ones included |
@@ -316,12 +322,21 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 |------|-------------|
 | `draft_campaign` | Create a full campaign structure — budget + campaign (PAUSED) + ad group + optional keywords. Supports Search partners, display expansion, the location option (presence vs presence or interest), campaign URL options (tracking template, final URL suffix, custom parameters), geo exclusions, an ad schedule, and `max_cpc` for either MANUAL_CPC initial ad-group bids or TARGET_SPEND (Maximize Clicks) CPC caps. |
 | `draft_shopping_campaign` | Create a Standard Shopping campaign for a linked Merchant Center feed — budget, campaign (PAUSED), product ad group, Shopping ad and an "All products" group in one atomic request. Manual CPC, Maximize clicks or target ROAS. |
+| `draft_pmax_campaign` | Create a Performance Max campaign: budget, campaign (PAUSED), one asset group with texts and library images, atomically; final URL expansion and text customization off by default; can run on a Merchant Center feed alone |
 | `draft_asset_group_assets` | Add and remove Performance Max assets (text, images incl. uploads, YouTube videos) in one change, so replacing an asset never drops a group below Google's minimums |
 | `draft_asset_group_signals` | Add search themes or set the audience signal of a PMax asset group |
 | `draft_pmax_product_exclusions` | Exclude products from a retail PMax asset group by item id, brand or custom label |
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
+| `update_keyword_bids` | Set max CPC bids on keywords (MANUAL_CPC campaigns); raises capped by `max_bid_increase_pct`, bids re-read before applying |
+| `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window; refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
+| `draft_shared_budget` | Create, change or remove a shared budget, optionally moving campaigns onto it |
+| `draft_shared_budget_assignment` | Move campaigns onto a shared budget, or back to budgets of their own |
+| `draft_bid_strategy` | Create, change or remove a portfolio bid strategy (Maximize conversions, Maximize conversion value, Maximize clicks) |
+| `draft_bid_strategy_assignment` | Move campaigns onto a portfolio bid strategy |
+| `draft_label` | Create, change or remove a label |
+| `draft_label_assignment` | Put a label on campaigns, ad groups, ads and keywords, or take it off |
 | `draft_responsive_search_ad` | Create RSA preview (3-15 headlines ≤30 chars, 2-4 descriptions ≤90 chars). Warns if headline/description count is below best practice. |
 | `draft_callouts` | Create callout assets (1-25 characters) for an ad group, a campaign or the account. |
 | `draft_structured_snippets` | Create structured snippet assets for an ad group, a campaign or the account, using official header values and 3-10 values. |

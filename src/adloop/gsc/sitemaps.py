@@ -84,6 +84,7 @@ def list_gsc_sitemaps(
     if error:
         return error
 
+    sitemap_index = (sitemap_index or "").strip()
     kwargs: dict[str, str] = {"siteUrl": site_url}
     if sitemap_index:
         kwargs["sitemapIndex"] = sitemap_index
@@ -135,6 +136,7 @@ def get_gsc_sitemap(
     site_url, error = resolve_site(config, site_url, needs_pages=True)
     if error:
         return error
+    sitemap_url = (sitemap_url or "").strip()
     if not sitemap_url:
         return {"error": "sitemap_url is required (see list_gsc_sitemaps)."}
 

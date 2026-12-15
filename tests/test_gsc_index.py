@@ -135,6 +135,21 @@ class TestUrlInProperty:
         ("https://example.com/shop/x", "https://example.com/blog/", False),
         ("http://example.com/blog/x", "https://example.com/blog/", False),
         ("example.com/a", "sc-domain:example.com", False),
+        # The same address written another way, as ad final URLs often are.
+        ("https://example.com", "https://example.com/", True),
+        ("https://example.com?gclid=1", "https://example.com/", True),
+        ("HTTPS://Example.COM/a", "https://example.com/", True),
+        ("https://example.com:443/a", "https://example.com/", True),
+        ("http://example.com:80", "http://example.com/", True),
+        ("https://Shop.Example.com:443", "sc-domain:example.com", True),
+        # Still a different address.
+        ("https://example.com:8443/a", "https://example.com/", False),
+        ("http://example.com:443/a", "https://example.com/", False),
+        ("https://example.com.evil.org/", "https://example.com/", False),
+        ("https://example.com@evil.org/", "https://example.com/", False),
+        ("https://example.com/Blog/x", "https://example.com/blog/", False),
+        ("https://example.com", "https://example.com/blog/", False),
+        ("https://example.com:port/", "https://example.com/", False),
     ])
     def test_membership(self, url, site, expected):
         from adloop.gsc.common import url_in_property
@@ -210,11 +225,33 @@ class TestInspectUrl:
         assert "not part of the Search Console property" in result["error"]
         assert fake.inspected == []
 
+    def test_sends_the_url_as_given(self, fake):
+        from adloop.gsc.inspection import check_gsc_indexing, inspect_gsc_url
+
+        config = AdLoopConfig(gsc=GscConfig(site_url="https://example.com/"))
+        url = "https://Example.com:443"
+        fake.inspections[url] = _inspection()
+        assert inspect_gsc_url(config, url=url)["url"] == url
+        assert check_gsc_indexing(config, urls=[url])["inspected"] == 1
+        assert [b["inspectionUrl"] for b in fake.inspected] == [url, url]
+        assert {b["siteUrl"] for b in fake.inspected} == {"https://example.com/"}
+
     def test_requires_a_site(self, fake):
         from adloop.gsc.inspection import inspect_gsc_url
 
         result = inspect_gsc_url(AdLoopConfig(), url="https://example.com/a")
         assert "site_url is required" in result["error"]
+
+
+@pytest.mark.parametrize("google, declared, mismatch", [
+    ("https://example.com", "https://example.com/", False),
+    ("https://example.com/a", "https://example.com/a/", True),
+])
+def test_canonicals_are_compared_as_addresses(google, declared, mismatch):
+    from adloop.gsc.inspection import summarize
+
+    entry = summarize("https://example.com", _inspection(google=google, user=declared))
+    assert ("canonical_mismatch" in entry["issues"]) is mismatch
 
 
 def test_alternate_page_is_not_reported_as_not_indexed():
@@ -292,6 +329,32 @@ class TestCheckIndexing:
         result = check_gsc_indexing(config, urls=["https://example.com/a", "https://example.com/b"])
         assert result["inspected"] == 1
         assert result["errors"][0]["url"] == "https://example.com/a"
+
+    @pytest.mark.parametrize("error", [
+        _HttpError(401, "Request had invalid authentication credentials."),
+        _HttpError(403, "Request had insufficient authentication scopes."),
+        RuntimeError("invalid_grant: Token has been expired or revoked."),
+        TimeoutError("The read operation timed out"),
+    ])
+    def test_error_that_hits_every_url_is_raised(self, config, fake, error):
+        from adloop.gsc.inspection import check_gsc_indexing
+
+        urls = [f"https://example.com/{i}" for i in range(5)]
+        fake.inspect_errors = dict.fromkeys(urls, error)
+        with pytest.raises(type(error)):
+            check_gsc_indexing(config, urls=urls)
+        assert len(fake.inspected) == 1
+
+    def test_missing_scope_reaches_the_reconnect_hint(self, config, fake):
+        from adloop import server
+
+        urls = ["https://example.com/a", "https://example.com/b"]
+        error = _HttpError(403, "Request had insufficient authentication scopes.")
+        fake.inspect_errors = dict.fromkeys(urls, error)
+        with patch.object(server, "current_config", return_value=config):
+            result = server.check_gsc_indexing(urls=urls)
+        assert result["auth_error"] == "INSUFFICIENT_SCOPES"
+        assert result["hint"]
 
     def test_quota_error_stops_and_lists_the_rest(self, config, fake):
         from adloop.gsc.inspection import check_gsc_indexing
@@ -404,6 +467,14 @@ class TestSitemaps:
         result = get_gsc_sitemap(config, sitemap_url="https://example.com/sitemap.xml")
         assert result["is_index"] is True
         assert any("sitemap index" in i for i in result["insights"])
+
+    def test_get_strips_the_url(self, config, fake):
+        from adloop.gsc.sitemaps import get_gsc_sitemap
+
+        fake.sitemap_by_path["https://example.com/sitemap.xml"] = _sitemap()
+        result = get_gsc_sitemap(config, sitemap_url=" https://example.com/sitemap.xml\n")
+        assert "error" not in result
+        assert "required" in get_gsc_sitemap(config, sitemap_url="  ")["error"]
 
     def test_get_missing_is_a_clear_error(self, config, fake):
         from adloop.gsc.sitemaps import get_gsc_sitemap
@@ -519,6 +590,100 @@ class TestComparePeriods:
         )
         assert any("weighted by impressions" in i for i in worse)
 
+    def _capped(self, config, fake, cur_rows, prev_rows):
+        """Compare with the row limit patched to 3 rows per period."""
+        from adloop.gsc import analysis
+
+        cur, prev = ("2026-11-01", "2026-11-28"), ("2026-10-04", "2026-10-31")
+        fake.analytics[(*cur, ("query",))] = cur_rows
+        fake.analytics[(*prev, ("query",))] = prev_rows
+        with patch.object(analysis, "MAX_ROWS_PER_REQUEST", 3):
+            return analysis.compare_gsc_periods(
+                config, date_range_start=cur[0], date_range_end=cur[1],
+                compare_start=prev[0], compare_end=prev[1],
+            )["breakdown"]
+
+    def test_rows_outside_the_fetched_ones_are_not_called_new_or_lost(self, config, fake):
+        result = self._capped(
+            config, fake,
+            [_row(["a"], 90, 900, 2.0), _row(["b"], 40, 400, 3.0), _row(["c"], 10, 90, 5.0)],
+            [_row(["a"], 80, 900, 2.0), _row(["d"], 60, 700, 3.0), _row(["e"], 20, 90, 5.0)],
+        )
+
+        assert result["new_rows"] == result["lost_rows"] == 0
+        assert result["rows_outside_fetch"] == 4
+        losers = {r["query"]: r for r in result["losers"]}
+        gainers = {r["query"]: r for r in result["gainers"]}
+        assert losers["d"]["status"] == "outside_current_rows"
+        assert losers["d"]["clicks"] is None and losers["d"]["position"] is None
+        # "d" had 60 clicks and at most 10 now (the last row fetched).
+        assert losers["d"]["clicks_change"] == -50
+        assert losers["d"]["clicks_change_pct"] is None
+        assert gainers["b"]["status"] == "outside_previous_rows"
+        assert gainers["b"]["clicks_change"] == 20
+        # "c" has 10 clicks and may have had up to 20: nothing is known.
+        assert "c" not in gainers and "c" not in losers
+        assert "not known to be" in result["note"]
+
+    def test_only_the_capped_period_is_uncertain(self, config, fake):
+        result = self._capped(
+            config, fake,
+            [_row(["a"], 90, 900, 2.0), _row(["b"], 40, 400, 3.0)],  # all its rows
+            [_row(["a"], 80, 900, 2.0), _row(["d"], 60, 700, 3.0), _row(["e"], 20, 90, 5.0)],
+        )
+
+        assert result["lost_rows"] == 2
+        assert result["losers"][0]["status"] == "lost"
+        assert result["losers"][0]["clicks_change"] == -60
+        assert result["gainers"][0]["status"] == "outside_previous_rows"
+
+    def test_no_position_stays_none(self, config, fake):
+        # Discover and Google News return no position.
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        cur, prev = ("2026-11-01", "2026-11-28"), ("2026-10-04", "2026-10-31")
+        for period, clicks, impressions in ((cur, 50, 1000), (prev, 100, 2000)):
+            row = _row([], clicks, impressions, 0)
+            del row["position"]
+            fake.analytics[(*period, ())] = [row]
+        result = compare_gsc_periods(
+            config, date_range_start=cur[0], date_range_end=cur[1], compare_start=prev[0],
+            compare_end=prev[1], dimensions=[], search_type="discover",
+        )
+        assert result["totals"]["current"]["position"] is None
+        assert result["totals"]["change"]["position_change"] is None
+        text = " ".join(result["insights"])
+        assert "Impressions fell" in text
+        assert "position held" not in text
+
+    @pytest.mark.parametrize("before, after, impressions, ranking_loss", [
+        (1.5, 2.5, 900, True),
+        (40.0, 41.0, 900, False),
+        # More impressions: a shift in what ranks explains it better.
+        (4.0, 6.0, 2000, False),
+    ])
+    def test_ranking_loss_is_relative(self, before, after, impressions, ranking_loss):
+        from adloop.gsc.analysis import explain_totals
+
+        insights = explain_totals(
+            {"clicks": 50, "impressions": impressions, "ctr": 5.0, "position": after},
+            {"clicks": 100, "impressions": 1000, "ctr": 10.0, "position": before},
+        )
+        assert any("a ranking loss is the likely driver" in i for i in insights) is ranking_loss
+
+    def test_comparison_older_than_the_history_is_noted(self, config, fake):
+        from adloop.gsc.analysis import compare_gsc_periods
+
+        def notes(days_back):
+            start = date.today() - timedelta(days=days_back)
+            return " ".join(compare_gsc_periods(
+                config, dimensions=[], compare_start=start.isoformat(),
+                compare_end=(start + timedelta(days=27)).isoformat(),
+            ).get("notes", []))
+
+        assert "16 months" in notes(600)
+        assert "16 months" not in notes(394)
+
     def test_validates_dates(self, config, fake):
         from adloop.gsc.analysis import compare_gsc_periods
 
@@ -527,6 +692,7 @@ class TestComparePeriods:
         assert "both" in compare_gsc_periods(config, compare_start="2026-10-01")["error"]
         assert "not a date" in compare_gsc_periods(config, date_range_end="lastweek")["error"]
         assert "hour" in compare_gsc_periods(config, dimensions=["hour"])["error"]
+        assert "date" in compare_gsc_periods(config, dimensions=["date"])["error"]
 
     def test_uneven_periods_are_noted(self, config, fake):
         from adloop.gsc.analysis import compare_gsc_periods
@@ -560,6 +726,37 @@ class TestStepDown:
 
         daily = [(f"d{i}", 1 if i in (7, 14) else 0) for i in range(56)]
         assert _step_down(daily, 7) is None
+
+    @pytest.mark.parametrize("per_day", [1, 5, 20, 60])
+    def test_steady_traffic_has_no_step(self, per_day):
+        # Random traffic around a constant weekly pattern, over the longest
+        # period: the many candidate days must not turn noise into a step.
+        import random
+
+        from adloop.gsc.analysis import _step_down
+
+        rng = random.Random(153)
+        week = [1.2, 1.2, 1.2, 1.1, 1.0, 0.65, 0.65]
+        found = 0
+        for _ in range(40):
+            daily = []
+            for i in range(360):
+                mean = per_day * week[i % 7]
+                daily.append((f"d{i}", max(0, round(rng.gauss(mean, mean ** 0.5)))))
+            found += _step_down(daily) is not None
+        assert found <= 2
+
+    def test_weekends_are_not_a_step(self):
+        from adloop.gsc.analysis import _step_down
+
+        daily = [(f"d{i}", 20 if i % 7 in (5, 6) else 100) for i in range(20)]
+        assert _step_down(daily) is None
+
+    def test_two_weeks_cannot_date_the_step(self):
+        from adloop.gsc.analysis import _step_down
+
+        daily = [(f"d{i}", 100 if i < 7 else 10) for i in range(14)]
+        assert _step_down(daily) is None
 
 
 class TestDiagnoseDrop:
@@ -606,6 +803,61 @@ class TestDiagnoseDrop:
         result = diagnose_gsc_traffic_drop(config, days=7)
         assert any("did not fall" in i for i in result["insights"])
         assert fake.inspected == []
+
+    def _traffic(self, fake, days, clicks_by_day):
+        """Totals and daily rows for both periods from one list of clicks."""
+        from adloop.gsc.analysis import FINAL_DATA_LAG_DAYS
+
+        end = date.today() - timedelta(days=FINAL_DATA_LAG_DAYS)
+        dates = [(end - timedelta(days=2 * days - 1 - i)).isoformat() for i in range(2 * days)]
+        for period in (slice(0, days), slice(days, None)):
+            span, clicks = dates[period], clicks_by_day[period]
+            fake.analytics[(span[0], span[-1], ())] = [_row([], sum(clicks), 5000, 4.0)]
+        fake.analytics[(dates[0], dates[-1], ("date",))] = [
+            _row([d], c, 400, 4.0) for d, c in zip(dates, clicks_by_day)
+        ]
+        return dates
+
+    def test_no_step_is_reported_when_clicks_did_not_fall(self, config, fake):
+        # A peak inside the current period steps down, but the period gained.
+        from adloop.gsc.analysis import diagnose_gsc_traffic_drop
+
+        self._traffic(fake, 28, [50] * 28 + [200] * 14 + [50] * 14)
+        result = diagnose_gsc_traffic_drop(config)
+        text = " ".join(result["insights"])
+        assert result["step_down"] is None
+        assert "drop starts" not in text
+        assert "did not fall" in text
+
+    def test_short_period_says_it_cannot_date_the_drop(self, config, fake):
+        from adloop.gsc.analysis import diagnose_gsc_traffic_drop
+
+        self._traffic(fake, 7, [100] * 7 + [20] * 7)
+        result = diagnose_gsc_traffic_drop(config, days=7)
+        text = " ".join(result["insights"])
+        assert result["step_down"] is None
+        assert "too short" in text
+        assert "gradual" not in text
+
+    def test_windows_are_a_week_in_short_periods_too(self, config, fake):
+        from adloop.gsc.analysis import diagnose_gsc_traffic_drop
+
+        dates = self._traffic(fake, 10, [100] * 11 + [20] * 9)
+        step = diagnose_gsc_traffic_drop(config, days=10)["step_down"]
+        assert step["window_days"] == 7
+        assert step["date"] == dates[11]
+
+    def test_quota_error_stops_the_inspections(self, config, fake):
+        from adloop.gsc.analysis import diagnose_gsc_traffic_drop
+
+        dates = self._traffic(fake, 14, [100] * 14 + [20] * 14)
+        urls = [f"https://example.com/{i}" for i in range(3)]
+        fake.analytics[(dates[0], dates[13], ("page",))] = [_row([u], 200, 900, 4.0) for u in urls]
+        fake.analytics[(dates[14], dates[-1], ("page",))] = [_row([u], 10, 900, 4.0) for u in urls]
+        fake.inspect_errors = dict.fromkeys(urls, _HttpError(429, "Quota exceeded"))
+        result = diagnose_gsc_traffic_drop(config, days=14)
+        assert len(fake.inspected) == 1
+        assert len(result["inspections"]) == 1
 
     def test_a_few_lost_clicks_are_called_noise(self, config, fake):
         # Seen on a real creator profile property: 2 -> 0 clicks was reported

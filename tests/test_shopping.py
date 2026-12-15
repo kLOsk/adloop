@@ -142,6 +142,19 @@ class TestMutate:
         assert [g.location.geo_target_constant for g in geos] == ["geoTargetConstants/2276", "geoTargetConstants/2040"]
         assert not any(g._pb.HasField("language") for g in geos)
 
+    def test_money_is_converted_to_micros_without_truncating(self):
+        # int(2.01 * 1_000_000) is 2_009_999
+        ops = shopping.build_shopping_operations(
+            _FakeClient(), "1234567890", _changes(daily_budget=2.01, product_bid=2.03)
+        )
+        assert ops[0].campaign_budget_operation.create.amount_micros == 2_010_000
+        assert ops[5].ad_group_criterion_operation.create.cpc_bid_micros == 2_030_000
+
+        capped = shopping.build_shopping_operations(
+            _FakeClient(), "1234567890", _changes(bidding_strategy="TARGET_SPEND", max_cpc=2.05)
+        )
+        assert capped[1].campaign_operation.create.target_spend.cpc_bid_ceiling_micros == 2_050_000
+
     def test_temp_ids_are_unique_across_the_request(self):
         ops = shopping.build_shopping_operations(_FakeClient(), "1234567890", _changes())
         names = [

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from adloop.ads.currency import format_currency, get_currency_code, _cache
+from adloop.ads.currency import format_currency, get_currency_code, to_micros, _cache
 from adloop.ads.read import _enrich_cost_fields
 
 
@@ -171,3 +171,44 @@ def test_enrich_cost_fields_no_old_eur_field() -> None:
 
     assert "metrics.average_cpc_eur" not in rows[0]
     assert rows[0]["metrics.average_cpc_amount"] == 0.5
+
+
+# ---------------------------------------------------------------------------
+# to_micros
+# ---------------------------------------------------------------------------
+
+
+def test_to_micros_is_exact_for_every_two_decimal_amount() -> None:
+    """``int(x * 1_000_000)`` is one micro short for 151 of these 10 000 amounts."""
+    wrong = [
+        (cents / 100, to_micros(cents / 100))
+        for cents in range(1, 10_001)
+        if to_micros(cents / 100) != cents * 10_000
+    ]
+
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    "amount, expected",
+    [(2.01, 2_010_000), (19.99, 19_990_000), (0.1, 100_000), (50, 50_000_000), ("1.5", 1_500_000)],
+)
+def test_to_micros(amount: float, expected: int) -> None:
+    assert to_micros(amount) == expected
+
+
+def test_no_money_amount_is_converted_with_int_truncation() -> None:
+    """Every conversion goes through ``to_micros``: no ``int(<money> * 1_000_000)`` left."""
+    import re
+    from pathlib import Path
+
+    import adloop
+
+    pattern = re.compile(r"int\((?:[^()]|\([^()]*\))*\*\s*1_000_000")
+    offenders = [
+        str(path.relative_to(Path(adloop.__file__).parent))
+        for path in Path(adloop.__file__).parent.rglob("*.py")
+        if pattern.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []
