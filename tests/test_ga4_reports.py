@@ -579,3 +579,70 @@ def test_paging_with_several_ranges_counts_dimension_combinations(config):
                      {"start": "56daysAgo", "end": "29daysAgo", "name": "before"}],
     )
     assert result["next_offset"] == 2
+
+
+class TestEmptyValues:
+    """GA4 labels a dimension it got no value for "(not set)"; from early 2027
+    Google stores an empty string there, and its EmptyFilter asks for those rows."""
+
+    def _parts(self, expression):
+        parts = expression.or_group.expressions
+        assert len(parts) == 2
+        return parts
+
+    def test_empty_matches_rows_without_a_value_before_and_after_the_change(self, config):
+        _, request = _run(
+            config, dimensions=["sessionCampaignName"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionCampaignName", "op": "EMPTY"}],
+        )
+
+        empty, label = self._parts(request.dimension_filter)
+        assert empty.filter.field_name == "sessionCampaignName"
+        assert empty.filter._pb.HasField("empty_filter")
+        assert label.filter.string_filter.value == "(not set)"
+        assert label.filter.string_filter.match_type == Filter.StringFilter.MatchType.EXACT
+
+    def test_a_filter_for_the_not_set_label_keeps_working(self, config):
+        _, request = _run(
+            config, dimensions=["sessionCampaignName"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionCampaignName", "value": "(not set)"}],
+        )
+
+        empty, label = self._parts(request.dimension_filter)
+        assert empty.filter._pb.HasField("empty_filter")
+        assert label.filter.string_filter.value == "(not set)"
+
+    def test_not_empty_asks_for_rows_that_have_a_value(self, config):
+        _, request = _run(
+            config, dimensions=["sessionCampaignName"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionCampaignName", "op": "EMPTY", "not": True}],
+        )
+
+        self._parts(request.dimension_filter.not_expression)
+
+    def test_a_list_with_the_label_also_takes_empty_values(self, config):
+        _, request = _run(
+            config, dimensions=["sessionSource"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionSource", "op": "IN_LIST", "values": ["google", "(not set)"]}],
+        )
+
+        listed, empty = self._parts(request.dimension_filter)
+        assert list(listed.filter.in_list_filter.values) == ["google", "(not set)"]
+        assert empty.filter._pb.HasField("empty_filter")
+
+    def test_empty_takes_no_value(self, config):
+        result, _ = _run(
+            config, dimensions=["sessionSource"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionSource", "op": "EMPTY", "value": "x"}],
+        )
+
+        assert "EMPTY takes no value" in str(result)
+
+    def test_other_values_are_not_widened(self, config):
+        _, request = _run(
+            config, dimensions=["sessionSource"], metrics=["sessions"],
+            dimension_filter=[{"field": "sessionSource", "value": "google"}],
+        )
+
+        assert request.dimension_filter.filter.string_filter.value == "google"
+

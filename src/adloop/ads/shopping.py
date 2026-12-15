@@ -172,6 +172,8 @@ def draft_shopping_campaign(
 
 def build_shopping_operations(client: object, cid: str, changes: dict) -> list:
     """The atomic mutate for a Standard Shopping campaign (see module doc)."""
+    from adloop.ads.currency import to_micros
+
     service = client.get_service("GoogleAdsService")
     budget_path = service.campaign_budget_path(cid, _BUDGET)
     campaign_path = service.campaign_path(cid, _CAMPAIGN)
@@ -183,7 +185,7 @@ def build_shopping_operations(client: object, cid: str, changes: dict) -> list:
     budget = op.campaign_budget_operation.create
     budget.resource_name = budget_path
     budget.name = f"Budget - {changes['campaign_name']}"
-    budget.amount_micros = int(changes["daily_budget"] * 1_000_000)
+    budget.amount_micros = to_micros(changes["daily_budget"])
     budget.delivery_method = client.enums.BudgetDeliveryMethodEnum.STANDARD
     budget.explicitly_shared = False
     operations.append(op)
@@ -205,7 +207,7 @@ def build_shopping_operations(client: object, cid: str, changes: dict) -> list:
     elif bs == "TARGET_SPEND":
         campaign.target_spend.target_spend_micros = 0
         if changes.get("max_cpc"):
-            campaign.target_spend.cpc_bid_ceiling_micros = int(changes["max_cpc"] * 1_000_000)
+            campaign.target_spend.cpc_bid_ceiling_micros = to_micros(changes["max_cpc"])
     elif bs == "TARGET_ROAS":
         campaign.target_roas.target_roas = float(changes["target_roas"])
     campaign.network_settings.target_google_search = True
@@ -249,7 +251,7 @@ def build_shopping_operations(client: object, cid: str, changes: dict) -> list:
     others.listing_group.parent_ad_group_criterion = root_path
     # An empty condition dimension is the "everything else" case.
     client.copy_from(others.listing_group.case_value.product_condition, client.get_type("ProductConditionInfo"))
-    others.cpc_bid_micros = int(changes["product_bid"] * 1_000_000)
+    others.cpc_bid_micros = to_micros(changes["product_bid"])
     operations.append(op)
 
     for geo_id in changes["geo_target_ids"]:

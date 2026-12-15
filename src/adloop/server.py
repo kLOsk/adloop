@@ -1145,8 +1145,9 @@ def run_ga4_report(
         dimension_filter: Conditions on dimensions, all of which must hold
             (AND). Each is {"field": <dimension>, "op": <match>, "value":
             <string>}; op is EXACT (default), BEGINS_WITH, ENDS_WITH,
-            CONTAINS, FULL_REGEXP, PARTIAL_REGEXP, or IN_LIST with "values":
-            [<strings>]. Optional keys: "case_sensitive" (default false) and
+            CONTAINS, FULL_REGEXP, PARTIAL_REGEXP, IN_LIST with "values":
+            [<strings>], or EMPTY (no value; rows where the dimension is
+            empty or "(not set)"). Optional keys: "case_sensitive" (default false) and
             "not": true to exclude matches. Example: [{"field":
             "sessionDefaultChannelGroup", "op": "EXACT", "value": "Paid
             Search"}]. For OR, put a group in the list: {"any_of":
@@ -3673,6 +3674,635 @@ def run_gaql(
         customer_id=customer_id or current_config().ads.customer_id,
         query=query,
         format=format,
+    )
+
+
+@_tool(title="Google Ads query reference", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_gaql_reference() -> dict:
+    """Return a quick reference for GAQL, the Google Ads Query Language.
+
+    The syntax, the common resources and fields, date ranges, the rules
+    behind the most frequent query errors and ready-made example queries,
+    as markdown in `reference`. It is the text run_gaql queries are written
+    from. The server returns it from its own files: no account is read.
+
+    Full language reference of the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/query/overview
+    """
+    from adloop.ads.gaql_reference import gaql_reference as _impl
+
+    return _impl()
+
+
+@_tool(title="Keyword bids", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_keyword_bids(ad_group_id: str = "", campaign_id: str = "", customer_id: str = "") -> dict:
+    """The keywords of one ad group or campaign with their maximum CPC bids.
+
+    Each keyword carries its keyword_id, its own bid (max_cpc, null when it
+    has none), the bid that applies (effective_max_cpc) and where it comes
+    from (bid_source: keyword or ad_group), plus the ad group's bid and the
+    campaign's bidding strategy. keyword_bids_apply is false when the
+    strategy sets bids itself and ignores keyword bids.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        ad_group_id: Numeric ad group ID. Pass this or campaign_id.
+        campaign_id: Numeric campaign ID. Pass this or ad_group_id.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import get_keyword_bids as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        ad_group_id=ad_group_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft keyword bids", annotations=_WRITE, tags={"ads"})
+@_safe
+def update_keyword_bids(bids: _DictList, customer_id: str = "") -> dict:
+    """Draft new maximum CPC bids for keywords — returns a PREVIEW.
+
+    Keyword bids apply only in campaigns on MANUAL_CPC: automated strategies
+    set bids themselves and ignore them, so such a change is refused. A raise
+    above safety.max_bid_increase_pct of the bid that applies now (the
+    keyword's own or its ad group's) is refused. The preview shows current
+    and new bid per keyword and returns a plan_id; nothing changes until
+    confirm_and_apply applies it, which refuses if a bid changed meanwhile.
+
+    Changes bids through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        bids: [{"keyword_id", "max_cpc"}]. keyword_id is
+            "<ad group id>~<keyword id>" as get_keyword_bids returns it.
+            max_cpc is an amount in the account's currency (not micros); 0 or
+            null removes the keyword's own bid so the ad group's applies.
+            Up to 100 keywords.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import update_keyword_bids as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        bids=bids,
+    )
+
+
+@_tool(title="Bid adjustments", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_bid_adjustments(campaign_id: str, customer_id: str = "") -> dict:
+    """A campaign's bid adjustments for devices, locations and ad schedule windows.
+
+    Each entry carries adjustment_pct (20 is +20%, -30 is -30%, 0 is no
+    adjustment, -100 on a device means no ads there). adjustments_used says
+    what Google does with each kind under the campaign's bidding strategy:
+    manual bidding and Maximize clicks use all of them, Smart Bidding uses
+    only a device adjustment of -100%, and a target CPA treats device
+    adjustments as changes of the target.
+
+    Queries the Google Ads API. Google's rules for bid adjustments:
+    https://support.google.com/google-ads/answer/2732132
+
+    Args:
+        campaign_id: Numeric campaign ID.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import get_bid_adjustments as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft bid adjustments", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_bid_adjustments(campaign_id: str, adjustments: _DictList, customer_id: str = "") -> dict:
+    """Draft bid adjustments for a campaign's devices, locations or ad schedule windows — returns a PREVIEW.
+
+    An adjustment raises or lowers bids for one device, one targeted location
+    or one schedule window: device -100 to 900 percent, location and schedule
+    -90 to 900. A device at -100 gets no ads at all, which needs a double
+    confirmation. An adjustment the campaign's bidding strategy does not use
+    is refused, and a raise above safety.max_bid_increase_pct in one step is
+    refused. The preview shows current and new adjustment and returns a
+    plan_id; nothing changes until confirm_and_apply applies it.
+
+    Changes bid modifiers through the Google Ads API. Google's rules:
+    https://support.google.com/google-ads/answer/2732132
+
+    Args:
+        campaign_id: Numeric campaign ID.
+        adjustments: List of objects, each naming one target and its
+            adjustment_pct: {"device": "MOBILE", "adjustment_pct": -20},
+            {"geo_target_id": "2276", "adjustment_pct": 15} (a location the
+            campaign targets) or {"schedule_id": "...", "adjustment_pct": 20}
+            (a window from get_bid_adjustments). 0 removes an adjustment.
+            Devices: DESKTOP, MOBILE, TABLET, CONNECTED_TV.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bids import draft_bid_adjustments as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+        adjustments=adjustments,
+    )
+
+
+@_tool(title="Labels", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_labels(label_id: str = "", customer_id: str = "") -> dict:
+    """The account's labels and how many campaigns, ad groups, ads and keywords each is on.
+
+    Labels group things for filtering and reports; they do not change how
+    anything serves. With label_id the result also lists the entities that
+    carry that label.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        label_id: Numeric label ID to list what it is on. Empty lists every
+            label with counts only.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import get_labels as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        label_id=label_id,
+    )
+
+
+@_tool(title="Draft a label", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_label(
+    action: str = "create",
+    name: str = "",
+    description: str = "",
+    color: str = "",
+    label_id: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a Google Ads label — returns a PREVIEW.
+
+    A label is a name with a colour for grouping campaigns, ad groups, ads
+    and keywords. Creating one with a name that exists returns that label.
+    Removing a label takes it off everything it is on, cannot be undone and
+    needs a double confirmation; the labelled entities are not touched. The
+    preview returns a plan_id; nothing changes until confirm_and_apply
+    applies it.
+
+    Changes labels through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Label name, up to 80 characters. Required for create; for
+            update the new name (empty keeps it).
+        description: Optional description, up to 200 characters.
+        color: Optional background colour as hex, e.g. "#1A73E8".
+        label_id: Numeric label ID, for update and remove.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import draft_label as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        description=description,
+        color=color,
+        label_id=label_id,
+    )
+
+
+@_tool(title="Draft label assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_label_assignment(
+    label_id: str,
+    campaign_ids: _StrListOpt = None,
+    ad_group_ids: _StrListOpt = None,
+    ad_ids: _StrListOpt = None,
+    keyword_ids: _StrListOpt = None,
+    remove: bool = False,
+    customer_id: str = "",
+) -> dict:
+    """Draft putting a label on campaigns, ad groups, ads or keywords, or taking it off — returns a PREVIEW.
+
+    Entities that already carry the label (or, when removing, do not) are
+    left out and named. All links of one change apply together or not at
+    all. Nothing serves differently. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes label links through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        label_id: Numeric label ID (see get_labels).
+        campaign_ids: Numeric campaign IDs.
+        ad_group_ids: Numeric ad group IDs.
+        ad_ids: Ads as "<ad group id>~<ad id>".
+        keyword_ids: Keywords as "<ad group id>~<keyword id>", as
+            get_keyword_bids returns them.
+        remove: False (default) puts the label on; true takes it off.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.labels import draft_label_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        label_id=label_id,
+        campaign_ids=campaign_ids,
+        ad_group_ids=ad_group_ids,
+        ad_ids=ad_ids,
+        keyword_ids=keyword_ids,
+        remove=remove,
+    )
+
+
+@_tool(title="Draft a Performance Max campaign", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_pmax_campaign(
+    campaign_name: str,
+    daily_budget: float,
+    geo_target_ids: _StrList,
+    final_url: str = "",
+    headlines: _StrListOpt = None,
+    long_headlines: _StrListOpt = None,
+    descriptions: _StrListOpt = None,
+    business_name: str = "",
+    marketing_image_asset_ids: _StrListOpt = None,
+    square_image_asset_ids: _StrListOpt = None,
+    logo_asset_ids: _StrListOpt = None,
+    portrait_image_asset_ids: _StrListOpt = None,
+    landscape_logo_asset_ids: _StrListOpt = None,
+    youtube_video_ids: _StrListOpt = None,
+    language_ids: _StrListOpt = None,
+    bidding_strategy: str = "MAXIMIZE_CONVERSIONS",
+    target_cpa: float = 0,
+    target_roas: float = 0,
+    asset_group_name: str = "",
+    search_themes: _StrListOpt = None,
+    merchant_id: str = "",
+    feed_label: str = "",
+    final_url_expansion: bool = False,
+    text_customization: bool = False,
+    start_date: str = "",
+    end_date: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a Performance Max campaign with one asset group — returns a PREVIEW.
+
+    Creates budget, campaign (PAUSED), asset group and its assets in one
+    request. Performance Max bids for conversions and serves on Search,
+    Shopping, YouTube, Display, Discover, Gmail and Maps; it cannot be
+    limited to some of them. Images come from the asset library by ID and
+    are checked for their aspect ratio. Final URL expansion and text
+    customization stay off unless asked for. With a linked Merchant Center
+    account the campaign may run on the product feed alone, without assets
+    of its own. The budget is checked against safety.max_daily_budget. The
+    preview returns a plan_id; nothing changes until confirm_and_apply
+    applies it.
+
+    Creates the campaign through the Google Ads API:
+    https://developers.google.com/google-ads/api/performance-max/getting-started
+
+    Args:
+        campaign_name: Campaign name.
+        daily_budget: Daily budget in the account's currency. Performance
+            Max cannot use a shared budget.
+        geo_target_ids: Numeric geo target constant IDs of the locations to
+            target (2276 Germany, 2840 United States).
+        final_url: Landing page of the asset group, checked for
+            reachability. Required unless the campaign runs on a feed alone.
+        headlines: 3 to 15 headlines, up to 30 characters each.
+        long_headlines: 1 to 5 long headlines, up to 90 characters each.
+        descriptions: 2 to 5 descriptions, up to 90 characters each; one
+            must have 60 characters or fewer.
+        business_name: Business name shown with the ads, up to 25
+            characters.
+        marketing_image_asset_ids: 1 to 20 asset IDs of landscape images
+            (1.91:1, at least 600x314) from the asset library.
+        square_image_asset_ids: 1 to 20 asset IDs of square images (1:1, at
+            least 300x300).
+        logo_asset_ids: 1 to 5 asset IDs of square logos (1:1, at least
+            128x128).
+        portrait_image_asset_ids: Optional asset IDs of portrait images
+            (4:5, at least 480x600).
+        landscape_logo_asset_ids: Optional asset IDs of landscape logos
+            (4:1, at least 512x128).
+        youtube_video_ids: Optional YouTube video IDs, up to 5.
+        language_ids: Numeric language constant IDs (1000 English, 1001
+            German). Empty serves to every language.
+        bidding_strategy: MAXIMIZE_CONVERSIONS (default) or
+            MAXIMIZE_CONVERSION_VALUE. TARGET_CPA and TARGET_ROAS are taken
+            as these with a target.
+        target_cpa: Optional target cost per conversion in the account's
+            currency, for Maximize conversions.
+        target_roas: Optional target return on ad spend as a factor (3.5 =
+            350%), for Maximize conversion value.
+        asset_group_name: Name of the asset group. Empty uses the campaign
+            name.
+        search_themes: Optional search themes (what customers search for),
+            up to 25, as a signal for the asset group.
+        merchant_id: Numeric Merchant Center ID, linked to the Google Ads
+            account, to advertise its product feed.
+        feed_label: Optional feed label to limit the products; needs
+            merchant_id.
+        final_url_expansion: True lets Google send traffic to other pages
+            of the site than final_url. Needs text_customization.
+        text_customization: True lets Google write its own headlines and
+            descriptions.
+        start_date: Optional first day, YYYY-MM-DD.
+        end_date: Optional last day, YYYY-MM-DD.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.pmax_create import draft_pmax_campaign as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_name=campaign_name,
+        daily_budget=daily_budget,
+        bidding_strategy=bidding_strategy,
+        target_cpa=target_cpa,
+        target_roas=target_roas,
+        geo_target_ids=geo_target_ids,
+        language_ids=language_ids,
+        final_url=final_url,
+        asset_group_name=asset_group_name,
+        headlines=headlines,
+        long_headlines=long_headlines,
+        descriptions=descriptions,
+        business_name=business_name,
+        marketing_image_asset_ids=marketing_image_asset_ids,
+        square_image_asset_ids=square_image_asset_ids,
+        portrait_image_asset_ids=portrait_image_asset_ids,
+        logo_asset_ids=logo_asset_ids,
+        landscape_logo_asset_ids=landscape_logo_asset_ids,
+        youtube_video_ids=youtube_video_ids,
+        search_themes=search_themes,
+        merchant_id=merchant_id,
+        feed_label=feed_label,
+        final_url_expansion=final_url_expansion,
+        text_customization=text_customization,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+@_tool(title="Shared budgets", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_shared_budgets(customer_id: str = "") -> dict:
+    """The account's shared budgets with their daily amount and the campaigns on each.
+
+    A shared budget's amount is what all its campaigns spend together per
+    day. A campaign that is not listed under one has a budget of its own.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import get_shared_budgets as _impl
+
+    return _impl(current_config(), customer_id=customer_id or current_config().ads.customer_id)
+
+
+@_tool(title="Draft a shared budget", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_shared_budget(
+    action: str = "create",
+    name: str = "",
+    daily_budget: float = 0,
+    budget_id: str = "",
+    campaign_ids: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a shared budget — returns a PREVIEW.
+
+    A shared budget is one daily amount for several campaigns together.
+    Creating one can move campaigns onto it in the same change; they leave
+    their own budgets. The amount is checked against safety.max_daily_budget.
+    Moving running campaigns, changing the amount of a budget in use and
+    removing a budget need a double confirmation; a budget that campaigns
+    still use cannot be removed. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes budgets through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Budget name. Required for create; for update the new name
+            (empty keeps it).
+        daily_budget: Daily amount in the account's currency for all
+            campaigns on the budget together. Required for create; for
+            update 0 keeps the amount.
+        budget_id: Numeric budget ID, for update and remove (see
+            get_shared_budgets).
+        campaign_ids: For create only: numeric IDs of campaigns to move
+            onto the new budget.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_shared_budget as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        daily_budget=daily_budget,
+        budget_id=budget_id,
+        campaign_ids=campaign_ids,
+    )
+
+
+@_tool(title="Draft shared budget assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_shared_budget_assignment(
+    budget_id: str,
+    campaign_ids: _StrList,
+    remove: bool = False,
+    own_daily_budget: float = 0,
+    customer_id: str = "",
+) -> dict:
+    """Draft moving campaigns onto a shared budget, or back to budgets of their own — returns a PREVIEW.
+
+    Joining: the campaigns leave their current budgets and spend from the
+    shared amount together. Leaving (remove=true): each campaign gets a new
+    budget of its own with own_daily_budget, created in the same change.
+    Either way a running campaign's spending changes, so the preview asks
+    for a double confirmation. The apply refuses if a campaign's budget
+    changed after the preview. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes campaign budgets through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        budget_id: Numeric ID of the shared budget (see get_shared_budgets).
+        campaign_ids: Numeric IDs of the campaigns to move.
+        remove: False (default) moves them onto the shared budget; true
+            takes them off it.
+        own_daily_budget: With remove=true: the daily amount each leaving
+            campaign gets as its own budget, in the account's currency.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_shared_budget_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        budget_id=budget_id,
+        campaign_ids=campaign_ids,
+        remove=remove,
+        own_daily_budget=own_daily_budget,
+    )
+
+
+@_tool(title="Portfolio bid strategies", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_bid_strategies(customer_id: str = "") -> dict:
+    """The account's portfolio bid strategies with type, targets and the campaigns on each.
+
+    A portfolio strategy bids for all its campaigns toward one target. A
+    campaign that is not listed under one bids with a strategy of its own.
+
+    Queries the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import get_bid_strategies as _impl
+
+    return _impl(current_config(), customer_id=customer_id or current_config().ads.customer_id)
+
+
+@_tool(title="Draft a portfolio bid strategy", annotations=_DESTRUCTIVE, tags={"ads"})
+@_safe
+def draft_bid_strategy(
+    action: str = "create",
+    name: str = "",
+    strategy_type: str = "",
+    target_cpa: float = 0,
+    target_roas: float = 0,
+    max_cpc: float = 0,
+    strategy_id: str = "",
+    campaign_ids: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft creating, changing or removing a portfolio bid strategy — returns a PREVIEW.
+
+    A portfolio strategy is one bid strategy for several campaigns:
+    Maximize conversions (optionally with a target CPA), Maximize conversion
+    value (optionally with a target ROAS) or Maximize clicks (optionally
+    with a maximum CPC). Creating one can move campaigns onto it in the same
+    change, which starts Google's learning phase for them. A new target on a
+    strategy applies to all its campaigns at once. A strategy that campaigns
+    still use cannot be removed. The preview returns a plan_id; nothing
+    changes until confirm_and_apply applies it.
+
+    Changes bidding strategies through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        name: Strategy name. Required for create; for update the new name
+            (empty keeps it).
+        strategy_type: For create: MAXIMIZE_CONVERSIONS,
+            MAXIMIZE_CONVERSION_VALUE or TARGET_SPEND (Maximize clicks).
+            TARGET_CPA and TARGET_ROAS are taken as the first two with a
+            target. A strategy's type cannot change later.
+        target_cpa: Target cost per conversion in the account's currency,
+            for Maximize conversions. 0 means none (create) or unchanged
+            (update).
+        target_roas: Target return on ad spend as a factor (3.5 = 350%), for
+            Maximize conversion value. 0 means none or unchanged.
+        max_cpc: Maximum CPC limit in the account's currency, for Maximize
+            clicks. 0 means none or unchanged.
+        strategy_id: Numeric strategy ID, for update and remove (see
+            get_bid_strategies).
+        campaign_ids: For create only: numeric IDs of campaigns to move
+            onto the new strategy.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_bid_strategy as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        name=name,
+        strategy_type=strategy_type,
+        target_cpa=target_cpa,
+        target_roas=target_roas,
+        max_cpc=max_cpc,
+        strategy_id=strategy_id,
+        campaign_ids=campaign_ids,
+    )
+
+
+@_tool(title="Draft bid strategy assignment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_bid_strategy_assignment(strategy_id: str, campaign_ids: _StrList, customer_id: str = "") -> dict:
+    """Draft moving campaigns onto a portfolio bid strategy — returns a PREVIEW.
+
+    The campaigns give up their current bidding and Google bids for them
+    toward the portfolio's target, after a learning phase. A campaign with
+    campaign-level broad match is refused for a strategy that is not Smart
+    Bidding. Taking a campaign out of a portfolio is done by giving it a
+    strategy of its own with update_campaign. The apply refuses if a
+    campaign's bidding changed after the preview. The preview returns a
+    plan_id; nothing changes until confirm_and_apply applies it.
+
+    Changes campaign bidding through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        strategy_id: Numeric ID of the portfolio strategy (see
+            get_bid_strategies).
+        campaign_ids: Numeric IDs of the campaigns to move onto it.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shared import draft_bid_strategy_assignment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        strategy_id=strategy_id,
+        campaign_ids=campaign_ids,
     )
 
 
@@ -7694,11 +8324,13 @@ def draft_reddit_ad_group(
             per-day share.
         bid_strategy: BIDLESS, MANUAL_BIDDING, MAXIMIZE_VOLUME or TARGET_CPX.
             Required for non-CBO campaigns; in CBO campaigns it must match the
-            campaign's.
+            campaign's. BIDLESS lets Reddit bid for the lowest cost and needs
+            no bid_value.
         bid_type: CPC, CPM, CPV, CPV6 or CPV15. Required for non-CBO
             campaigns.
-        bid_value: Bid in account currency; MANUAL_BIDDING and TARGET_CPX
-            (target cost per result) need it.
+        bid_value: Bid in account currency; MANUAL_BIDDING, TARGET_CPX
+            (target cost per result) and MAXIMIZE_VOLUME with bid_type CPC
+            need it.
         optimization_goal: The pixel event to optimize for (PURCHASE,
             SIGN_UP, LEAD, PAGE_VISIT, ...). Empty in a CBO campaign inherits
             the campaign's.

@@ -498,12 +498,12 @@ class TestDeviceCarrierTargeting:
         with ctx:
             refused = write.draft_reddit_ad_group(
                 _config(), campaign_id="c1", ad_group_name="X", conversion_pixel_id="px1",
-                daily_budget=5, bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC", geolocations=["DE"],
+                daily_budget=5, bid_strategy="BIDLESS", bid_type="CPC", geolocations=["DE"],
                 carriers=["TELEKOM_MARS"],
             )
             preview = write.draft_reddit_ad_group(
                 _config(), campaign_id="c1", ad_group_name="X", conversion_pixel_id="px1",
-                daily_budget=5, bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC", geolocations=["DE"],
+                daily_budget=5, bid_strategy="BIDLESS", bid_type="CPC", geolocations=["DE"],
                 languages=["DE"], interests=["i1"], excluded_interests=["i2"],
             )
         assert any("Unknown carrier ids: TELEKOM_MARS" in d for d in refused["details"])
@@ -519,7 +519,7 @@ class TestDeviceCarrierTargeting:
         }
         common = dict(
             campaign_id="c1", ad_group_name="App", conversion_pixel_id="px1", daily_budget=5,
-            bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC", geolocations=["DE"], languages=["DE"],
+            bid_strategy="BIDLESS", bid_type="CPC", geolocations=["DE"], languages=["DE"],
         )
         _, ctx = _fake_api(routes)
         with ctx:
@@ -668,14 +668,14 @@ class TestCreationDrafts:
         with ctx:
             preview = write.draft_reddit_ad_group(
                 _config(), campaign_id="c1", ad_group_name="DE devs", conversion_pixel_id="px1",
-                daily_budget=20, bid_strategy="maximize_volume", bid_type="cpc",
+                daily_budget=20, bid_strategy="bidless", bid_type="cpc",
                 optimization_goal="sign_up", geolocations=["DE"], communities=["r/python"],
                 languages=["DE"],
             )
         payload = preview["changes"]["payload"]
         assert payload["configured_status"] == "PAUSED"
         assert payload["goal_value"] == 20_000_000
-        assert payload["bid_strategy"] == "MAXIMIZE_VOLUME"
+        assert payload["bid_strategy"] == "BIDLESS"
         assert payload["optimization_goal"] == "SIGN_UP"
         assert payload["targeting"]["languages"] == ["DE"]
         assert payload["targeting"]["communities"] == ["r/python"]
@@ -730,7 +730,7 @@ class TestCreationDrafts:
         with ctx:
             result = write.draft_reddit_ad_group(
                 _config(), campaign_id="c1", ad_group_name="X", conversion_pixel_id="px1",
-                daily_budget=5, bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC",
+                daily_budget=5, bid_strategy="BIDLESS", bid_type="CPC",
                 geolocations=["DE", "XX"], keywords=["python", "gore"],
             )
         assert result["error"] == "Validation failed"
@@ -742,7 +742,7 @@ class TestCreationDrafts:
         with ctx:
             preview = write.draft_reddit_ad_group(
                 _config(), campaign_id="c1", ad_group_name="X", conversion_pixel_id="px1",
-                daily_budget=5, bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC", geolocations=["DE"],
+                daily_budget=5, bid_strategy="BIDLESS", bid_type="CPC", geolocations=["DE"],
             )
         assert preview["status"] == "PENDING_CONFIRMATION"
         assert any("pre-validated" in w for w in preview["warnings"])
@@ -762,6 +762,37 @@ class TestCreationDrafts:
             daily_budget=5, bid_strategy="MANUAL_BIDDING", bid_type="CPC", geolocations=["DE"],
         )
         assert any("MANUAL_BIDDING needs bid_value" in d for d in result["details"])
+
+    def test_ad_group_maximize_volume_cpc_needs_bid_value(self):
+        # Reddit refuses the create with "A bid value for BidType.CPC ad groups
+        # is required", and it has no validate-only mode, so the draft says it.
+        _, ctx = _fake_api({("GET", "campaigns/c1"): _CAMPAIGN, ("GET", "ad_accounts/a2_acct"): _ACCOUNT})
+        common = dict(
+            campaign_id="c1", ad_group_name="X", conversion_pixel_id="px1", daily_budget=5,
+            bid_strategy="MAXIMIZE_VOLUME", geolocations=["DE"], languages=["DE"],
+        )
+        with ctx:
+            refused = write.draft_reddit_ad_group(_config(), bid_type="CPC", **common)
+            with_bid = write.draft_reddit_ad_group(_config(), bid_type="CPC", bid_value=0.8, **common)
+            other_type = write.draft_reddit_ad_group(_config(), bid_type="CPM", **common)
+        assert refused["error"] == "Validation failed"
+        assert any("MAXIMIZE_VOLUME with bid_type CPC needs bid_value" in d for d in refused["details"])
+        assert any("BIDLESS" in d for d in refused["details"])
+        assert with_bid["status"] == "PENDING_CONFIRMATION"
+        assert with_bid["changes"]["payload"]["bid_value"] == 800000
+        assert not any("MAXIMIZE_VOLUME" in w for w in with_bid["warnings"])
+        assert other_type["status"] == "PENDING_CONFIRMATION"
+        assert any("MAXIMIZE_VOLUME without bid_value" in w for w in other_type["warnings"])
+
+    def test_ad_group_in_cbo_campaign_inherits_the_bid(self):
+        _, ctx = _fake_api({("GET", "campaigns/c9"): _CBO_CAMPAIGN, ("GET", "ad_accounts/a2_acct"): _ACCOUNT})
+        with ctx:
+            preview = write.draft_reddit_ad_group(
+                _config(), campaign_id="c9", ad_group_name="X", conversion_pixel_id="px1",
+                bid_strategy="MAXIMIZE_VOLUME", bid_type="CPC", geolocations=["DE"], languages=["DE"],
+            )
+        assert preview["status"] == "PENDING_CONFIRMATION"
+        assert not any("MAXIMIZE_VOLUME" in w for w in preview["warnings"])
 
     def test_ad_draft_verifies_click_url_and_builds_post_and_ad(self):
         _, ctx = _fake_api({("GET", "ad_groups/g1"): _AD_GROUP})
