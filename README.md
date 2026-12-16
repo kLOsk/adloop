@@ -4,9 +4,9 @@
 
 # AdLoop
 
-**The Google Ads MCP server for Claude, ChatGPT and Cursor.**
+**The free, open-source Google Ads MCP server. Let your AI run your ads; you approve every change.**
 
-Plus Microsoft Advertising, Reddit Ads, LinkedIn Ads, GA4 and your tracking code, with a preview before every change.
+Manage Google Ads, Microsoft Advertising and Reddit Ads, and report on LinkedIn Ads, from Claude, ChatGPT, Cursor or Claude Code, on the AI plan you already pay for. No extra subscription, no model bill, MIT licensed.
 
 [![PyPI](https://img.shields.io/pypi/v/adloop.svg)](https://pypi.org/project/adloop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -16,17 +16,25 @@ Plus Microsoft Advertising, Reddit Ads, LinkedIn Ads, GA4 and your tracking code
 [![GA4 Data API](https://img.shields.io/badge/GA4-Data%20API-E37400.svg?logo=google-analytics&logoColor=white)](https://developers.google.com/analytics/devguides/reporting/data/v1)
 [![GitHub stars](https://img.shields.io/github/stars/kLOsk/adloop?style=social)](https://github.com/kLOsk/adloop)
 [![Smithery](https://img.shields.io/badge/Smithery-adloop-FF5601.svg)](https://smithery.ai/servers/adloop/adloop)
+[![kLOsk/adloop MCP server](https://glama.ai/mcp/servers/kLOsk/adloop/badges/score.svg)](https://glama.ai/mcp/servers/kLOsk/adloop)
 
-An MCP server that gives your AI assistant read + write access to Google Ads, Microsoft Advertising, Reddit Ads and GA4 (and read access to LinkedIn Ads), with safety guardrails that prevent accidental spend.
-
-**[☁️ Skip the setup — use AdLoop Cloud (free plan, no card)](https://getadloop.com)** &nbsp;·&nbsp; or self-host: `pip install adloop`
+**[☁️ Skip the setup: use AdLoop Cloud (free plan, no card)](https://getadloop.com)** &nbsp;·&nbsp; or self-host: `pip install adloop`
 
 </div>
+
+**What your AI can do with it, in one conversation:**
+
+- **Cut wasted spend.** Read the search terms, find the junk, add negative keywords.
+- **Find out why conversions dropped.** AdLoop joins ad clicks, GA4 sessions and the tracking code in your repo, and tells a GDPR consent gap apart from broken tracking.
+- **Write and launch.** Ads, keywords, campaigns, budgets and extensions, with new ads and campaigns created paused.
+- **Report across platforms.** Google, Microsoft, Reddit and LinkedIn side by side, plus GA4, Search Console, Tag Manager and Merchant Center.
+
+**Nothing changes without you.** Every change is a preview first, a test run by default, then your approval; in Claude and ChatGPT only your click on the approval card applies it. Budgets have a cap, and every action is logged.
 
 > [!TIP]
 > **[AdLoop Cloud](https://getadloop.com) is the hosted version of this project, with a free plan that needs no credit card.** Connect Google in two clicks and use the full toolset from claude.ai, ChatGPT, Claude Code, Cursor, or Gemini. No Google Cloud project, no API access application, no OAuth verification wait. EU-hosted, GDPR-first, DPA included.
 
-> 📚 **Documentation: [docs.getadloop.com](https://docs.getadloop.com)** — setup guides per AI client, toolsets, the safety model, and troubleshooting for both editions.
+> 📚 **Documentation: [docs.getadloop.com](https://docs.getadloop.com)**: setup guides per AI client, toolsets, the safety model, and troubleshooting for both editions.
 
 > 📖 **New to MCP, or comparing this with Google's own server?** [Google Ads MCP, explained](https://getadloop.com/google-ads-mcp) covers what a Google Ads MCP server does, how Google's official one differs, and how to connect Claude or ChatGPT.
 
