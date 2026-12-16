@@ -3,52 +3,52 @@ description: Full optimization checklist for a Google Ads campaign
 allowed-tools: ["mcp"]
 ---
 
-Optimize Google Ads campaign: $ARGUMENTS
+Optimize a Google Ads campaign.
 
-Follow this checklist in order — earlier items have higher impact.
+Request: $ARGUMENTS
 
-**Context tip:** run the diagnosis reads with `compact=true` (totals + top offenders instead of full row dumps); switch to full mode only when drafting a change against a specific entity.
+Work through this checklist in order; earlier items have the bigger impact. Run the reads with `compact=true` and switch to full mode only when drafting a change for a specific campaign, ad group or keyword.
 
 ## 1. Diagnose
 
-- `get_campaign_performance` — current metrics
-- `attribution_check` — is tracking working?
-- If zero conversions + significant spend: STOP and resolve tracking first
+- `get_campaign_performance`: current metrics and impression share
+- `attribution_check`: is tracking working?
+- Significant spend and no conversions: stop here and fix tracking first (the diagnose-tracking command)
+- `get_change_history` if performance moved recently
 
-## 2. Search term cleanup
+## 2. Search terms
 
-- `get_search_terms` — identify irrelevant terms wasting budget
-- `get_negative_keywords` — what's already blocked (avoid duplicates)
-- Propose negatives with `add_negative_keywords` (show preview, wait for approval)
-- Group negatives by theme for clarity
+- `get_search_terms`: terms that cost money without converting
+- `get_negative_keywords` and `get_negative_keyword_lists`: what is already blocked
+- Negatives grouped by theme: `add_to_negative_keyword_list` for an existing shared list, `propose_negative_keyword_list` for a new one, `add_negative_keywords` for this campaign only
 
-## 3. Quality Score
+## 3. Quality score
 
-- `get_keyword_performance` — check QS for each keyword
-- QS < 5 = relevance problem (landing page + ad copy mismatch)
-- Suggest specific improvements to ad copy or landing page
+- `get_keyword_performance`: quality score per keyword
+- Below 5: ad copy and landing page don't match the keyword; suggest specific changes
 
-## 4. Ad copy
+## 4. Ads
 
-- `get_ad_performance` — which ads perform best
-- If CTR < 2% across all ads: headlines need rewriting
-- If fewer than 3 active ads: create new ones with `draft_responsive_search_ad`
-- Count characters before drafting (30 char headline limit)
+- `get_ad_performance`: which ads perform, and which are disapproved or limited
+- CTR below 2 % across all ads: the headlines need rewriting
+- Fewer than three ads per ad group: draft more with `draft_responsive_search_ad` (headlines at most 30 characters)
 
-## 5. Bidding strategy
+## 5. Bidding
 
-- Check if campaign uses Smart Bidding or Manual CPC
-- Manual CPC + Broad Match: MIGRATE to Phrase/Exact OR switch to Smart Bidding
-- Recommend Maximize Conversions if sufficient conversion data exists
+- Manual CPC with BROAD match: move the keywords to PHRASE or EXACT, or switch to Smart Bidding
+- Maximize conversions once there is enough conversion data
+- A new or reactivated bid strategy, a change of what a portfolio covers or a significant goal change starts Google's learning period (up to seven days); budget, target, ad and targeting changes don't
 
 ## 6. Budget
 
-- Is daily budget >= 5x target CPA? (AdLoop's rule of thumb, not a Google requirement; Google's low-traffic guide suggests 2 to 3 times)
-- If not: either increase budget or focus on reducing CPA first
-- Use `estimate_budget` if considering budget changes
+- Daily budget at least five times the target cost per conversion (AdLoop's rule of thumb; Google suggests two to three times)
+- Converting campaigns that lose impressions to budget can take more budget; on Maximize conversions without a target that signal is unreliable
+- `estimate_budget` before a larger budget change
 
-## Rules
+## Approve
 
-- One change at a time — show preview, wait for approval
-- Google's "Learning" status (up to 7 days) follows a new or reactivated bid strategy, a change in what the strategy covers, or a significant conversion-goal change. Budget, target, creative and targeting changes never trigger it. Avoid several target changes within one conversion cycle
-- Priority order: tracking > negatives > QS > ad copy > bidding > budget
+- Show the full preview, including its warnings, and wait for the user's decision.
+- Where the app shows AdLoop's approval card, the user applies the change there with Test run and Apply. Otherwise run `confirm_and_apply` with `dry_run=true` first, and with `dry_run=false` only after the user explicitly says to apply it.
+- One change at a time: draft, approve, apply, then the next one.
+
+Priority: tracking, then negatives, quality score, ads, bidding, budget.

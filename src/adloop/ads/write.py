@@ -3309,6 +3309,7 @@ def confirm_and_apply(
 
     is_reddit = plan.operation.startswith("reddit_")
     is_microsoft = plan.operation.startswith("microsoft_")
+    is_linkedin = plan.operation.startswith("linkedin_")
     is_gtm = plan.operation.startswith("gtm_")
     is_gsc = plan.operation.startswith("gsc_")
     is_ga4 = plan.operation in GA4_OPERATIONS
@@ -3322,6 +3323,7 @@ def confirm_and_apply(
         "Google Ads and Google Analytics" if is_setup
         else "Reddit Ads" if is_reddit
         else "Microsoft Advertising" if is_microsoft
+        else "LinkedIn Ads" if is_linkedin
         else "Google Tag Manager" if is_gtm
         else "Google Search Console" if is_gsc
         else "Google Analytics" if is_ga4
@@ -3337,19 +3339,21 @@ def confirm_and_apply(
         # Either way a failed check leaves dry_run_result unset, so two-phase
         # apply keeps refusing the real write.
         try:
-            if is_reddit or is_gtm or is_microsoft or is_gsc:
+            if is_reddit or is_gtm or is_microsoft or is_linkedin or is_gsc:
                 # Reddit, Microsoft Advertising, Tag Manager and Search
                 # Console have no validate-only mode for these calls; the dry
                 # run re-reads the target and re-runs the safety checks
                 # against live values.
                 from adloop.gsc.write import preflight as gsc_preflight
                 from adloop.gtm.write import preflight as gtm_preflight
+                from adloop.linkedin_ads.write import preflight as linkedin_preflight
                 from adloop.microsoft_ads.write import preflight as microsoft_preflight
                 from adloop.reddit.write import preflight as reddit_preflight
 
                 preflight = (
                     reddit_preflight if is_reddit
                     else microsoft_preflight if is_microsoft
+                    else linkedin_preflight if is_linkedin
                     else gsc_preflight if is_gsc
                     else gtm_preflight
                 )
@@ -3409,7 +3413,7 @@ def confirm_and_apply(
                 "Analytics by re-reading the property)"
                 if is_setup
                 else f"re-checked the target against {platform_label}"
-                if is_reddit or is_microsoft or is_gtm or is_gsc or is_ga4 or is_ads_reread
+                if is_reddit or is_microsoft or is_linkedin or is_gtm or is_gsc or is_ga4 or is_ads_reread
                 else "sent the change to Google Ads in validate-only mode"
             )
             return {
@@ -5139,6 +5143,12 @@ def _execute_plan(
         from adloop.microsoft_ads.write import apply_plan as apply_microsoft_plan
 
         return apply_microsoft_plan(config, plan)
+
+    # LinkedIn Ads plans likewise have their own executor.
+    if plan.operation.startswith("linkedin_"):
+        from adloop.linkedin_ads.write import apply_plan as apply_linkedin_plan
+
+        return apply_linkedin_plan(config, plan)
 
     # Tag Manager plans likewise never touch the Ads client.
     if plan.operation.startswith("gtm_"):

@@ -347,7 +347,7 @@ Microsoft Advertising (Bing, Yahoo, AOL, DuckDuckGo search ads) through the REST
 
 ### LinkedIn Ads Tools (read-only)
 
-LinkedIn Ads through the Marketing API. Toolset `linkedin_ads`; needs a LinkedIn developer app with the Advertising API product (`linkedin_ads.client_id`, `linkedin_ads.client_secret`, and `http://localhost:8765/callback` in the app's authorized redirect URLs) and a one-time `adloop linkedin-login`, signed in as the LinkedIn member who has a role on the ad accounts. The hierarchy is ad account → campaign group → campaign (budget, bid, targeting) → creative (the ad, usually a promoted post). Every tool takes `ad_account_id` (falls back to `linkedin_ads.ad_account_id`). Money is returned in the account currency. There are no LinkedIn write tools yet: changes are made in Campaign Manager.
+LinkedIn Ads through the Marketing API. Toolset `linkedin_ads`; needs a LinkedIn developer app with the Advertising API product (`linkedin_ads.client_id`, `linkedin_ads.client_secret`, and `http://localhost:8765/callback` in the app's authorized redirect URLs) and a one-time `adloop linkedin-login`, signed in as the LinkedIn member who has a role on the ad accounts. The hierarchy is ad account → campaign group → campaign (budget, bid, targeting) → creative (the ad, usually a promoted post). Every tool takes `ad_account_id` (falls back to `linkedin_ads.ad_account_id`). Money is returned in the account currency. Status, budgets, bids and end dates change through the write tools below; targeting, new campaigns and ads are made in Campaign Manager.
 
 | Tool | When to Use | Key Parameters |
 |------|-------------|----------------|
@@ -374,6 +374,22 @@ LinkedIn Ads through the Marketing API. Toolset `linkedin_ads`; needs a LinkedIn
 - `linkedin_audience_network: true` means the campaign also serves in partner apps and sites outside LinkedIn, and `audience_expansion: true` reaches people similar to the targeting. Both widen reach: mention them when a B2B audience looks diluted.
 - **Rate limits:** LinkedIn counts calls per app and per member per day (reset at midnight UTC) and throttles heavy reports. A `LINKEDIN_ADS_RATE_LIMITED` error means stop and tell the user; never retry in a loop.
 - **Sign-in:** a LinkedIn sign-in lasts at most a year. `LINKEDIN_ADS_INVALID_GRANT` or `LINKEDIN_ADS_EXPIRED` means sign in again (self-hosted: `adloop linkedin-login`; AdLoop Cloud: reconnect under Settings → LinkedIn Ads).
+
+### LinkedIn Ads Write Tools
+
+Same draft → preview → `confirm_and_apply` gate; the plan carries `platform: "linkedin"`. LinkedIn has no validate-only mode: the dry run re-reads the target, refuses when a field the plan changes no longer holds the value the preview showed, and re-checks the budget and bid caps. The apply runs the same checks right before sending and sends only the fields that change.
+
+| Tool | What It Does | Key Parameters |
+|------|-------------|----------------|
+| `pause_linkedin_entity` / `enable_linkedin_entity` | Pause or enable a campaign group, campaign or ad; enabling a DRAFT launches it (double confirmation) | `entity_type` (campaign_group/campaign/creative), `entity_id` |
+| `update_linkedin_campaign` | New daily budget (capped by `max_daily_budget`), total budget, bid (manual, target cost or cost cap; raises capped by `max_bid_increase_pct`) or end date; removing the total budget or the end date needs a double confirmation | `campaign_id`, `daily_budget`, `total_budget`, `bid`, `end_date`, `remove_total_budget`, `remove_end_date` |
+| `update_linkedin_campaign_group` | New total budget (caps all the group's campaigns together) or end date for a campaign group | `campaign_group_id`, `total_budget`, `end_date`, `remove_end_date` |
+
+- **Development tier:** a LinkedIn app on the Development tier may change only the ad accounts on its list, at most five. `LINKEDIN_ADS_ACCOUNT_NOT_MAPPED` means the account is not on it: tell the user to add it in the LinkedIn developer portal (the app → Products → Advertising API → View Ad Accounts → Add Ad Account) and draft again. Reading works for every account.
+- **Bids apply only under manual, target-cost or cost-cap bidding.** On automated bidding (Maximum delivery, `optimizationTargetType` MAX_*) LinkedIn sets the bid itself and the tool refuses; switching the bidding strategy stays in Campaign Manager.
+- **Budgets:** LinkedIn may spend up to 150 % of the daily budget on a strong day. Say so when proposing a daily budget.
+- **Dates are UTC:** an end date means the end of that day in UTC.
+- **Ads in review can't be paused.** A paused campaign still counts as active until its end date.
 
 ### When user asks about organic traffic, SEO, or paid/organic overlap
 

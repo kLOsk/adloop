@@ -3,32 +3,38 @@ description: Analyze Google Ads + GA4 performance with cross-channel insights
 allowed-tools: ["mcp"]
 ---
 
-Analyze Google Ads and GA4 performance: $ARGUMENTS
+Analyze Google Ads and GA4 performance.
 
-## 1. Pull data (AdLoop MCP)
+Request: $ARGUMENTS
 
-- `get_campaign_performance` — relevant date range (default: last 30 days)
-- `analyze_campaign_conversions` — cross-referenced Ads + GA4 data with GDPR gap detection
-- If specific campaigns mentioned, filter by name
-- If keywords are relevant, also pull `get_keyword_performance` and `get_search_terms`
+If nothing specific was named, cover the whole account for the last 30 days.
 
-**Context tip:** for the account-wide pass, call the performance tools with `compact=true` — you get totals, top-10 rows, and pre-computed offender lists instead of every row. Only switch to full mode when drilling into a specific campaign/keyword. In harnesses that support subagents, this whole data-pull step can be delegated to a subagent that returns just the summary.
+## 1. Pull data
 
-## 2. Analyze
+- `get_campaign_performance` with `compact=true`: totals, top campaigns and the ready-made lists (spend without conversions, converting campaigns that lose impressions to budget, impression share lost to budget and rank)
+- Performance Max campaigns in the account: `get_pmax_performance` for asset group ad strength and the network split
+- `analyze_campaign_conversions`: Google Ads and GA4 side by side, paid against organic, with the consent gap taken into account
+- If keywords matter for the question: `get_keyword_performance` and `get_search_terms`, both with `compact=true`
+- Switch to full mode only to drill into a specific campaign or keyword
 
-- Spend, Clicks, Conversions, CPA, CTR per campaign
-- Paid vs organic comparison (from non_paid_channels)
-- GDPR gap (clicks vs sessions ratio — 2:1 to 5:1 is normal in EU)
-- Flag: zero conversions with significant spend, CPA > 3x target, QS < 5, wasteful search terms
+## 2. Look for causes
 
-If conversion issues found: run `attribution_check`
-If landing page problems suspected: run `landing_page_analysis`
+- Spend, clicks or conversions moved sharply: `get_change_history` for the days before (budgets, bids, paused keywords or ads, recommendations Google applied by itself)
+- `get_ad_performance` for disapproved or limited ads, which stop serving silently
+- Conversion problems: `attribution_check`. Landing page problems: `landing_page_analysis`
 
-## 3. Present results
+## 3. Analyze
 
-- Summary table of all campaigns with key metrics
-- Highlight what's working and what's not
-- Ranked list of recommended actions with priority and estimated impact
-- If search terms show waste, quantify the amount and suggest negatives
+- Spend, clicks, conversions, cost per conversion and CTR per campaign
+- Paid against organic
+- Consent gap: two to five Google Ads clicks per GA4 session is normal for EU traffic, not broken tracking
+- Flag: zero conversions with significant spend, cost per conversion above three times the target, quality scores below 5, wasteful search terms
+- Maximize conversions or conversion value without a target: the budget-lost share is not a reliable signal there
 
-Keep the GDPR consent gap in mind — never diagnose clicks > sessions as broken tracking without considering consent rejection first.
+## 4. Present results
+
+- Summary table of the campaigns with the key metrics
+- What works and what doesn't
+- Ranked list of actions with priority and estimated impact
+- If search terms show waste, the amount, and the negatives to add
+- Offer `get_recommendations` for Google's own suggestions

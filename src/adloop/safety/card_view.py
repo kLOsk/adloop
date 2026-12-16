@@ -111,7 +111,7 @@ _ENTITY_NAMES = {
 }
 # Microsoft's previews write a pin into the headline: "Acme [pinned Headline1]".
 _PINNED_SUFFIX = re.compile(r"\s*\[pinned ([A-Za-z]+?)(\d)\]$")
-_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|chatgpt|gtm|gsc|ga4)_")
+_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|linkedin|chatgpt|gtm|gsc|ga4)_")
 _TRAILING_NUMBER = re.compile(r"^([a-z]+)(\d+)$")
 
 # What happens when the change is applied, in the card's two languages.
@@ -394,7 +394,7 @@ def _effect(operation: str, entity_type: str, changes: dict) -> tuple[str, str] 
     if operation in ("pause_entity", "enable_entity"):
         target = {"pause_entity": "PAUSED", "enable_entity": "ENABLED"}[operation]
         return _status_effect("", entity_type, {"target_status": target, **changes})
-    if action == "set_status" and platform in ("reddit", "microsoft"):
+    if action == "set_status" and platform in ("reddit", "microsoft", "linkedin"):
         return _status_effect(platform, entity_type, changes)
     if operation == "remove_entity":
         if entity_type in _LINKS:

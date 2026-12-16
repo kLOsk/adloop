@@ -729,7 +729,16 @@ def _linkedin_ads_structured_error(exc: Exception) -> dict | None:
                 result["retry_after"] = exc.retry_after
             return result
         result = {"error": str(exc), "linkedin_ads_code": exc.code or None, "linkedin_ads_status": exc.status}
-        if exc.status == 403:
+        if exc.status == 403 and "account management list" in str(exc).lower():
+            # Development tier: changes only on the ad accounts the app lists.
+            result["hint"] = (
+                "LinkedIn lets an app on the Development tier change only the ad accounts on its list. "
+                "Add this ad account in the LinkedIn developer portal (your app → Products → Advertising "
+                "API → View Ad Accounts → Add Ad Account; up to 5 on the Development tier), then draft "
+                "the change again. Reading works without it."
+            )
+            result["auth_error"] = "LINKEDIN_ADS_ACCOUNT_NOT_MAPPED"
+        elif exc.status == 403:
             result["hint"] = (
                 "The signed-in LinkedIn member has no role on this ad account (or not one that allows "
                 "this). Check list_linkedin_ad_accounts and the account's users in Campaign Manager."
@@ -9076,6 +9085,117 @@ def get_linkedin_performance(
     return _impl(current_config(), ad_account_id=ad_account_id, level=level,
                  date_range_start=date_range_start, date_range_end=date_range_end,
                  breakdown=breakdown, campaign_id=campaign_id, compact=compact)
+
+
+@_tool(title="Draft pausing a LinkedIn Ads entity", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def pause_linkedin_entity(ad_account_id: str = "", entity_type: str = "", entity_id: str = "") -> dict:
+    """Draft pausing a LinkedIn campaign group, campaign or ad (preview only).
+
+    The preview names the entity and its current status. An ad that is in
+    LinkedIn's review can't be paused. The returned plan_id is applied with
+    confirm_and_apply, which refuses if the status changed since the preview.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        entity_type: "campaign_group", "campaign" or "creative" (an ad).
+        entity_id: The numeric id from the read tools.
+    """
+    from adloop.linkedin_ads.write import draft_linkedin_status as _impl
+
+    return _impl(current_config(), action="pause", ad_account_id=ad_account_id,
+                 entity_type=entity_type, entity_id=entity_id)
+
+
+@_tool(title="Draft enabling a LinkedIn Ads entity", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def enable_linkedin_entity(ad_account_id: str = "", entity_type: str = "", entity_id: str = "") -> dict:
+    """Draft enabling a paused LinkedIn campaign group, campaign or ad, or launching a draft (preview only).
+
+    Warnings name a paused parent or a serving hold (billing, review) that
+    would still keep it from delivering. Launching a DRAFT campaign or ad
+    needs a double confirmation. The returned plan_id is applied with
+    confirm_and_apply, which refuses if the status changed since the preview.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        entity_type: "campaign_group", "campaign" or "creative" (an ad).
+        entity_id: The numeric id from the read tools.
+    """
+    from adloop.linkedin_ads.write import draft_linkedin_status as _impl
+
+    return _impl(current_config(), action="enable", ad_account_id=ad_account_id,
+                 entity_type=entity_type, entity_id=entity_id)
+
+
+@_tool(title="Draft LinkedIn campaign changes", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def update_linkedin_campaign(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    daily_budget: float | None = None,
+    total_budget: float | None = None,
+    bid: float | None = None,
+    end_date: str = "",
+    remove_total_budget: bool = False,
+    remove_end_date: bool = False,
+) -> dict:
+    """Draft a new daily budget, total budget, bid or end date for a LinkedIn campaign (preview only).
+
+    Only the fields given change. The daily budget is capped by
+    max_daily_budget and LinkedIn may spend up to 150 % of it on a strong
+    day. A bid raise is capped by max_bid_increase_pct; campaigns on
+    automated bidding (Maximum delivery) have no bid to set. Removing the
+    total budget or the end date needs a double confirmation. LinkedIn's
+    days are UTC: the campaign runs until the end of end_date in UTC.
+    confirm_and_apply refuses if any of these fields changed in LinkedIn
+    since the preview.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_id: The campaign's id (get_linkedin_campaigns).
+        daily_budget: New daily budget in the account currency.
+        total_budget: New lifetime budget in the account currency.
+        bid: New bid, target cost or cost cap per the campaign's bidding,
+            in the account currency.
+        end_date: New last day, YYYY-MM-DD.
+        remove_total_budget: Remove the lifetime budget (no lifetime limit).
+        remove_end_date: Remove the end date (runs until paused).
+    """
+    from adloop.linkedin_ads.write import draft_linkedin_campaign_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
+                 daily_budget=daily_budget, total_budget=total_budget, bid=bid, end_date=end_date,
+                 remove_total_budget=remove_total_budget, remove_end_date=remove_end_date)
+
+
+@_tool(title="Draft LinkedIn campaign group changes", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def update_linkedin_campaign_group(
+    ad_account_id: str = "",
+    campaign_group_id: str = "",
+    total_budget: float | None = None,
+    end_date: str = "",
+    remove_end_date: bool = False,
+) -> dict:
+    """Draft a new total budget or end date for a LinkedIn campaign group (preview only).
+
+    The group's total budget caps all its campaigns together; its end date
+    stops all of them at the end of that day in UTC. Removing the end date
+    needs a double confirmation. confirm_and_apply refuses if the budget or
+    schedule changed in LinkedIn since the preview.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_group_id: The group's id (get_linkedin_campaign_groups).
+        total_budget: New total budget in the account currency.
+        end_date: New last day, YYYY-MM-DD.
+        remove_end_date: Remove the end date.
+    """
+    from adloop.linkedin_ads.write import draft_linkedin_campaign_group_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_group_id=campaign_group_id,
+                 total_budget=total_budget, end_date=end_date, remove_end_date=remove_end_date)
 
 
 # ---------------------------------------------------------------------------

@@ -328,7 +328,7 @@ def check_commands(files: dict[str, str]) -> dict[str, str]:
     if refused:
         raise BuildError(
             "Claude's plugin directory refuses this text in a command. Reword "
-            "the command in the adloop repository (src/adloop/rules/commands):\n"
+            "the command in the adloop repository (.claude/commands):\n"
             + "\n".join(refused)
         )
     return checked

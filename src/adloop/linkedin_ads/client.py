@@ -1,6 +1,6 @@
 """LinkedIn Marketing API client: versioned REST, Rest.li 2.0 queries, errors.
 
-Every call goes through :func:`li_get`:
+Every call goes through :func:`li_get` (reads) or :func:`li_write` (changes):
 
 - **Headers**: ``Authorization: Bearer``, ``Linkedin-Version: YYYYMM`` (no
   default on LinkedIn's side; each version lives at least a year) and
@@ -120,6 +120,35 @@ def li_get(
     finder: bool = False,
 ) -> dict:
     """One authenticated GET against the versioned REST API."""
+    payload, _headers = _request(config, "GET", path, params, restli_method="FINDER" if finder else "")
+    return payload
+
+
+def li_write(
+    config: AdLoopConfig,
+    path: str,
+    body: dict,
+    *,
+    restli_method: str = "PARTIAL_UPDATE",
+) -> tuple[dict, dict]:
+    """One authenticated POST that changes something: (payload, response headers).
+
+    ``PARTIAL_UPDATE`` sends ``{"patch": {"$set": {...}}}`` (or ``$delete``)
+    to an entity path and LinkedIn answers 204; ``CREATE`` posts a new
+    entity to a collection and returns its id in ``x-restli-id``.
+    """
+    return _request(config, "POST", path, None, body=body, restli_method=restli_method)
+
+
+def _request(
+    config: AdLoopConfig,
+    method: str,
+    path: str,
+    params: dict[str, Any] | None,
+    *,
+    body: dict | None = None,
+    restli_method: str = "",
+) -> tuple[dict, dict]:
     import requests
 
     creds = _credentials(config)
@@ -131,15 +160,20 @@ def li_get(
         "Accept": "application/json",
         "User-Agent": _user_agent(),
     }
-    if finder:
-        headers["X-RestLi-Method"] = "FINDER"
+    if restli_method:
+        headers["X-RestLi-Method"] = restli_method
+    if body is not None:
+        headers["Content-Type"] = "application/json"
 
     refreshed = False
     while True:
         token = creds.token()
         headers["Authorization"] = f"Bearer {token}"
         try:
-            response = requests.get(url, headers=headers, timeout=_TIMEOUT_SECONDS)
+            if method == "GET":
+                response = requests.get(url, headers=headers, timeout=_TIMEOUT_SECONDS)
+            else:
+                response = requests.post(url, headers=headers, json=body, timeout=_TIMEOUT_SECONDS)
         except requests.RequestException as exc:
             raise LinkedInAdsApiError(
                 f"Could not reach LinkedIn for {path} ({type(exc).__name__}); try again."
@@ -150,12 +184,16 @@ def li_get(
         except ValueError:
             payload = {}
         if 200 <= status < 300:
-            return payload if isinstance(payload, dict) else {"elements": payload}
+            result = payload if isinstance(payload, dict) else {"elements": payload}
+            return result, dict(getattr(response, "headers", None) or {})
 
-        body = payload if isinstance(payload, dict) else {}
-        code = str(body.get("code") or body.get("serviceErrorCode") or "")
+        body_json = payload if isinstance(payload, dict) else {}
+        code = str(body_json.get("code") or body_json.get("serviceErrorCode") or "")
         secrets = [token, config.linkedin_ads.client_secret, getattr(creds, "refresh_token", "")]
-        message = _scrub(str(body.get("message") or ""), secrets)[:_MAX_MESSAGE]
+        message = _scrub(str(body_json.get("message") or ""), secrets)[:_MAX_MESSAGE]
+        details = _error_details(body_json, secrets)
+        if details:
+            message = (message + " " if message else "") + details
         if status == 401 and not refreshed:
             refreshed = True
             creds.invalidate()
@@ -172,7 +210,7 @@ def li_get(
                 + (f" ({message})" if message else "")
                 + ". Daily limits reset at midnight UTC; the reporting throttle after a few minutes. "
                 "Do not retry in a loop.",
-                status=429, url=url, code=code or "TOO_MANY_REQUESTS", retry_after=_retry_after(response.headers),
+                status=429, url=url, code=code or "TOO_MANY_REQUESTS", retry_after=_retry_after(getattr(response, "headers", None)),
             )
         if status == 426 or "version" in message.lower() and status == 400:
             raise LinkedInAdsApiError(
@@ -185,6 +223,21 @@ def li_get(
             f"LinkedIn API returned {status} for {path.split('?')[0]}" + (f": {message}" if message else ""),
             status=status, url=url, code=code,
         )
+
+
+def _error_details(body: dict, secrets: list[str]) -> str:
+    """Field-level reasons of a refused write (``errorDetails.inputErrors``)."""
+    details = body.get("errorDetails")
+    inputs = details.get("inputErrors") if isinstance(details, dict) else None
+    reasons = []
+    for item in inputs or []:
+        if not isinstance(item, dict):
+            continue
+        field = ((item.get("input") or {}).get("inputPath") or {}).get("fieldPath") or ""
+        text = str(item.get("description") or item.get("code") or "")
+        if text:
+            reasons.append(f"{field}: {text}" if field else text)
+    return _scrub("; ".join(reasons), secrets)[:_MAX_MESSAGE]
 
 
 def paged(
