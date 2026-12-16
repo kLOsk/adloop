@@ -68,7 +68,12 @@ INCLUDED = [
     README,
     ICON_SOURCE,
     "skills/",
+    "commands/",
 ]
+# The commands folder also holds Gemini CLI's .toml copies; Claude takes the
+# Markdown ones.
+COMMANDS = "commands/"
+COMMAND_SUFFIX = ".md"
 
 # File types the directory accepts from a publisher that is not Verified.
 ALLOWED_SUFFIXES = {
@@ -308,6 +313,27 @@ def reword_skills(files: dict[str, str]) -> dict[str, str]:
     return reworded
 
 
+def check_commands(files: dict[str, str]) -> dict[str, str]:
+    """The command files (path → text) with the branch note, refused text stopping the build."""
+    checked: dict[str, str] = {}
+    refused: list[str] = []
+    for path, text in files.items():
+        text = SKILL_NOTE.sub(SKILL_NOTE_ON_BRANCH, text)
+        for number, line in enumerate(text.splitlines(), start=1):
+            for what, pattern in SKILL_REFUSED:
+                found = pattern.search(line)
+                if found:
+                    refused.append(f"  {path}:{number}: {what}: {found.group(0)!r}")
+        checked[path] = text
+    if refused:
+        raise BuildError(
+            "Claude's plugin directory refuses this text in a command. Reword "
+            "the command in the adloop repository (src/adloop/rules/commands):\n"
+            + "\n".join(refused)
+        )
+    return checked
+
+
 def inline_references(skills: dict[str, str]) -> dict[str, str]:
     """SKILL.md with each of SKILL_INLINED_FILES as a section; their rows gone."""
     skills = dict(skills)
@@ -336,6 +362,8 @@ def selected_entries(source: str) -> list[tuple[str, str, str]]:
     for line in git("ls-tree", "-r", source).splitlines():
         meta, path = line.split("\t", 1)
         mode, kind, blob = meta.split()
+        if path.startswith(COMMANDS) and not path.endswith(COMMAND_SUFFIX):
+            continue
         for wanted in INCLUDED:
             if path == wanted or (wanted.endswith("/") and path.startswith(wanted)):
                 if kind != "blob" or mode not in ("100644", "100755"):
@@ -383,6 +411,12 @@ def build_tree(source: str) -> tuple[str, str]:
         for path in skill_paths + list(SKILL_INLINED_FILES.values())
     }))
     for path, text in skills.items():
+        rewritten[path] = git("hash-object", "-w", "--stdin", stdin=text)
+    command_paths = [path for _, _, path in entries if path.startswith(COMMANDS)]
+    commands = check_commands({
+        path: git("show", f"{source}:{path}", strip=False) for path in command_paths
+    })
+    for path, text in commands.items():
         rewritten[path] = git("hash-object", "-w", "--stdin", stdin=text)
 
     with tempfile.TemporaryDirectory() as tmp:

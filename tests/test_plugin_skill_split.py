@@ -114,3 +114,32 @@ def test_a_file_that_outgrows_the_limit_stops_the_build(sync, body, monkeypatch)
     monkeypatch.setattr(sync, "MAX_FILE_BYTES", 20_000)
     with pytest.raises(SystemExit, match="outgrew its limits"):
         sync.build_skill(body)
+
+
+def test_every_command_becomes_a_markdown_and_a_gemini_command(sync):
+    import tomllib
+
+    files = sync.render_commands()
+    sources = sorted(path.stem for path in sync.COMMANDS_SOURCE.glob("*.md"))
+    assert sources
+    for name in sources:
+        markdown = files[sync.COMMANDS_DIR / f"{name}.md"]
+        gemini = tomllib.loads(files[sync.COMMANDS_DIR / f"{name}.toml"])
+        assert markdown.startswith("---\ndescription: ")
+        assert "allowed-tools" not in markdown
+        assert gemini["description"] and gemini["prompt"].strip()
+        for text in (markdown, gemini["prompt"]):
+            assert "$" not in text
+            assert sync.COMMAND_ARGUMENT_CLOUD in text
+
+
+def test_a_command_without_the_request_line_stops_the_build(sync):
+    text = "---\ndescription: Broken\n---\n\nNo request line.\n"
+    with pytest.raises(SystemExit, match="must name the user's input"):
+        sync.command_for_cloud("broken", text)
+
+
+def test_a_self_hosted_instruction_in_a_command_stops_the_build(sync):
+    text = "---\ndescription: Broken\n---\n\nRequest: $ARGUMENTS\n\nSet it in ~/.adloop/config.yaml.\n"
+    with pytest.raises(SystemExit, match="can't carry"):
+        sync.command_for_cloud("broken", text)

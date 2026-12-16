@@ -3,42 +3,46 @@ description: Diagnose tracking and conversion issues across Google Ads and GA4
 allowed-tools: ["mcp"]
 ---
 
-Diagnose tracking and conversion issues for: $ARGUMENTS
+Diagnose tracking and conversion issues.
 
-## 1. GDPR check first
+Request: $ARGUMENTS
 
-Before investigating anything technical, consider:
-- Are Ads clicks > GA4 sessions? This is likely GDPR consent rejection (normal in EU, 2:1 to 5:1 ratio)
-- State this upfront before deeper investigation
+## 1. Consent first
 
-## 2. Attribution check
+- More Google Ads clicks than GA4 sessions is usually cookie consent, not a bug: two to five clicks per session is normal for EU traffic
+- Say this before any deeper investigation
 
-- Run `attribution_check` with relevant `conversion_events` (e.g., sign_up, purchase, form_submit)
-- Review the `insights[]` — the tool already factors in GDPR consent gaps
-- Only proceed to deeper investigation if insights suggest a real tracking problem
+## 2. Compare Google Ads with GA4
 
-## 3. Codebase analysis
+- `attribution_check` with the relevant `conversion_events` (for example sign_up, purchase, generate_lead)
+- Read its `insights[]`: they already allow for the consent gap
+- Continue only if they point to a real tracking problem
 
-- Search for `gtag('event'` and `dataLayer.push({event:` to find tracking code
-- Search for `gtag('consent'` to check Consent Mode v2 implementation
-- Extract all event names from code
+## 3. Check the GA4 property and the link to Google Ads
 
-## 4. Validate tracking
+- `audit_ga4_property`: data retention, the Google Ads link, data streams that stopped sending, key events that never fire
+- `check_key_event_imports`: which key events Google Ads imports, which are imported but receive nothing, which only count as secondary
 
-- Run `validate_tracking` with the extracted event names
-- Compare results: matched (working), missing (in code but not firing), unexpected (in GA4 but not in code)
-- Missing events = code not deployed or behind untriggered conditions
-- Unexpected events = likely from tag managers
+## 4. Compare the code with GA4
 
-## 5. Landing page check
+- If the website's code is available: find the events it sends (`gtag('event'` and `dataLayer.push` calls) and whether Consent Mode is set up (`gtag('consent'`)
+- `validate_tracking` with the event names: matched (working), missing (in the code but not arriving), unexpected (arriving from elsewhere, often a tag manager)
+- With Google Tag Manager: `audit_event_coverage` compares code, live tags and GA4 in one table
 
-- Run `landing_page_analysis` to check pages with traffic but zero conversions
-- If codebase is accessible, read flagged pages for UX issues
+## 5. Landing pages
 
-## 6. Diagnosis
+- `landing_page_analysis` for pages with paid traffic and no conversions
 
-- Only diagnose tracking as BROKEN when discrepancy can't be explained by consent
-- Signs of real issues: zero sessions for ALL sources, organic also anomalous, events in code but never fire
-- If tracking code needs to be added, use `generate_tracking_code` to produce the snippet
+## 6. Diagnosis and fix
 
-Present unified diagnosis: GDPR impact + tracking status + specific recommendations.
+- Call tracking broken only when consent can't explain the gap: no sessions for any source, organic traffic also off, events in the code that never arrive
+- Missing links in the chain (GA4 to Google Ads link, key events, auto-tagging, imported conversion actions, using them for bidding): `draft_conversion_tracking_setup` plans them in one change
+- Events the site doesn't send yet: `generate_tracking_code` for the snippet, `run_realtime_report` to confirm it arrives after deploying
+
+## Approve
+
+- Show the full preview, including its warnings, and wait for the user's decision.
+- Where the app shows AdLoop's approval card, the user applies the change there with Test run and Apply. Otherwise run `confirm_and_apply` with `dry_run=true` first, and with `dry_run=false` only after the user explicitly says to apply it.
+- One change at a time: draft, approve, apply, then the next one.
+
+Present one diagnosis: the consent impact, the tracking status and the specific next steps.

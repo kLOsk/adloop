@@ -3,44 +3,45 @@ description: Create a new Google Ads search campaign with safety checks
 allowed-tools: ["mcp"]
 ---
 
-Create a new Google Ads campaign for: $ARGUMENTS
+Create a new Google Ads Search campaign.
 
-## 1. Research existing structure
+Request: $ARGUMENTS
 
-- `get_campaign_performance` — understand existing campaigns, avoid duplicate names
-- Check what's already running and what bidding strategies are in use
+## 1. Research the account
 
-## 2. Budget estimation
+- `get_campaign_performance`: the campaigns that exist (avoid duplicate names) and their bidding strategies
+- `attribution_check`: is conversion tracking working? With no conversions anywhere, say that a new campaign won't help until tracking is fixed
 
-- If user hasn't specified a budget, call `estimate_budget` with proposed keywords
-- Ask for target geography if not clear (common: 2276=Germany, 2840=USA, 2826=UK). Search campaigns take no language targeting (Google retired it in late September 2026): confirm which language the ads and landing page are in instead
-- Present the forecast: estimated clicks, impressions, cost, avg CPC
+## 2. Keywords and budget
 
-## 3. Pre-write checks (CRITICAL)
+- No keywords yet: `discover_keywords` for ideas with search volumes
+- No budget yet: `estimate_budget` with the proposed keywords
+- Ask for the countries if they are not clear (common: 2276 Germany, 2840 USA, 2826 UK). Search campaigns take no language targeting since Google retired it in late September 2026: confirm the language of the ads and the landing page instead
 
-- Bidding strategy: recommend MAXIMIZE_CONVERSIONS or TARGET_CPA over MANUAL_CPC
-- Conversion tracking: run `attribution_check` — if zero conversions across the board, WARN that a new campaign won't help until tracking is fixed
-- Budget: must be <= max_daily_budget in config, ideally >= 5x target CPA (AdLoop's rule of thumb, not a Google requirement; Google's own guideline is 2 to 3 times)
-- Keywords: if using BROAD match, campaign MUST use Smart Bidding — otherwise use PHRASE or EXACT
+## 3. Check before drafting
 
-## 4. Draft campaign
+- Bidding: Maximize conversions by default; manual CPC only if the user asks for it and knows the trade-offs
+- BROAD match only with Smart Bidding (Maximize conversions, target CPA or target ROAS); otherwise PHRASE or EXACT
+- The daily budget must stay under the maximum daily budget; ideally at least five times the target cost per conversion
+- `get_negative_keyword_lists`: is there a shared negative list the campaign should get?
 
-- Call `draft_campaign` with:
-  - campaign_name, daily_budget, bidding_strategy
-  - ad_group_name
-  - Optional keywords with appropriate match types
-- Review the preview and any warnings (budget sufficiency, bidding, match type safety)
+## 4. Draft the campaign
 
-## 5. Present and confirm
+- `draft_campaign` with the campaign name, daily budget, bidding strategy, countries (`geo_target_ids`, required) and the first ad group with its keywords
+- Review the warnings: budget, bidding, match types
+- The campaign is created paused
 
-- Show the complete preview to the user
-- Emphasize: campaign will be created as PAUSED
-- Wait for explicit approval
-- `confirm_and_apply(plan_id=..., dry_run=true)` first
-- Only `dry_run=false` after user confirms
+## Approve
 
-## 6. Next steps
+- Show the full preview, including its warnings, and wait for the user's decision.
+- Where the app shows AdLoop's approval card, the user applies the change there with Test run and Apply. Otherwise run `confirm_and_apply` with `dry_run=true` first, and with `dry_run=false` only after the user explicitly says to apply it.
+- One change at a time: draft, approve, apply, then the next one.
 
-After campaign creation, remind the user to:
-1. Add ads via `draft_responsive_search_ad` (use /create-ad)
-2. Enable the campaign via `enable_entity` when ready
+## Next
+
+After the campaign exists:
+1. Ads with `draft_responsive_search_ad` (the create-ad command), with display paths
+2. At least four sitelinks with `draft_sitelinks`
+3. `attach_shared_set_to_campaigns` for an existing shared negative keyword list; new campaigns don't inherit it
+4. More ad groups for other keyword themes with `draft_ad_group`
+5. `enable_entity` once ads and sitelinks are in place and the user has reviewed everything
