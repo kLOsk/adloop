@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 PLATFORM = "linkedin"
 ENTITY_TYPES = ("campaign_group", "campaign", "creative")
 OPERATIONS = ("linkedin_set_status", "linkedin_update_campaign", "linkedin_update_campaign_group")
+# Creating campaign groups, campaigns and ads lives in create.py, lead forms in
+# lead_forms.py; preflight and apply_plan hand their plans on.
 
 # Bidding under these optimization targets is LinkedIn's own; a bid amount
 # changes nothing there.
@@ -512,8 +514,13 @@ def draft_linkedin_campaign_group_update(
 
 def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     """Re-read the target and re-check the gates; sends nothing."""
+    from adloop.linkedin_ads import create, lead_forms
     from adloop.safety.guards import check_bid_increase, check_budget_cap
 
+    if plan.operation in create.OPERATIONS:
+        return create.preflight(config, plan)
+    if plan.operation in lead_forms.OPERATIONS:
+        return lead_forms.preflight(config, plan)
     data = plan.apply_payload()
     account = str(data.get("ad_account_id") or plan.customer_id)
     entity = fetch(config, account, plan.entity_type, plan.entity_id)
@@ -550,6 +557,12 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     Re-runs :func:`preflight` first: a dry run can be minutes or hours old,
     and the plan must still describe the live entity when it is applied.
     """
+    from adloop.linkedin_ads import create, lead_forms
+
+    if plan.operation in create.OPERATIONS:
+        return create.apply_plan(config, plan)
+    if plan.operation in lead_forms.OPERATIONS:
+        return lead_forms.apply_plan(config, plan)
     preflight(config, plan)
     data = plan.apply_payload()
     account = str(data.get("ad_account_id") or plan.customer_id)

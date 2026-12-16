@@ -127,6 +127,8 @@ CLOUD_UNAVAILABLE_MARKERS = [
     r"\bdraft_gsc_\w*",
     r"\b(?:pause|enable)_linkedin_entity\b",
     r"\bupdate_linkedin_campaign",
+    r"\bdraft_linkedin_\w+",
+    r"\bupdate_linkedin_lead_form",
     r"LINKEDIN_ADS_ACCOUNT_NOT_MAPPED",
 ]
 
@@ -134,9 +136,14 @@ CLOUD_UNAVAILABLE_MARKERS = [
 CLOUD_REPLACEMENTS: list[tuple[str, str]] = [
     # LinkedIn changes are self-hosted only for now (see CLOUD_DROPPED_SECTIONS).
     (
-        "Status, budgets, bids and end dates change through the write tools below; targeting, "
-        "new campaigns and ads are made in Campaign Manager.",
+        "New campaign groups, campaigns, ads and lead forms, and changes to status, budgets, bids "
+        "and end dates, go through the write tools below; targeting changes on running campaigns "
+        "are made in Campaign Manager.",
         "There are no LinkedIn write tools on AdLoop Cloud yet: changes are made in Campaign Manager.",
+    ),
+    (
+        "Then build it with `draft_linkedin_campaign` using the same targeting (see LinkedIn Ads Write Tools).",
+        "Campaign creation is not available yet: the user builds it in Campaign Manager.",
     ),
     # Offline conversion uploads on Cloud: the CSV always arrives through the
     # upload card or link; a path on the user's machine is refused there.

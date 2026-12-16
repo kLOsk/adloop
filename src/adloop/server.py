@@ -9198,6 +9198,255 @@ def update_linkedin_campaign_group(
                  total_budget=total_budget, end_date=end_date, remove_end_date=remove_end_date)
 
 
+@_tool(title="Draft a LinkedIn campaign group", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def draft_linkedin_campaign_group(
+    ad_account_id: str = "",
+    name: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    total_budget: float | None = None,
+) -> dict:
+    """Draft a new LinkedIn campaign group (created as a draft; preview only).
+
+    A group bundles campaigns under one schedule and, optionally, one total
+    budget (LinkedIn needs an end date with it). It is created in DRAFT and
+    runs nothing until it is launched with enable_linkedin_entity.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        name: The group's name.
+        start_date: First day, YYYY-MM-DD (UTC). Empty starts in a few minutes.
+        end_date: Optional last day, YYYY-MM-DD; required with total_budget.
+        total_budget: Optional total for all the group's campaigns, in the
+            account currency.
+    """
+    from adloop.linkedin_ads.create import draft_linkedin_campaign_group as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, start_date=start_date,
+                 end_date=end_date, total_budget=total_budget)
+
+
+@_tool(title="Draft a LinkedIn campaign", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def draft_linkedin_campaign(
+    ad_account_id: str = "",
+    campaign_group_id: str = "",
+    name: str = "",
+    objective: str = "",
+    ad_format: str = "single_image",
+    targeting: dict | None = None,
+    exclude: dict | None = None,
+    language: str = "en",
+    country: str = "",
+    daily_budget: float | None = None,
+    total_budget: float | None = None,
+    bidding: str = "automated",
+    bid: float | None = None,
+    cost_type: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    audience_network: bool = False,
+    audience_expansion: bool = False,
+    organization_id: str = "",
+) -> dict:
+    """Draft a new LinkedIn campaign with targeting, budget and bidding (created as a draft; preview only).
+
+    Build the targeting with search_linkedin_targeting and size it with
+    estimate_linkedin_audience first; a location is required, and the
+    interface language follows `language`/`country` unless targeting sets
+    languages. The campaign is created in DRAFT inside an existing group and
+    runs nothing until it and an ad are launched with enable_linkedin_entity.
+    The LinkedIn Audience Network and audience expansion stay off unless
+    asked for. The daily budget is capped by max_daily_budget. Sponsored
+    Content runs under the ad account's company page (organization_id to
+    choose another).
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_group_id: The group (get_linkedin_campaign_groups or
+            draft_linkedin_campaign_group).
+        name: The campaign's name.
+        objective: "brand_awareness", "website_visits", "engagement",
+            "lead_generation", "website_conversions" or "video_views".
+        ad_format: "single_image" (default), "video", "carousel", "document"
+            (Sponsored Content promoting a company page post) or "text_ad".
+        targeting: Facet → list of URNs, e.g. {"locations":
+            ["urn:li:geo:101282230"], "job_functions": [...], "seniorities": [...]}.
+        exclude: Facet → URNs to exclude.
+        language: Two-letter language of the ads (de, en).
+        country: Two-letter country of the locale (DE, US); empty picks the
+            usual one for the language.
+        daily_budget: Daily budget in the account currency.
+        total_budget: Optional lifetime budget (with an end_date when there
+            is no daily budget).
+        bidding: "automated" (default, LinkedIn bids for the objective),
+            "manual" (your bid per click or per 1,000 impressions) or
+            "target_cost" (website visits and engagement).
+        bid: The bid for manual or target cost bidding.
+        cost_type: "CPC" or "CPM" for manual bidding (default CPC, CPM for
+            brand awareness).
+        start_date: First day, YYYY-MM-DD (UTC). Empty starts in a few minutes
+            once launched.
+        end_date: Optional last day, YYYY-MM-DD.
+        audience_network: Also show in LinkedIn's partner apps and sites.
+        audience_expansion: Also reach people similar to the targeting.
+        organization_id: Company page id for Sponsored Content when it is not
+            the ad account's own.
+    """
+    from adloop.linkedin_ads.create import draft_linkedin_campaign as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_group_id=campaign_group_id, name=name,
+                 objective=objective, ad_format=ad_format, targeting=targeting, exclude=exclude,
+                 language=language, country=country, daily_budget=daily_budget, total_budget=total_budget,
+                 bidding=bidding, bid=bid, cost_type=cost_type, start_date=start_date, end_date=end_date,
+                 audience_network=audience_network, audience_expansion=audience_expansion,
+                 organization_id=organization_id)
+
+
+@_tool(title="Draft a LinkedIn ad", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def draft_linkedin_ad(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    name: str = "",
+    post: str = "",
+    headline: str = "",
+    description: str = "",
+    landing_page: str = "",
+    lead_form_id: str = "",
+    call_to_action: str = "LEARN_MORE",
+) -> dict:
+    """Draft a LinkedIn ad (created as a draft; preview only).
+
+    Sponsored Content promotes an existing company page post: give `post`
+    as urn:li:share:<id> or urn:li:ugcPost:<id> (or a link containing one);
+    its text and link come from the post. In a lead generation campaign the
+    ad also opens a lead form (`lead_form_id`, button `call_to_action`). A
+    text ad takes `headline` (at most 25 characters), `description` (at
+    most 75) and a reachable `landing_page`. The ad is created in DRAFT and
+    runs nothing until it is launched with enable_linkedin_entity.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_id: The campaign (get_linkedin_campaigns or draft_linkedin_campaign).
+        name: Optional name shown in Campaign Manager.
+        post: The company page post to promote (Sponsored Content).
+        headline: Text ad headline.
+        description: Text ad description.
+        landing_page: Text ad landing page.
+        lead_form_id: Lead form for a lead generation campaign
+            (get_linkedin_lead_forms or draft_linkedin_lead_form).
+        call_to_action: The form button: APPLY, DOWNLOAD, VIEW_QUOTE,
+            LEARN_MORE (default), SIGN_UP, SUBSCRIBE, REGISTER, JOIN, ATTEND
+            or REQUEST_DEMO.
+    """
+    from adloop.linkedin_ads.create import draft_linkedin_ad as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, name=name, post=post,
+                 headline=headline, description=description, landing_page=landing_page,
+                 lead_form_id=lead_form_id, call_to_action=call_to_action)
+
+
+@_tool(title="LinkedIn lead forms", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_lead_forms(ad_account_id: str = "", include_archived: bool = False) -> dict:
+    """The ad account's lead forms: state, headline, questions, privacy link and thank-you page.
+
+    Submitted leads are not read here; that needs LinkedIn's separate Lead
+    Sync product.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        include_archived: Also list archived forms.
+    """
+    from adloop.linkedin_ads.lead_forms import get_linkedin_lead_forms as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, include_archived=include_archived)
+
+
+@_tool(title="Draft a LinkedIn lead form", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def draft_linkedin_lead_form(
+    ad_account_id: str = "",
+    name: str = "",
+    headline: str = "",
+    description: str = "",
+    questions: list | None = None,
+    privacy_policy_url: str = "",
+    thank_you_message: str = "",
+    thank_you_link: str = "",
+    language: str = "en",
+    country: str = "",
+    consent_text: str = "",
+) -> dict:
+    """Draft a new LinkedIn lead form (preview only).
+
+    Questions are predefined fields LinkedIn fills from the member's
+    profile (first_name, last_name, email, work_email, phone, work_phone,
+    company, job_title, job_function, seniority, company_size, industry,
+    country, city, state, zip_code, linkedin_profile) or custom ones as
+    {"text": "...", "options": [...]} (options make it multiple choice),
+    at most 12. A privacy policy link is required. The form shows nowhere
+    until a launched lead generation ad opens it, and stays fully editable
+    until then.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        name: Internal name (Campaign Manager).
+        headline: Shown at the top of the form, at most 60 characters.
+        description: Optional text under it, at most 160 characters.
+        questions: The questions, in order.
+        privacy_policy_url: Your privacy policy.
+        thank_you_message: Optional message after submitting, at most 300 characters.
+        thank_you_link: Optional link on the thank-you screen.
+        language: Two-letter language of the form (de, en).
+        country: Two-letter country of the locale; empty picks the usual one.
+        consent_text: Optional checkbox text, e.g. agreeing to be contacted.
+    """
+    from adloop.linkedin_ads.lead_forms import draft_linkedin_lead_form as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, headline=headline,
+                 description=description, questions=questions, privacy_policy_url=privacy_policy_url,
+                 thank_you_message=thank_you_message, thank_you_link=thank_you_link, language=language,
+                 country=country, consent_text=consent_text)
+
+
+@_tool(title="Draft LinkedIn lead form changes", annotations=_WRITE, tags={"linkedin_ads"})
+@_safe
+def update_linkedin_lead_form(
+    ad_account_id: str = "",
+    lead_form_id: str = "",
+    headline: str = "",
+    description: str = "",
+    privacy_policy_url: str = "",
+    thank_you_message: str = "",
+    thank_you_link: str = "",
+    archive: bool = False,
+) -> dict:
+    """Draft changes to a LinkedIn lead form's texts and links, or archive it (preview only).
+
+    These fields stay editable after ads use the form. Archiving stops it
+    collecting leads, can't be undone and needs a double confirmation.
+    confirm_and_apply refuses if the form changed since the preview.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        lead_form_id: The form (get_linkedin_lead_forms).
+        headline: New headline, at most 60 characters.
+        description: New description, at most 160 characters.
+        privacy_policy_url: New privacy policy link.
+        thank_you_message: New thank-you message.
+        thank_you_link: New link on the thank-you screen.
+        archive: Archive the form (on its own, without other changes).
+    """
+    from adloop.linkedin_ads.lead_forms import draft_linkedin_lead_form_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, lead_form_id=lead_form_id, headline=headline,
+                 description=description, privacy_policy_url=privacy_policy_url,
+                 thank_you_message=thank_you_message, thank_you_link=thank_you_link, archive=archive)
+
+
 # ---------------------------------------------------------------------------
 # Microsoft Advertising Tools
 # ---------------------------------------------------------------------------
