@@ -69,6 +69,19 @@ def search_values(field: str, values: list[str], *, encode: bool = False) -> str
     return f"{field}:(values:{restli_list(values, encode=encode)})"
 
 
+def restli_value(value: Any) -> str:
+    """A Rest.li 2.0 query value from dicts, lists and scalars.
+
+    ``{"include": {"and": [...]}}`` becomes ``(include:(and:List(...)))``;
+    keys and scalars are percent-encoded (URNs, facet keys), the syntax is not.
+    """
+    if isinstance(value, dict):
+        return "(" + ",".join(f"{quote(str(k), safe='')}:{restli_value(v)}" for k, v in value.items()) + ")"
+    if isinstance(value, (list, tuple)):
+        return "List(" + ",".join(restli_value(v) for v in value) + ")"
+    return quote(str(value), safe="")
+
+
 def build_query(params: dict[str, Any]) -> str:
     """A query string with Rest.li values left as they are.
 

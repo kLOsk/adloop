@@ -8928,6 +8928,75 @@ def get_linkedin_conversion_setup(
                  date_range_start=date_range_start, date_range_end=date_range_end)
 
 
+@_tool(title="Search LinkedIn targeting", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def search_linkedin_targeting(facet: str, query: str = "", limit: int = 25) -> dict:
+    """Find LinkedIn targeting values (URNs with names) for one facet: places, job titles, skills, companies, industries, functions, seniorities, company sizes, languages and more.
+
+    Facets with a text search (titles, skills, companies, locations,
+    industries, schools, groups, interests) are searched by `query`; small
+    facets (job_functions, seniorities, company_sizes, languages,
+    years_of_experience, genders, age_ranges, company_revenue,
+    company_growth) return their whole list, filtered by `query` when
+    given. LinkedIn's title and skill search knows the English names.
+
+    Args:
+        facet: locations, profile_locations, languages, job_functions,
+            seniorities, titles, past_titles, skills, industries,
+            company_sizes, companies, past_companies, followed_companies,
+            company_revenue, company_growth, company_category, degrees,
+            fields_of_study, schools, member_groups, member_traits,
+            interests, years_of_experience, age_ranges or genders.
+        query: Text to search for ("Munich", "Construction Manager");
+            empty lists a small facet whole.
+        limit: Values to return (1-100, default 25).
+    """
+    from adloop.linkedin_ads.planning import search_linkedin_targeting as _impl
+
+    return _impl(current_config(), facet=facet, query=query, limit=limit)
+
+
+@_tool(title="Estimate a LinkedIn audience", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def estimate_linkedin_audience(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    targeting: dict[str, list[str]] | None = None,
+    exclude: dict[str, list[str]] | None = None,
+    campaign_type: str = "sponsored_content",
+    daily_budget: float | None = None,
+) -> dict:
+    """Size a LinkedIn audience and get LinkedIn's bid and budget guidance before launching or changing a campaign. Creates nothing.
+
+    Returns the targeting as a sentence, the audience size, LinkedIn's
+    suggested CPM and CPC bids (range and default), bid limits and daily
+    budget limits, and the account's own recent CPM, CPC and CTR. With
+    `daily_budget`: impressions and clicks per day and how many days the
+    budget needs to reach the audience once. Insights flag audiences under
+    LinkedIn's 300-member minimum, below its recommended 50,000, very broad
+    ones, and budgets large enough to drive frequency up. LinkedIn returns
+    its guidance in USD whatever the account currency; it is labelled, not
+    converted.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_id: Start from this campaign's targeting.
+        targeting: Facet → list of URNs from search_linkedin_targeting,
+            e.g. {"locations": ["urn:li:geo:101282230"], "seniorities":
+            ["urn:li:seniority:5"]}. Values in a facet are OR, facets are
+            AND. With campaign_id, each facet given replaces the campaign's
+            (an empty list removes it): a what-if. A location is required.
+        exclude: Facet → URNs to leave out; with campaign_id it replaces
+            that facet's exclusions.
+        campaign_type: "sponsored_content" (default) or "text_ads".
+        daily_budget: Optional daily budget in the account currency.
+    """
+    from adloop.linkedin_ads.planning import estimate_linkedin_audience as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, targeting=targeting,
+                 exclude=exclude, campaign_type=campaign_type, daily_budget=daily_budget)
+
+
 @_tool(title="LinkedIn audience demographics", annotations=_READONLY, tags={"linkedin_ads"})
 @_safe
 def get_linkedin_demographics(
