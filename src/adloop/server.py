@@ -8870,6 +8870,64 @@ def get_linkedin_creatives(
                  include_copy=include_copy, include_archived=include_archived)
 
 
+@_tool(title="LinkedIn campaign targeting", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_targeting(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    campaign_group_id: str = "",
+    include_archived: bool = False,
+) -> dict:
+    """Who each LinkedIn campaign targets, in words: locations, job functions, seniorities, titles, skills, industries, company sizes, companies, matched audiences and exclusions, with names.
+
+    Per campaign: a one-sentence summary ("Job functions: Operations,
+    Engineering AND Company size: 51-200 employees AND Locations: Germany;
+    excluding ..."), the include groups and excludes with each value's
+    name, and whether audience expansion or the LinkedIn Audience Network
+    widens it. Insights flag campaigns that target only places and
+    languages, active campaigns with identical targeting (they bid against
+    each other) and campaigns reaching beyond their targeting.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        campaign_id: One campaign; empty means every active, paused and
+            draft campaign.
+        campaign_group_id: Limit to one campaign group.
+        include_archived: Also list archived, completed and canceled campaigns.
+    """
+    from adloop.linkedin_ads.targeting import get_linkedin_targeting as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
+                 campaign_group_id=campaign_group_id, include_archived=include_archived)
+
+
+@_tool(title="LinkedIn conversion tracking audit", annotations=_READONLY, tags={"linkedin_ads"})
+@_safe
+def get_linkedin_conversion_setup(
+    ad_account_id: str = "",
+    date_range_start: str = "",
+    date_range_end: str = "",
+) -> dict:
+    """Is LinkedIn conversion tracking working? The Insight Tag and the sites it was last seen on, every conversion (method, URL rule, attribution windows, value, last recorded, attached campaigns, conversions credited in the window) and the spending campaigns with no conversion attached.
+
+    Insights flag a missing or silent Insight Tag, no conversions defined,
+    conversions switched off, never recorded or not recorded for 30 days,
+    conversions attached to no campaign, conversions the site sends that no
+    ad got credit for, and website campaigns that spent without a
+    conversion. Answers whether LinkedIn's conversion figures can be trusted.
+
+    Args:
+        ad_account_id: LinkedIn ad account id. Empty uses the config default.
+        date_range_start: First day for credited conversions and spend,
+            YYYY-MM-DD. Empty means 29 days before date_range_end.
+        date_range_end: Last day (inclusive). Empty means yesterday.
+    """
+    from adloop.linkedin_ads.conversions import get_linkedin_conversion_setup as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id,
+                 date_range_start=date_range_start, date_range_end=date_range_end)
+
+
 @_tool(title="LinkedIn audience demographics", annotations=_READONLY, tags={"linkedin_ads"})
 @_safe
 def get_linkedin_demographics(
