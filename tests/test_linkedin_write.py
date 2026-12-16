@@ -218,6 +218,15 @@ def test_a_campaign_group_gets_a_total_budget_and_an_end_date(linkedin):
     assert body["patch"]["$set"]["runSchedule"]["start"] == START_MS
 
 
+def test_a_group_total_budget_needs_an_end_date(linkedin):
+    assert "end date" in W.draft_linkedin_campaign_group_update(_config(), campaign_group_id="11", total_budget=100)["error"]
+
+    group = linkedin["entities"][f"adAccounts/{ACCOUNT}/adCampaignGroups/11"]
+    group["totalBudget"] = {"amount": "100.00", "currencyCode": "EUR"}
+    group["runSchedule"] = {"start": START_MS, "end": START_MS + 86_400_000 * 30}
+    assert "can't be removed" in W.draft_linkedin_campaign_group_update(_config(), campaign_group_id="11", remove_end_date=True)["error"]
+
+
 def test_an_unmapped_account_gets_a_hint_that_names_the_portal_page():
     from adloop.server import _structured_error
 

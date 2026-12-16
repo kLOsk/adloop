@@ -489,6 +489,18 @@ def draft_linkedin_campaign_group_update(
             warnings.append("Without an end date, the group's campaigns run until they end or are paused.")
         fields.append("runSchedule")
 
+    # LinkedIn refuses a group total budget without an end date.
+    run_after = patch_set.get("runSchedule", group.get("runSchedule") or {})
+    has_total = total is not None or _money(group.get("totalBudget")) is not None
+    if has_total and not run_after.get("end"):
+        return {
+            "error": (
+                "LinkedIn needs an end date on a campaign group with a total budget: give end_date as well"
+                if total is not None
+                else "The group has a total budget, and LinkedIn needs an end date with it: the end date can't be removed"
+            ) + "."
+        }
+
     payload = {"ad_account_id": account, "patch": {"$set": patch_set}, "fingerprint": _fingerprint(group, fields)}
     return _store(operation, "campaign_group", group_id, account, changes, payload, warnings=warnings, double=double)
 
