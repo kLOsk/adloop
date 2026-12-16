@@ -158,7 +158,7 @@ def test_estimate_refusals(api):
     with pytest.raises(ValueError, match="campaign_id"):
         plan.estimate_linkedin_audience(_config())
     with pytest.raises(ValueError, match="campaign_type"):
-        plan.estimate_linkedin_audience(_config(), campaign_id="474210143", campaign_type="message_ads")
+        plan.estimate_linkedin_audience(_config(), campaign_id="474210143", campaign_type="video_ads")
     with pytest.raises(ValueError, match="not in ad account"):
         plan.estimate_linkedin_audience(_config(), campaign_id="1")
 
@@ -192,3 +192,24 @@ def test_a_large_budget_on_a_small_audience_warns_about_frequency(api):
     api.audience = 1000
     result = plan.estimate_linkedin_audience(_config(), campaign_id="474210143", daily_budget=100)
     assert any("frequency will climb" in i for i in result["insights"])
+
+
+def test_message_ads_are_priced_per_send(api):
+    result = plan.estimate_linkedin_audience(_config(), campaign_id="474210143", campaign_type="message_ads",
+                                             daily_budget=30)
+    assert set(result["bid_guidance"]) == {"cost_per_send"}
+    assert result["bid_guidance"]["cost_per_send"]["suggested_bid"]["default"] == 92.11
+    pricing = [p for path, p in api.calls if path == "adBudgetPricing"]
+    assert [(p["campaignType"], p["bidType"]) for p in pricing] == [("SPONSORED_INMAILS", "CPM")]
+    assert not any(path == "adAnalytics" for path, _ in api.calls)  # impression costs say nothing about sends
+    assert result["account_history"] is None and "budget_plan" not in result
+    assert any("agreed to receive Sponsored Messaging" in n for n in result["notes"])
+    assert any("below the 15,000" in i for i in result["insights"])
+
+
+def test_message_ads_budget_in_the_guidance_currency(api):
+    api.guidance_currency = "EUR"
+    result = plan.estimate_linkedin_audience(_config(), campaign_id="474210143", campaign_type="message_ads",
+                                             daily_budget=921.1)
+    assert result["budget_plan"]["sends_per_day"] == 10
+    assert result["budget_plan"]["days_until_each_member_could_get_one_message"] == 1100.0

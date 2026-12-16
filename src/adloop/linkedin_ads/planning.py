@@ -56,11 +56,14 @@ _LOCATION_FACETS = {"locations", "profileLocations", "ipLocations"}
 CAMPAIGN_TYPES = {
     "sponsored_content": "SPONSORED_UPDATES",
     "text_ads": "TEXT_AD",
+    "message_ads": "SPONSORED_INMAILS",
 }
 # LinkedIn runs no campaign below 300 members; its help recommends at least
-# 50,000 for Sponsored Content and text ads.
+# 50,000 for Sponsored Content and text ads and 15,000 for message ads.
+# Message ads (SPONSORED_INMAILS) are priced per message sent; the API still
+# calls that bid type CPM, and its guidance is the price per send.
 MIN_AUDIENCE = 300
-RECOMMENDED_AUDIENCE = {"sponsored_content": 50_000, "text_ads": 50_000}
+RECOMMENDED_AUDIENCE = {"sponsored_content": 50_000, "text_ads": 50_000, "message_ads": 15_000}
 # Recent cost first; an account that paused for months falls back to a year.
 _HISTORY_WINDOWS = (90, 365)
 
@@ -263,8 +266,10 @@ def estimate_linkedin_audience(
     counts = li_get(config, "audienceCounts", {"q": "targetingCriteriaV2", "targetingCriteria": restli_value(criteria)})
     first = next(iter(counts.get("elements") or []), {}) or {}
     audience = int(first.get("total") or 0)
-    pricing = {bid: _pricing(config, account, campaign_type, criteria, bid) for bid in ("CPM", "CPC")}
-    history = _history(config, account)
+    messages = campaign_type == "message_ads"
+    pricing = {bid: _pricing(config, account, campaign_type, criteria, bid) for bid in (("CPM",) if messages else ("CPM", "CPC"))}
+    # The account's CPM and CPC say nothing about the price of a sent message.
+    history = None if messages else _history(config, account)
 
     include, excluded = _groups(criteria)
     names, name_note = resolve_values(config, _all_values(include, excluded))
@@ -288,8 +293,27 @@ def estimate_linkedin_audience(
         notes.append(f"LinkedIn gives its bid and budget guidance in {guide_currency} although the account bills in "
                      f"{currency}; the figures are not converted.")
 
+    if messages:
+        notes.append(
+            "In the EEA and Switzerland LinkedIn delivers message ads only to members who agreed to receive "
+            "Sponsored Messaging, so fewer people can be reached there than audience_size says."
+        )
     plan = None
-    if daily_budget is not None:
+    if daily_budget is not None and messages:
+        per_send = (pricing["CPM"]["suggested_bid"] or {}).get("default")
+        if per_send and guide_currency == currency:
+            sends = float(daily_budget) / per_send
+            plan = {
+                "daily_budget": round(float(daily_budget), 2),
+                "currency": currency,
+                "basis": "LinkedIn's suggested price per send",
+                "sends_per_day": int(sends),
+                "days_until_each_member_could_get_one_message": round(audience / sends, 1) if sends and audience else None,
+            }
+        else:
+            notes.append(f"LinkedIn prices message ads in {guide_currency or 'another currency'}, so the budget is not "
+                         "turned into messages per day.")
+    elif daily_budget is not None:
         budget = round(float(daily_budget), 2)
         basis = None
         if history:
@@ -324,7 +348,7 @@ def estimate_linkedin_audience(
         "campaign_type": campaign_type,
         "targeting_summary": describe(include, excluded, names),
         "audience_size": audience,
-        "bid_guidance": {"cpm": pricing["CPM"], "cpc": pricing["CPC"]},
+        "bid_guidance": {"cost_per_send": pricing["CPM"]} if messages else {"cpm": pricing["CPM"], "cpc": pricing["CPC"]},
         "account_history": history,
         "insights": insights,
         "note": (

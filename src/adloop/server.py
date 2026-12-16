@@ -8988,7 +8988,9 @@ def estimate_linkedin_audience(
             (an empty list removes it): a what-if. A location is required.
         exclude: Facet → URNs to leave out; with campaign_id it replaces
             that facet's exclusions.
-        campaign_type: "sponsored_content" (default) or "text_ads".
+        campaign_type: "sponsored_content" (default), "text_ads" or
+            "message_ads" (priced per message sent: the guidance is
+            cost_per_send).
         daily_budget: Optional daily budget in the account currency.
     """
     from adloop.linkedin_ads.planning import estimate_linkedin_audience as _impl
