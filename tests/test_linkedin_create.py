@@ -90,9 +90,16 @@ def test_a_campaign_is_created_as_a_draft_with_safe_defaults(linkedin):
     assert body["offsiteDeliveryEnabled"] is False and body["audienceExpansionEnabled"] is False
     assert body["associatedEntity"] == "urn:li:organization:147129196"
     assert body["locale"] == {"country": "DE", "language": "de"}
-    facets = [next(iter(g["or"])) for g in body["targetingCriteria"]["include"]["and"]]
-    assert "urn:li:adTargetingFacet:interfaceLocales" in facets
+    groups = {next(iter(g["or"])): next(iter(g["or"].values())) for g in body["targetingCriteria"]["include"]["and"]}
+    # One interface language (LinkedIn refuses several), and the card says
+    # what that leaves out.
+    assert groups["urn:li:adTargetingFacet:interfaceLocales"] == ["urn:li:locale:de_DE"]
+    assert any("set to German" in w and "second campaign" in w for w in draft["warnings"])
     assert result["campaign_id"] == "999"
+    # The card reads as words, not as API identifiers.
+    assert (draft["changes"]["objective"], draft["changes"]["ad_format"], draft["changes"]["bidding"]) == (
+        "Lead generation", "Single image", "Automated (most leads)")
+    assert not any("_linkedin_" in w for w in draft["warnings"])
 
 
 def test_campaign_combinations_linkedin_refuses_are_caught_in_the_draft(linkedin):

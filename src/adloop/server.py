@@ -9254,8 +9254,9 @@ def draft_linkedin_campaign(
 
     Build the targeting with search_linkedin_targeting and size it with
     estimate_linkedin_audience first; a location is required, and the
-    interface language follows `language`/`country` unless targeting sets
-    languages. The campaign is created in DRAFT inside an existing group and
+    LinkedIn interface language targeted is `language`/`country` unless
+    targeting sets it. LinkedIn allows one per campaign; members who use
+    LinkedIn in English need a second campaign, which the preview says. The campaign is created in DRAFT inside an existing group and
     runs nothing until it and an ad are launched with enable_linkedin_entity.
     The LinkedIn Audience Network and audience expansion stay off unless
     asked for. The daily budget is capped by max_daily_budget. Sponsored

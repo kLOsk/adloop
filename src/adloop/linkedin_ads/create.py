@@ -69,10 +69,24 @@ CTA_LABELS = (
 )
 # The country of the interface locale when only a language is given.
 _DEFAULT_COUNTRY = {"de": "DE", "en": "US", "fr": "FR", "es": "ES", "it": "IT", "nl": "NL", "pt": "BR", "pl": "PL"}
+_LANGUAGE_NAMES = {"de": "German", "fr": "French", "es": "Spanish", "it": "Italian", "nl": "Dutch",
+                   "pt": "Portuguese", "pl": "Polish"}
 _POST = re.compile(r"urn:li:(share|ugcPost):(\d+)")
 _TEXT_HEADLINE_MAX = 25
 _TEXT_DESCRIPTION_MAX = 75
-_DRAFT_NOTE = "Created as a draft: nothing runs until it is enabled with enable_linkedin_entity."
+_DRAFT_NOTE = "Created as a draft: nothing runs until you launch it."
+# What the card shows for the request's identifiers.
+_OBJECTIVE_LABELS = {
+    "brand_awareness": "Brand awareness", "website_visits": "Website visits", "engagement": "Engagement",
+    "lead_generation": "Lead generation", "website_conversions": "Website conversions", "video_views": "Video views",
+}
+_FORMAT_LABELS = {
+    "single_image": "Single image", "video": "Video", "carousel": "Carousel", "document": "Document", "text_ad": "Text ad",
+}
+_AUTO_LABELS = {
+    "MAX_IMPRESSION": "most impressions", "MAX_CLICK": "most clicks", "MAX_LEAD": "most leads",
+    "MAX_CONVERSION": "most conversions", "MAX_VIDEO_VIEW": "most video views",
+}
 
 
 def _start_ms(start_date: str) -> tuple[int, str]:
@@ -256,7 +270,11 @@ def draft_linkedin_campaign(
         start_ms, start_day = _start_ms(start_date)
         end_day = _parse_day(end_date, "end_date") if end_date else None
         include = dict(targeting or {})
-        if not any(k in include for k in ("languages", "interfaceLocales")):
+        language_added = not any(k in include for k in ("languages", "interfaceLocales"))
+        if language_added:
+            # LinkedIn requires one interface language per campaign (it
+            # refuses several): members whose LinkedIn is set to another
+            # language need a campaign of their own, which the card says.
             include["languages"] = [locale_urn]
         criteria = _criteria(None, include, exclude or {}, config)
     except ValueError as exc:
@@ -337,10 +355,10 @@ def draft_linkedin_campaign(
         "ad_account": f"{meta.get('name')} ({account})",
         "campaign_group": f"{group.get('name')} ({group_id})",
         "status_on_create": "DRAFT",
-        "objective": objective_key,
-        "ad_format": ad_format,
-        "bidding": {"automated": f"automated ({target_type})", "manual": f"manual {costs} bid",
-                    "target_cost": "target cost per click"}[bidding],
+        "objective": _OBJECTIVE_LABELS[objective_key],
+        "ad_format": _FORMAT_LABELS[ad_format],
+        "bidding": {"automated": f"Automated ({_AUTO_LABELS.get(target_type, target_type)})",
+                    "manual": f"Manual {costs} bid", "target_cost": "Target cost per click"}[bidding],
         "bid": bid_amount,
         "daily_budget": daily,
         "total_budget": total,
@@ -356,10 +374,16 @@ def draft_linkedin_campaign(
     warnings = [_DRAFT_NOTE]
     if daily is not None:
         warnings.append(f"LinkedIn may spend up to 150 % of the daily budget on a strong day (up to {round(daily * 1.5, 2)} {currency}).")
+    if language_added and locale["language"] != "en":
+        warnings.append(
+            f"LinkedIn reaches only members whose LinkedIn is set to {_LANGUAGE_NAMES.get(locale['language'], locale['language'])}; one campaign "
+            "can target one LinkedIn language. Many members use LinkedIn in English: reaching them needs a "
+            "second campaign with English ads."
+        )
     if objective_type == "WEBSITE_CONVERSION":
         warnings.append("Attach a conversion to the campaign in Campaign Manager before launching it: LinkedIn won't activate it without one.")
     if objective_type == "LEAD_GENERATION":
-        warnings.append("Its ads need a lead form: draft_linkedin_ad with lead_form_id.")
+        warnings.append("Its ads need a lead form: pick an existing one or create one before drafting the ads.")
     if audience_network:
         warnings.append("The LinkedIn Audience Network is on: ads also show in partner apps and sites.")
     if audience_expansion:
@@ -438,7 +462,7 @@ def draft_linkedin_ad(
         if errors:
             return _validation_error(errors)
         body["content"] = {"textAd": {"headline": headline, "description": description, "landingPage": landing_page}}
-        changes.update({"ad_type": "text ad", "headline": headline, "description": description, "landing_page": landing_page})
+        changes.update({"ad_type": "Text ad", "headline": headline, "description": description, "landing_page": landing_page})
     else:
         post_urn = _post_urn(post)
         if not post_urn:
@@ -458,7 +482,7 @@ def draft_linkedin_ad(
                 errors.append(f"call_to_action must be one of {list(CTA_LABELS)}")
             if not errors:
                 body["leadgenCallToAction"] = {"destination": urn("adForm", form_id), "label": label}
-                changes.update({"lead_form_id": form_id, "call_to_action": label})
+                changes.update({"lead_form_id": form_id, "call_to_action": label.replace("_", " ").capitalize()})
         elif lead_form_id:
             errors.append("Lead forms run in campaigns with the lead_generation objective.")
         if errors:

@@ -251,7 +251,7 @@ def draft_linkedin_lead_form(
         "locale": locale_key,
         "headline": headline,
         "description": description or None,
-        "questions": [q["name"] if q.get("predefinedField") else _first_text(q["question"]) for q in built],
+        "questions": [_first_text(q["question"]) for q in built],
         "privacy_policy_url": privacy,
         "thank_you_message": message or None,
         "thank_you_link": link or None,
