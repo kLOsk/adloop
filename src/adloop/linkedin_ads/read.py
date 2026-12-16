@@ -28,7 +28,13 @@ _LEVELS = {
     "campaign": "CAMPAIGN",
     "creative": "CREATIVE",
 }
-_BREAKDOWNS = ("date",)
+# breakdown → the second pivot LinkedIn reports it by.
+_BREAKDOWNS = {
+    "date": None,
+    "device": "IMPRESSION_DEVICE_TYPE",
+    "placement": "PLACEMENT_NAME",
+    "carousel_card": "CARD_INDEX",
+}
 _METRIC_FIELDS = [
     "impressions",
     "clicks",
@@ -39,7 +45,28 @@ _METRIC_FIELDS = [
     "oneClickLeads",
     "videoViews",
     "totalEngagements",
+    "approximateMemberReach",
+    "averageDwellTime",
+    "videoCompletions",
+    "documentCompletions",
+    "oneClickLeadFormOpens",
+    "sends",
+    "opens",
 ]
+# LinkedIn answers approximateMemberReach only for windows of up to 92 days,
+# for whole-window or daily rows of a single pivot; otherwise it leaves the
+# field out without an error.
+REACH_MAX_DAYS = 92
+_DEVICES = {
+    "MOBILE_APP": "LinkedIn mobile app",
+    "MOBILE_WEB": "Mobile browser",
+    "DESKTOP_WEB": "Desktop browser",
+    "TABLET_APP": "LinkedIn tablet app",
+    "TABLET_WEB": "Tablet browser",
+    "CONNECTED_TV": "Connected TV",
+}
+_ON_LINKEDIN = {"LINKEDIN", "ON_SITE"}
+_HIGH_FREQUENCY = 5
 _MAX_CREATIVE_COPY = 25
 
 
@@ -404,6 +431,36 @@ def get_linkedin_creatives(
 # ---------------------------------------------------------------------------
 
 
+def _optional_metrics(e: dict, impressions: int, leads: int) -> dict:
+    """Format-specific figures, only where the format ran (video, document, lead form, message ads)."""
+    out: dict[str, Any] = {}
+    reach = e.get("approximateMemberReach")
+    if reach not in (None, ""):
+        reach = int(reach)
+        out["reach"] = reach
+        out["frequency"] = round(impressions / reach, 2) if reach else None
+    dwell = e.get("averageDwellTime")
+    if dwell not in (None, "", 0):
+        out["avg_dwell_time_seconds"] = round(float(dwell), 1)
+    views = int(e.get("videoViews") or 0)
+    completions = int(e.get("videoCompletions") or 0)
+    if completions:
+        out["video_completions"] = completions
+        out["video_completion_rate"] = round(completions / views, 4) if views else None
+    if e.get("documentCompletions"):
+        out["document_completions"] = int(e["documentCompletions"])
+    opens = int(e.get("oneClickLeadFormOpens") or 0)
+    if opens:
+        out["lead_form_opens"] = opens
+        out["lead_form_completion_rate"] = round(leads / opens, 4)
+    sends = int(e.get("sends") or 0)
+    if sends:
+        out["message_sends"] = sends
+        out["message_opens"] = int(e.get("opens") or 0)
+        out["message_open_rate"] = round(out["message_opens"] / sends, 4)
+    return out
+
+
 def _metrics(e: dict) -> dict:
     impressions = int(e.get("impressions") or 0)
     clicks = int(e.get("clicks") or 0)
@@ -411,7 +468,7 @@ def _metrics(e: dict) -> dict:
     conversions = float(e.get("externalWebsiteConversions") or 0)
     leads = int(e.get("oneClickLeads") or 0)
     value = e.get("conversionValueInLocalCurrency")
-    return {
+    return _optional_metrics(e, impressions, leads) | {
         "impressions": impressions,
         "clicks": clicks,
         "landing_page_clicks": int(e.get("landingPageClicks") or 0),
@@ -455,21 +512,82 @@ def analytics(
     end: date,
     daily: bool = False,
     campaign_id: str = "",
+    second_pivot: str | None = None,
 ) -> list[dict]:
-    """Raw adAnalytics elements for one pivot (one facet: the account or a campaign)."""
+    """Raw adAnalytics elements for one pivot (one facet: the account or a campaign).
+
+    ``second_pivot`` splits each row once more (device, placement, carousel
+    card) through the statistics finder; LinkedIn reports no reach there.
+    """
     params: dict[str, Any] = {
-        "q": "analytics",
-        "pivot": pivot,
         "timeGranularity": "DAILY" if daily else "ALL",
         "dateRange": f"(start:{_restli_date(start)},end:{_restli_date(end)})",
         "fields": ",".join(["pivotValues", "dateRange"] + _METRIC_FIELDS),
     }
+    if second_pivot:
+        params = {"q": "statistics", "pivots": f"List({pivot},{second_pivot})", **params}
+    else:
+        params = {"q": "analytics", "pivot": pivot, **params}
     if campaign_id:
         params["campaigns"] = restli_list([urn("sponsoredCampaign", urn_id(campaign_id))])
     else:
         params["accounts"] = restli_list([urn("sponsoredAccount", account)])
     payload = li_get(config, "adAnalytics", params)
     return [e for e in payload.get("elements") or [] if isinstance(e, dict)]
+
+
+def _breakdown_label(breakdown: str, raw: str) -> str:
+    if breakdown == "device":
+        return _DEVICES.get(raw, raw.replace("_", " ").capitalize())
+    if breakdown == "placement":
+        return "LinkedIn" if raw in _ON_LINKEDIN else raw.replace("_", " ").title() if raw.isupper() else raw
+    if breakdown == "carousel_card":
+        return f"Card {int(raw) + 1}" if raw.isdigit() else raw
+    return raw
+
+
+def _split_insights(breakdown: str, rows: list[dict], totals: dict, currency: str | None) -> list[str]:
+    """Where the money went by device or placement."""
+    by: dict[str, dict] = {}
+    for r in rows:
+        key = r[f"{breakdown}_value"]
+        agg = by.setdefault(key, {"label": r[breakdown], "spend": 0.0, "clicks": 0, "impressions": 0})
+        agg["spend"] += r["spend"]
+        agg["clicks"] += r["clicks"]
+        agg["impressions"] += r["impressions"]
+    spend = totals["spend"]
+
+    def ctr(a: dict) -> str:
+        return f"{round(a['clicks'] / a['impressions'] * 100, 2)}%" if a["impressions"] else "n/a"
+
+    out = []
+    if breakdown == "device":
+        mobile = [a for k, a in by.items() if k.startswith("MOBILE") or k.startswith("TABLET")]
+        mobile_spend = sum(a["spend"] for a in mobile)
+        if mobile_spend >= spend * 0.7:
+            out.append(
+                f"{round(mobile_spend / spend * 100)}% of the spend ran on phones and tablets: check the landing "
+                "page and any form on a phone before judging the conversion rate."
+            )
+        ranked = sorted(by.values(), key=lambda a: a["spend"], reverse=True)
+        out.append("Spend by device: " + ", ".join(
+            f"{a['label']} {round(a['spend'], 2)} {currency} (CTR {ctr(a)})" for a in ranked) + ".")
+    else:
+        off = {k: a for k, a in by.items() if k not in _ON_LINKEDIN}
+        off_spend = sum(a["spend"] for a in off.values())
+        if off_spend:
+            on = {"clicks": sum(a["clicks"] for k, a in by.items() if k in _ON_LINKEDIN),
+                  "impressions": sum(a["impressions"] for k, a in by.items() if k in _ON_LINKEDIN)}
+            away = {"clicks": sum(a["clicks"] for a in off.values()),
+                    "impressions": sum(a["impressions"] for a in off.values())}
+            out.append(
+                f"{round(off_spend, 2)} {currency} ({round(off_spend / spend * 100)}% of the spend) ran outside "
+                f"LinkedIn on the Audience Network, CTR {ctr(away)} there against {ctr(on)} on LinkedIn. "
+                "Clicks in partner apps are often accidental; compare conversions before keeping it on."
+            )
+        else:
+            out.append("All spend in this window ran on LinkedIn itself; no Audience Network delivery.")
+    return out
 
 
 def get_linkedin_performance(
@@ -494,8 +612,9 @@ def get_linkedin_performance(
     account = meta["ad_account_id"]
     currency = meta["currency"]
     start, end = report_window(date_range_start, date_range_end)
+    second = _BREAKDOWNS.get(breakdown) if breakdown else None
     elements = analytics(config, account=account, pivot=_LEVELS[level], start=start, end=end,
-                         daily=breakdown == "date", campaign_id=campaign_id.strip())
+                         daily=breakdown == "date", campaign_id=campaign_id.strip(), second_pivot=second)
 
     names: dict[str, dict] = {}
     if level in ("campaign_group", "campaign", "creative"):
@@ -505,11 +624,16 @@ def get_linkedin_performance(
 
     rows = []
     for e in elements:
-        pivot_value = next(iter(e.get("pivotValues") or []), "")
+        pivots = list(e.get("pivotValues") or [])
+        pivot_value = pivots[0] if pivots else ""
         entity_id = urn_id(pivot_value)
         row: dict[str, Any] = {}
         if breakdown == "date":
             row["date"] = _row_date(e.get("dateRange"))
+        elif second:
+            raw = str(pivots[1]) if len(pivots) > 1 else ""
+            row[breakdown] = _breakdown_label(breakdown, raw)
+            row[f"{breakdown}_value"] = raw
         if level == "account":
             row["ad_account_id"] = entity_id or account
         elif level == "campaign_group":
@@ -531,7 +655,26 @@ def get_linkedin_performance(
         rows.sort(key=lambda r: r["spend"], reverse=True)
 
     insights: list[str] = []
+    notes: list[str] = []
     totals = _totals(rows, currency)
+    days = (end - start).days + 1
+    if days > REACH_MAX_DAYS:
+        notes.append(f"LinkedIn reports reach and frequency only for windows of up to {REACH_MAX_DAYS} days; "
+                     f"this one has {days}.")
+    else:
+        if level == "account" and not breakdown and rows:
+            reach = rows[0].get("reach")
+        else:
+            whole = analytics(config, account=account, pivot="CAMPAIGN" if campaign_id.strip() else "ACCOUNT",
+                              start=start, end=end, campaign_id=campaign_id.strip())
+            reach = _optional_metrics(whole[0], totals["impressions"], 0).get("reach") if whole else None
+        if reach:
+            totals["reach"] = reach
+            totals["frequency"] = round(totals["impressions"] / reach, 2)
+        if second:
+            notes.append("LinkedIn reports no reach per device, placement or card; totals carry the window's reach.")
+        elif breakdown == "date":
+            notes.append("Reach per day counts the members reached that day; days do not add up to the total reach.")
     name_key = {"campaign_group": "campaign_group_name", "campaign": "campaign_name",
                 "creative": "creative_id"}.get(level)
     tracked = totals["conversions"] > 0 or totals["leads"] > 0
@@ -546,14 +689,24 @@ def get_linkedin_performance(
             )
     if totals["spend"] > 0 and not tracked:
         insights.append(
-            "No website conversions or lead form leads in this window. If the goal is conversions, check "
-            "that the LinkedIn Insight Tag or Conversions API is set up and the conversions are attached "
-            "to the campaigns in Campaign Manager."
+            "No website conversions or lead form leads in this window. If the goal is conversions, "
+            "get_linkedin_conversion_setup shows whether the Insight Tag reaches LinkedIn and the "
+            "conversions are attached to the campaigns."
         )
     if level == "campaign" and not breakdown:
         stopped = [r for r in rows if r["spend"] > 0 and r.get("campaign_status") in _ARCHIVED | {"PAUSED"}]
         if stopped:
             insights.append(f"{len(stopped)} campaign(s) spent in this window but are paused or ended now.")
+    if name_key and not breakdown:
+        saturated = [r for r in rows if (r.get("frequency") or 0) >= _HIGH_FREQUENCY]
+        if saturated:
+            insights.append(
+                f"{len(saturated)} {level.replace('_', ' ')}(s) showed each member the ads {_HIGH_FREQUENCY} or more "
+                "times on average: " + ", ".join(f"{r.get(name_key)} ({r['frequency']})" for r in saturated[:5])
+                + ". The audience may be too small for the budget, or the ads need fresh creative."
+            )
+    if breakdown in ("device", "placement") and totals["spend"] > 0:
+        insights.extend(_split_insights(breakdown, rows, totals, currency))
     if not rows:
         insights.append("No delivery in this window.")
 
@@ -571,6 +724,8 @@ def get_linkedin_performance(
             "Performance data is near real time; the last day can still change."
         ),
     }
+    if notes:
+        result["notes"] = notes
     if compact:
         result.update(compact=True, total_rows=len(rows), rows_top_spend=rows[:10],
                       zero_conversion_spenders=zero[:10])

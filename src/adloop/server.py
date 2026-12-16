@@ -8938,7 +8938,7 @@ def get_linkedin_demographics(
     campaign_id: str = "",
     limit: int = 25,
 ) -> dict:
-    """Who saw the LinkedIn ads: impressions, clicks and spend by job function, seniority, industry, company size, company, job title, country or region, with readable names.
+    """Who saw the LinkedIn ads: impressions, clicks and spend by job function, seniority, industry, company size, company, job title, country, region or county, with readable names.
 
     "overview" returns the top 5 job functions, seniorities, industries and
     company sizes in one call. Per segment: impressions, share of
@@ -8950,8 +8950,8 @@ def get_linkedin_demographics(
     Args:
         ad_account_id: LinkedIn ad account id. Empty uses the config default.
         dimension: "overview" (default), "job_function", "seniority",
-            "industry", "company_size", "company", "job_title", "country"
-            or "region".
+            "industry", "company_size", "company", "job_title", "country",
+            "region" or "county".
         date_range_start: First day, YYYY-MM-DD. Empty means 29 days before
             date_range_end.
         date_range_end: Last day (inclusive). Empty means the day before
@@ -8977,11 +8977,16 @@ def get_linkedin_performance(
     campaign_id: str = "",
     compact: bool = False,
 ) -> dict:
-    """LinkedIn Ads performance: spend, impressions, clicks, CTR, CPC, CPM, conversions, CPA, leads, cost per lead.
+    """LinkedIn Ads performance: spend, impressions, reach, frequency, clicks, CTR, CPC, CPM, conversions, CPA, leads, cost per lead, by day, device, placement or carousel card.
 
     Rows per entity for the chosen level with names and statuses joined,
     totals and insights (spend without conversions or leads, no conversion
-    tracking, spend under paused campaigns). Days are UTC.
+    tracking, spend under paused campaigns, high frequency, spend on
+    phones, Audience Network spend and CTR). Rows add average dwell time
+    and, where the format ran, video completions, lead form opens and
+    completion rate, and message ad sends and opens. Reach and frequency
+    exist only for windows of up to 92 days and not per device, placement
+    or card; totals carry the window's reach. Days are UTC.
 
     Args:
         ad_account_id: LinkedIn ad account id. Empty uses the config default.
@@ -8989,7 +8994,8 @@ def get_linkedin_performance(
         date_range_start: First day, YYYY-MM-DD. Empty means 29 days before
             date_range_end.
         date_range_end: Last day (inclusive). Empty means yesterday.
-        breakdown: Optional "date" for daily rows.
+        breakdown: Optional "date" (daily rows), "device", "placement"
+            (LinkedIn or the Audience Network) or "carousel_card".
         campaign_id: Limit campaign or creative rows to one campaign.
         compact: Totals, top 10 rows by spend and zero-conversion spenders
             instead of every row.

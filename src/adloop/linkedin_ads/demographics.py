@@ -40,6 +40,7 @@ DIMENSIONS: dict[str, str] = {
     "job_title": "MEMBER_JOB_TITLE",
     "country": "MEMBER_COUNTRY_V2",
     "region": "MEMBER_REGION_V2",
+    "county": "MEMBER_COUNTY",
 }
 OVERVIEW_DIMENSIONS = ("job_function", "seniority", "industry", "company_size")
 # Metrics LinkedIn reports for MEMBER_* pivots (conversion value and reach
@@ -135,6 +136,7 @@ def resolve_names(config: AdLoopConfig, dimension: str, values: list[str]) -> tu
         "job_title": ("title", lambda ids: _load_batch(config, "title", "titles", ids)),
         "country": ("geo", lambda ids: _load_batch(config, "geo", "geo", ids)),
         "region": ("geo", lambda ids: _load_batch(config, "geo", "geo", ids)),
+        "county": ("geo", lambda ids: _load_batch(config, "geo", "geo", ids)),
         "company": ("organization", lambda ids: _load_batch(config, "organization", "organizationsLookup", ids)),
     }[dimension]
     note = None

@@ -303,10 +303,10 @@ LinkedIn Ads through the Marketing API, read-only for now. Every tool takes `ad_
 | `list_linkedin_ad_accounts` | Ad accounts the signed-in member has a role on, with currency, status, test flag and role |
 | `get_linkedin_campaign_groups` / `get_linkedin_campaigns` | Structure with objective, cost type, budgets, bids, schedules, serving status, LinkedIn Audience Network and audience expansion, raw targeting on request |
 | `get_linkedin_creatives` | Ads with review status, serving holds and the promoted post, ad copy on request |
-| `get_linkedin_performance` | Spend, clicks, CTR, CPC, CPM, website conversions, CPA, lead form leads and cost per lead per account/campaign group/campaign/creative, optional daily rows, compact mode with insights |
+| `get_linkedin_performance` | Spend, reach, frequency, clicks, CTR, CPC, CPM, website conversions, CPA, lead form leads and cost per lead per account/campaign group/campaign/creative, by day, device, placement or carousel card, compact mode with insights |
 | `get_linkedin_targeting` | Who each campaign targets, as a sentence with names: locations, job functions, seniorities, titles, skills, industries, company sizes, companies, matched audiences and exclusions |
 | `get_linkedin_conversion_setup` | Conversion tracking audit: Insight Tag and where it was last seen, every conversion with its rule, windows, last event and campaigns, and spending campaigns without one |
-| `get_linkedin_demographics` | Who saw the ads: impressions, share, clicks and spend by job function, seniority, industry, company size, company, job title, country or region, with readable names and how much of the totals LinkedIn attributes |
+| `get_linkedin_demographics` | Who saw the ads: impressions, share, clicks and spend by job function, seniority, industry, company size, company, job title, country, region or county, with readable names and how much of the totals LinkedIn attributes |
 
 > **Setup for LinkedIn Ads tools**: create an app at [linkedin.com/developers](https://www.linkedin.com/developers/apps), verify it with your company page and request the **Advertising API** product. In the app's Auth tab, add `http://localhost:8765/callback` as an authorized redirect URL. Put the client id and client secret under `linkedin_ads` in `~/.adloop/config.yaml`, then run `adloop linkedin-login` and sign in as the member who has a role on the ad accounts. The tokens are stored at `~/.adloop/linkedin_token.json`; a sign-in lasts up to a year.
 
