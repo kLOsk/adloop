@@ -84,11 +84,26 @@ Apps such as claude.ai cache the tool list. Tell the user to contact AdLoop supp
 
 Headlines are for punchy hooks. Set the display URL (e.g. `example.com/Features/Pricing` instead of bare `example.com`).
 
+| File | Read it for |
+|------|-------------|
+| [references/tools.md](references/tools.md) | Everything else |
+| [references/linkedin-ads.md](references/linkedin-ads.md) | LinkedIn Ads read tools |
+
 ## GAQL Quick Reference
 
 See [references/gaql.md](references/gaql.md). Read it before writing a `run_gaql` query.
 
 Read both back with `run_gaql` (`campaign.start_date_time`) and divide `metrics.cost_micros`.
+"""
+LINKEDIN = NOTE + """
+
+# AdLoop: LinkedIn Ads
+
+Part of the AdLoop skill.
+
+### LinkedIn Ads Tools (read-only)
+
+| `get_linkedin_performance` | Spend, reach, frequency | `level` |
 """
 GAQL = NOTE + """
 
@@ -163,6 +178,7 @@ def repo(tmp_path):
     write(repo, "skills/adloop/SKILL.md", SKILL)
     write(repo, "skills/adloop/references/tools.md", REFERENCE)
     write(repo, "skills/adloop/references/gaql.md", GAQL)
+    write(repo, "skills/adloop/references/linkedin-ads.md", LINKEDIN)
     return repo
 
 
@@ -395,3 +411,28 @@ def test_a_missing_query_reference_stops_the_build(repo, build, capsys):
     assert build.main() == 1
 
     assert "missing on main: skills/adloop/references/gaql.md" in capsys.readouterr().out
+
+
+def test_a_reference_the_live_version_never_had_becomes_a_section_of_the_skill(repo, build):
+    # The directory reads a new file name ending in .md as a new web address.
+    commit(repo)
+    assert build.main() == 0
+    files = run(repo, "ls-tree", "-r", "--name-only", "claude").splitlines()
+    assert "skills/adloop/references/linkedin-ads.md" not in files
+    assert "skills/adloop/references/tools.md" in files
+    skill = run(repo, "show", "claude:skills/adloop/SKILL.md")
+    assert "linkedin-ads.md" not in skill
+    assert "| [references/tools.md](references/tools.md) | Everything else |" in skill
+    assert skill.endswith("## LinkedIn Ads\n\n### LinkedIn Ads Tools (read-only)\n\n"
+                          "| `get_linkedin_performance` | Spend, reach, frequency | `level` |")
+    assert "Part of the AdLoop skill." not in skill and "# AdLoop: LinkedIn Ads" not in skill
+    # main keeps the file and the row.
+    assert "references/linkedin-ads.md" in run(repo, "show", "main:skills/adloop/SKILL.md")
+
+
+def test_an_inlined_reference_without_its_row_stops_the_build(repo, build, capsys):
+    write(repo, "skills/adloop/SKILL.md", SKILL.replace(
+        "| [references/linkedin-ads.md](references/linkedin-ads.md) | LinkedIn Ads read tools |\n", ""))
+    commit(repo)
+    assert build.main() == 1
+    assert "expected one table row linking references/linkedin-ads.md, found 0" in capsys.readouterr().out

@@ -8,7 +8,8 @@ directory follows the ``claude`` branch, which holds the Claude plugin alone:
 
   - ``.claude-plugin/plugin.json`` and ``.mcp.json``
   - ``skills/`` (the orchestration rules, without the query reference: see
-    ``SKILL_DROPPED_FILES``)
+    ``SKILL_DROPPED_FILES``; references the live version never had are
+    sections of SKILL.md there: see ``SKILL_INLINED_FILES``)
   - ``.claude-plugin/icon.png`` (the icon, which ``main`` keeps under
     ``assets/``; the directory looks for it beside the manifest), ``LICENSE``
   - ``README.md``, a short one written for the branch (``BRANCH_README``)
@@ -118,6 +119,14 @@ SKILL_NOTE_ON_BRANCH = "<!-- Generated from the AdLoop rules. Do not edit by han
 # reference out and points to the server's get_gaql_reference tool, which
 # returns the same reference.
 SKILL_DROPPED_FILES = ["skills/adloop/references/gaql.md"]
+# The directory compares every version with the live one and refuses one that
+# "names a new web address". A new reference file does: its name ends in .md,
+# also a domain ending, and SKILL.md links it (plugin 1.0.52 to 1.0.54 were
+# refused for references/linkedin-ads.md). So on the branch a reference the
+# live version never had goes into SKILL.md itself, as a section of its own,
+# and the table row linking it is left out. Section heading → file.
+SKILL_FILE = "skills/adloop/SKILL.md"
+SKILL_INLINED_FILES = {"LinkedIn Ads": "skills/adloop/references/linkedin-ads.md"}
 AD_GROUPS_QUERY = (
     "`SELECT ad_group.id, ad_group.name FROM ad_group "
     "WHERE campaign.id = {campaign_id}`"
@@ -299,6 +308,27 @@ def reword_skills(files: dict[str, str]) -> dict[str, str]:
     return reworded
 
 
+def inline_references(skills: dict[str, str]) -> dict[str, str]:
+    """SKILL.md with each of SKILL_INLINED_FILES as a section; their rows gone."""
+    skills = dict(skills)
+    skill = skills[SKILL_FILE]
+    for heading, path in SKILL_INLINED_FILES.items():
+        text = skills.pop(path)
+        relative = path.removeprefix(str(Path(SKILL_FILE).parent) + "/")
+        row = re.compile(rf"^\| \[{re.escape(relative)}\]\({re.escape(relative)}\) \|[^\n]*\n", re.MULTILINE)
+        skill, rows = row.subn("", skill)
+        if rows != 1:
+            raise BuildError(f"{SKILL_FILE}: expected one table row linking {relative}, found {rows}")
+        start = text.find("\n### ")
+        if start < 0:
+            raise BuildError(f"{path}: no ### section to move into {SKILL_FILE}")
+        skill = skill.rstrip("\n") + f"\n\n## {heading}\n\n" + text[start + 1:].strip("\n") + "\n"
+        if Path(path).name in skill:
+            raise BuildError(f"{SKILL_FILE} still names {Path(path).name}; reword it")
+    skills[SKILL_FILE] = skill
+    return skills
+
+
 def selected_entries(source: str) -> list[tuple[str, str, str]]:
     """(mode, blob, path) for every file of the Claude plugin on the source."""
     entries = []
@@ -313,10 +343,11 @@ def selected_entries(source: str) -> list[tuple[str, str, str]]:
                 entries.append((mode, blob, path))
                 found.add(wanted)
     missing = sorted(set(INCLUDED) - found)
-    missing += [path for path in SKILL_DROPPED_FILES if path not in {e[2] for e in entries}]
+    kept_out = SKILL_DROPPED_FILES + list(SKILL_INLINED_FILES.values())
+    missing += [path for path in kept_out if path not in {e[2] for e in entries}]
     if missing:
         raise BuildError(f"missing on {SOURCE_BRANCH}: {', '.join(missing)}")
-    entries = [entry for entry in entries if entry[2] not in SKILL_DROPPED_FILES]
+    entries = [entry for entry in entries if entry[2] not in kept_out]
     for _, _, path in entries:
         name = Path(path).name
         if name not in ALLOWED_NAMES and Path(path).suffix.lower() not in ALLOWED_SUFFIXES:
@@ -346,11 +377,11 @@ def build_tree(source: str) -> tuple[str, str]:
         README: git("hash-object", "-w", "--stdin", stdin=BRANCH_README),
         MANIFEST: git("hash-object", "-w", "--stdin", stdin=move_icon(manifest) + "\n"),
     }
-    skills = reword_skills({
+    skill_paths = [path for _, _, path in entries if path.startswith(SKILLS) and path.endswith(".md")]
+    skills = inline_references(reword_skills({
         path: git("show", f"{source}:{path}", strip=False)
-        for _, _, path in entries
-        if path.startswith(SKILLS) and path.endswith(".md")
-    })
+        for path in skill_paths + list(SKILL_INLINED_FILES.values())
+    }))
     for path, text in skills.items():
         rewritten[path] = git("hash-object", "-w", "--stdin", stdin=text)
 
