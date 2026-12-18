@@ -1,6 +1,6 @@
 """Microsoft Advertising management: campaigns, targeting, ad groups, keywords,
 negatives, responsive search ads, ad extensions (image extensions included),
-bid adjustments and removals.
+bid adjustments, audiences and removals.
 
 Every function here drafts a :class:`ChangePlan` (platform ``microsoft``,
 operation ``microsoft_*``) and returns its preview; nothing changes until
@@ -28,8 +28,8 @@ add is POST, update PUT, delete DELETE on the collection path; polymorphic
 objects carry a ``Type`` discriminator; on update an omitted field stays as
 it is and a list that is sent replaces the old one.
 
-The code is split by area (campaigns, targeting, bids, ad_groups, negatives,
-ads, extensions, removal). Each area module drafts its plans and registers its
+The code is split by area (campaigns, targeting, bids, audiences, ad_groups,
+negatives, ads, extensions, removal). Each area module drafts its plans and registers its
 operations in ``HANDLERS``: operation -> (dry-run check, apply). The
 package merges them into one table, so :func:`preflight` and
 :func:`apply_plan` look an operation up instead of walking a chain of
@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 from adloop.microsoft_ads.manage import (
     ad_groups,
     ads,
+    audiences,
     bids,
     campaigns,
     extensions,
@@ -70,6 +71,13 @@ from adloop.microsoft_ads.manage.ad_groups import (
 from adloop.microsoft_ads.manage.ads import (
     draft_microsoft_responsive_search_ad,
     update_microsoft_responsive_search_ad,
+)
+from adloop.microsoft_ads.manage.audiences import (
+    draft_microsoft_audience_attachment,
+    draft_microsoft_remarketing_list,
+    get_microsoft_audience_targeting,
+    get_microsoft_audiences,
+    search_microsoft_audiences,
 )
 from adloop.microsoft_ads.manage.bids import (
     draft_microsoft_bid_adjustments,
@@ -118,6 +126,7 @@ HANDLERS: dict[str, Handler] = {
     **extensions.HANDLERS,
     **removal.HANDLERS,
     **bids.HANDLERS,
+    **audiences.HANDLERS,
 }
 OPERATIONS = frozenset(HANDLERS)
 
@@ -143,6 +152,11 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
 
 
 __all__ = [
+    "search_microsoft_audiences",
+    "get_microsoft_audiences",
+    "get_microsoft_audience_targeting",
+    "draft_microsoft_remarketing_list",
+    "draft_microsoft_audience_attachment",
     "HANDLERS",
     "Handler",
     "MATCH_TYPES",

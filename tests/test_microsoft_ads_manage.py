@@ -88,6 +88,18 @@ class FakeMicrosoft:
         self.goals = [{"Id": 9, "Name": "Lead", "Type": "Event", "Status": "Active", "ExcludeFromBidding": False}]
         # Accounts outside Microsoft's in-store pilot cannot ask for InStoreTransaction goals.
         self.in_store_pilot = True
+        self.uet_tags = [{"Id": 26001, "Name": "Acme site", "TrackingStatus": "Active"}]
+        self.audiences = [
+            {"Id": 7700, "Type": "InMarket", "Name": "/Home & Garden/Plumbing Services", "SearchSize": "2400000",
+             "AudienceNetworkSize": "5100000", "Scope": "Customer", "SupportedCampaignTypes": ["Search"]},
+            {"Id": 7701, "Type": "InMarket", "Name": "/Software/Business & Productivity Software", "SearchSize": "900000",
+             "AudienceNetworkSize": None, "Scope": "Customer", "SupportedCampaignTypes": ["Search"]},
+            {"Id": 7800, "Type": "RemarketingList", "Name": "All visitors 30d", "SearchSize": "640", "AudienceNetworkSize": None,
+             "Scope": "Account", "MembershipDuration": 30, "TagId": 26001, "SupportedCampaignTypes": ["Search"],
+             "Rule": {"Type": "PageVisitors", "RuleItemGroups": [{"Items": [
+                 {"Type": "String", "Operand": "Url", "Operator": "Contains", "Value": "acme"}]}]}},
+        ]
+        self.ad_group_criteria: dict[str, list[dict]] = {}
         self.calls: list[dict] = []
         self.fail: dict[tuple, Exception] = {}
         # Whether Microsoft refuses one query for several criterion types
@@ -104,7 +116,8 @@ class FakeMicrosoft:
 
     _write_paths = {"Campaigns", "CampaignCriterions", "AdGroups", "Keywords", "Ads", "EntityNegativeKeywords",
                     "SharedEntity", "ListItems", "SharedEntityAssociations/Set", "SharedEntityAssociations",
-                    "AdExtensions", "AdExtensionsAssociations/Set", "AdExtensionsAssociations", "Media"}
+                    "AdExtensions", "AdExtensionsAssociations/Set", "AdExtensionsAssociations", "Media",
+                    "Audiences", "AdGroupCriterions"}
 
     @staticmethod
     def _pub(obj: dict) -> dict:
@@ -140,6 +153,45 @@ class FakeMicrosoft:
                     c.pop("AdScheduleUseSearcherTimeZone", None)
                 out.append(c)
             return {"Campaigns": out}
+        if path == "UetTags/QueryByIds":
+            return {"UetTags": copy.deepcopy(self.uet_tags), "PartialErrors": []}
+        if path == "Audiences/QueryByIds":
+            wanted = body["Type"].split(",")
+            assert " " not in body["Type"]  # Microsoft refuses a space-separated list (seen live)
+            return {"Audiences": [copy.deepcopy(a) for a in self.audiences if a["Type"] in wanted], "PartialErrors": []}
+        if path == "Audiences":
+            ids = []
+            for a in body["Audiences"]:
+                aid = self._id()
+                self.audiences.append({"Id": aid, "SearchSize": None, "AudienceNetworkSize": None, **copy.deepcopy(a)})
+                ids.append(aid)
+            return {"AudienceIds": ids, "PartialErrors": []}
+        if path == "AdGroupCriterions/QueryByIds":
+            assert body["CriterionType"] not in ("Audience", "Targets")
+            return {"AdGroupCriterions": copy.deepcopy(self.ad_group_criteria.get(str(body["AdGroupId"]), []))}
+        if path == "AdGroupCriterions":
+            group = str(body.get("AdGroupId") or body["AdGroupCriterions"][0]["AdGroupId"])
+            rows = self.ad_group_criteria.setdefault(group, [])
+            if method == "POST":
+                ids = []
+                for c in body["AdGroupCriterions"]:
+                    crit = copy.deepcopy(c)
+                    crit["Id"] = self._id()
+                    rows.append(crit)
+                    ids.append(crit["Id"])
+                return {"AdGroupCriterionIds": ids, "PartialErrors": []}
+            if method == "PUT":
+                for c in body["AdGroupCriterions"]:
+                    for e in rows:
+                        if str(e["Id"]) == str(c["Id"]):
+                            e["CriterionBid"] = copy.deepcopy(c["CriterionBid"])
+                return {"PartialErrors": []}
+            drop = {int(i) for i in body["AdGroupCriterionIds"]}
+            self.ad_group_criteria[group] = [e for e in rows if int(e["Id"]) not in drop]
+            return {"PartialErrors": []}
+        if path == "CampaignCriterions/QueryByIds" and "RemarketingList" in body["CriterionType"]:
+            return {"CampaignCriterions": [copy.deepcopy(c) for c in self.criteria.get(str(body["CampaignId"]), [])
+                                           if "Audience" in c["Criterion"]["Type"]]}
         if path == "CampaignCriterions/QueryByIds":
             kinds = body["CriterionType"].split(",")
             if "Targets" in kinds or (len(kinds) > 1 and self.refuse_targets_query):
@@ -1989,3 +2041,139 @@ class TestBidAdjustments:
             {"location_id": "190", "adjustment_pct": 10}])
         assert "plan_id" in preview
         assert any("does not say whether MaxConversions uses them" in w for w in preview["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Audiences
+# ---------------------------------------------------------------------------
+
+
+class TestAudiences:
+    def test_the_account_read_lists_own_lists_and_tags_not_in_market(self, api, config):
+        result = manage.get_microsoft_audiences(config)
+        assert [a["name"] for a in result["audiences"]] == ["All visitors 30d"]
+        lst = result["audiences"][0]
+        assert lst["rule"] == "visited a page where Url Contains 'acme'"
+        assert lst["uet_tag"] == {"tag_id": "26001", "name": "Acme site", "status": "Active"}
+        assert any("640 members" in i and "1000" in i for i in result["insights"])
+        query = _last(api, "Audiences/QueryByIds")["body"]["Type"]
+        assert "InMarket" not in query and "RemarketingList" in query
+
+    def test_in_market_search_by_name(self, api, config):
+        found = manage.search_microsoft_audiences(config, query="plumbing")
+        assert [(a["audience_id"], a["type"]) for a in found["audiences"]] == [("7700", "InMarket")]
+        assert manage.search_microsoft_audiences(config, query="visitors", kind="own")["total_matches"] == 1
+        assert "error" in manage.search_microsoft_audiences(config, query="")
+
+    def test_a_remarketing_list_for_visitors_who_did_not_convert(self, api, config):
+        preview = manage.draft_microsoft_remarketing_list(
+            config, name="Pricing, no sign-up", url_contains=["/pricing"], exclude_url_contains=["/thanks"],
+            membership_days=60)
+        assert preview["changes"]["rule"] == ("visited a page where Url Contains '/pricing', but none where "
+                                              "Url Contains '/thanks'")
+        assert any("1000" in w for w in preview["warnings"]) and any("consent" in w for w in preview["warnings"])
+        result = _apply(config, preview)
+        sent = _last(api, "Audiences", "POST")["body"]["Audiences"][0]
+        assert sent == {"Type": "RemarketingList", "Name": "Pricing, no sign-up", "Scope": "Account", "ParentId": ACCOUNT,
+                        "TagId": "26001", "MembershipDuration": 60, "Rule": {
+                            "Type": "PageVisitorsWhoDidNotVisitAnotherPage",
+                            "IncludeRuleItemGroups": [{"Items": [{"Type": "String", "Operand": "Url", "Operator": "Contains", "Value": "/pricing"}]}],
+                            "ExcludeRuleItemGroups": [{"Items": [{"Type": "String", "Operand": "Url", "Operator": "Contains", "Value": "/thanks"}]}]}}
+        assert result["audience_id"]
+        again = manage.draft_microsoft_remarketing_list(config, name="pricing, NO sign-up", url_contains=["/x"])
+        assert "already exists" in again["error"]
+
+    def test_a_custom_event_list_and_the_tag_rules(self, api, config):
+        event = manage.draft_microsoft_remarketing_list(config, name="Demo booked", custom_event_action="book_demo")
+        assert _payload(event)["audience"]["Rule"] == {"Type": "CustomEvents", "Action": "book_demo", "ActionOperator": "Equals"}
+        bad = manage.draft_microsoft_remarketing_list(config, name="x", url_contains=["/a"], custom_event_action="b",
+                                                      membership_days=400)
+        assert "either from pages" in _text(bad) and "1 to 180" in _text(bad)
+        api.uet_tags.clear()
+        assert "no UET tag" in manage.draft_microsoft_remarketing_list(config, name="y", url_contains=["/a"])["error"]
+        api.uet_tags += [{"Id": 1, "Name": "A", "TrackingStatus": "Active"}, {"Id": 2, "Name": "B", "TrackingStatus": "Unverified"}]
+        assert "several UET tags" in manage.draft_microsoft_remarketing_list(config, name="y", url_contains=["/a"])["error"]
+        unverified = manage.draft_microsoft_remarketing_list(config, name="y", url_contains=["/a"], tag_id="2")
+        assert any("Unverified" in w for w in unverified["warnings"])
+
+    def test_attach_on_an_ad_group_is_bid_only_and_reads_back(self, api, config):
+        preview = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7700"],
+                                                             bid_adjustment_pct=25)
+        assert preview["requires_double_confirm"] is False
+        assert preview["changes"]["audiences"] == [{"audience": "/Home & Garden/Plumbing Services (in-market audience)",
+                                                    "change": "attached, bid adjustment +25%"}]
+        assert any("Bid only" in w for w in preview["warnings"])
+        _apply(config, preview)
+        sent = _last(api, "AdGroupCriterions", "POST")["body"]
+        assert sent == {"AdGroupCriterions": [{"Type": "BiddableAdGroupCriterion", "AdGroupId": "11",
+                                               "Criterion": {"Type": "AudienceCriterion", "AudienceId": "7700"},
+                                               "CriterionBid": {"Type": "BidMultiplier", "Multiplier": 25.0}}],
+                        "CriterionType": "Audience"}
+        read_back = manage.get_microsoft_audience_targeting(config, ad_group_id="11")
+        assert read_back["audience_mode"] == "bid_only"
+        assert [(a["level"], a["audience_id"], a["bid_adjustment_pct"]) for a in read_back["audiences"]] == [("ad_group", "7700", 25.0)]
+        # Again with another adjustment: an update in place, capped like every raise.
+        capped = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7700"], bid_adjustment_pct=200)
+        assert "exceeds maximum" in _text(capped)
+        update = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7700"], bid_adjustment_pct=40)
+        _apply(config, update)
+        assert _last(api, "AdGroupCriterions", "PUT")["body"]["AdGroupCriterions"][0]["CriterionBid"]["Multiplier"] == 40.0
+
+    def test_target_and_bid_is_double_confirmed_and_set_after_the_audience(self, api, config):
+        preview = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7800"],
+                                                             mode="target_and_bid")
+        assert preview["requires_double_confirm"] is True
+        assert preview["changes"]["audience_mode"] == {"from": "bid_only", "to": "target_and_bid"}
+        assert any("640 members" in w for w in preview["warnings"])
+        _apply(config, preview)
+        order = [(c["path"], c["method"]) for c in api.calls if c["path"] in ("AdGroupCriterions", "AdGroups")]
+        assert order == [("AdGroupCriterions", "POST"), ("AdGroups", "PUT")]
+        put = _last(api, "AdGroups", "PUT")["body"]
+        assert put == {"CampaignId": CAMPAIGN, "AdGroups": [{"Id": "11", "Settings": [
+            {"Type": "TargetSetting", "Details": [{"CriterionTypeGroup": "Audience", "TargetAndBid": True}]}]}]}
+        assert manage.get_microsoft_audience_targeting(config, ad_group_id="11")["audience_mode"] == "target_and_bid"
+        # Its last audience cannot come off while it still targets.
+        alone = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7800"], action="detach")
+        assert "would stop its ads" in _text(alone)
+        back = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7800"], action="detach",
+                                                          mode="bid_only")
+        _apply(config, back)
+        order = [(c["path"], c["method"]) for c in api.calls if c["path"] in ("AdGroupCriterions", "AdGroups")][-2:]
+        assert order == [("AdGroups", "PUT"), ("AdGroupCriterions", "DELETE")]
+        assert manage.get_microsoft_audience_targeting(config, ad_group_id="11")["audiences"] == []
+
+    def test_target_and_bid_without_an_audience_is_refused(self, api, config):
+        assert "would stop the ad group's ads" in _text(
+            manage.draft_microsoft_audience_attachment(config, ad_group_id="11", mode="target_and_bid"))
+
+    def test_exclusions_and_the_one_level_rule(self, api, config):
+        excluded = manage.draft_microsoft_audience_attachment(config, campaign_id=CAMPAIGN, audience_ids=["7800"], action="exclude")
+        _apply(config, excluded)
+        sent = _last(api, "CampaignCriterions", "POST")["body"]
+        assert sent["CriterionType"] == "Audience"
+        assert sent["CampaignCriterions"][0] == {"Type": "NegativeCampaignCriterion", "CampaignId": CAMPAIGN,
+                                                 "Criterion": {"Type": "AudienceCriterion", "AudienceId": "7800"}}
+        # An exclusion on the campaign does not block attaching on an ad group ...
+        on_group = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7700"])
+        _apply(config, on_group)
+        # ... but an attached audience on an ad group blocks attaching on the campaign.
+        blocked = manage.draft_microsoft_audience_attachment(config, campaign_id=CAMPAIGN, audience_ids=["7701"])
+        assert "not allow them at both levels" in _text(blocked)
+        listed = manage.get_microsoft_audience_targeting(config, ad_group_id="11")["audiences"]
+        assert [(a["level"], a["excluded"]) for a in listed] == [("campaign", True), ("ad_group", False)]
+
+    def test_a_change_after_the_preview_is_refused(self, api, config):
+        preview = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", audience_ids=["7700"])
+        api.ad_group_criteria["11"] = [{"Id": 1, "Type": "BiddableAdGroupCriterion", "AdGroupId": 11,
+                                        "Criterion": {"Type": "AudienceCriterion", "AudienceId": 7701},
+                                        "CriterionBid": {"Type": "BidMultiplier", "Multiplier": 10}}]
+        dry = ads_write.confirm_and_apply(config, plan_id=preview["plan_id"], dry_run=True)
+        assert dry["status"] != "DRY_RUN_SUCCESS" and "changed since the draft" in _text(dry)
+
+    def test_unknown_audiences_and_argument_errors(self, api, config):
+        assert "not found in this account" in _text(manage.draft_microsoft_audience_attachment(
+            config, ad_group_id="11", audience_ids=["123"]))
+        both = manage.draft_microsoft_audience_attachment(config, ad_group_id="11", campaign_id=CAMPAIGN, audience_ids=["7700"])
+        assert "exactly one" in _text(both)
+        assert "only goes with action attach" in _text(manage.draft_microsoft_audience_attachment(
+            config, ad_group_id="11", audience_ids=["7700"], action="exclude", bid_adjustment_pct=10))

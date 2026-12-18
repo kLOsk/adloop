@@ -9957,6 +9957,161 @@ def draft_microsoft_bid_adjustments(ad_account_id: str = "", campaign_id: str = 
     return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, adjustments=adjustments)
 
 
+@_tool(title="Microsoft Advertising audiences", annotations=_READONLY, tags={"microsoft_ads"})
+@_safe
+def get_microsoft_audiences(ad_account_id: str = "") -> dict:
+    """The Microsoft Advertising account's own audiences and its UET tags.
+
+    Remarketing lists (with their rule, UET tag and tag status), custom and
+    customer lists, similar and combined lists, each with search and
+    Audience Network size. insights flag a missing or inactive UET tag and
+    lists below the 1,000 members Microsoft needs before it serves them.
+    Microsoft's own in-market audiences are not listed; search_microsoft_audiences
+    finds them by name.
+
+    Reads audiences and UET tags through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/getaudiencesbyids
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+    """
+    from adloop.microsoft_ads.manage import get_microsoft_audiences as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id)
+
+
+@_tool(title="Search Microsoft Advertising audiences", annotations=_READONLY, tags={"microsoft_ads"})
+@_safe
+def search_microsoft_audiences(ad_account_id: str = "", query: str = "", kind: str = "in_market", limit: int = 25) -> dict:
+    """Find Microsoft Advertising audiences by name, with the audience_id to attach.
+
+    kind in_market searches Microsoft's predefined in-market audiences
+    (English category paths such as "/Software/Business & Productivity
+    Software"), own the account's lists, all both. Largest first.
+
+    Reads audiences through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/getaudiencesbyids
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        query: Text the name contains, case-insensitive (English).
+        kind: in_market (default), own or all.
+        limit: How many to return, 1 to 100.
+    """
+    from adloop.microsoft_ads.manage import search_microsoft_audiences as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, query=query, kind=kind, limit=limit)
+
+
+@_tool(title="Microsoft Advertising audience targeting", annotations=_READONLY, tags={"microsoft_ads"})
+@_safe
+def get_microsoft_audience_targeting(ad_account_id: str = "", campaign_id: str = "", ad_group_id: str = "") -> dict:
+    """Audiences attached to a Microsoft Advertising campaign or ad group, with bid adjustments and exclusions.
+
+    For an ad group the campaign's audiences are listed too (exclusions at
+    both levels add up), and audience_mode says whether the ad group is bid
+    only (Microsoft's default: everyone sees the ads, audiences change bids)
+    or target and bid (only the audiences see the ads).
+
+    Reads audience criteria through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/audiencecriterion
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        campaign_id: Campaign id (or pass ad_group_id).
+        ad_group_id: Ad group id (or pass campaign_id).
+    """
+    from adloop.microsoft_ads.manage import get_microsoft_audience_targeting as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, ad_group_id=ad_group_id)
+
+
+@_tool(title="Draft a Microsoft Advertising remarketing list", annotations=_WRITE, tags={"microsoft_ads"})
+@_safe
+def draft_microsoft_remarketing_list(
+    ad_account_id: str = "",
+    name: str = "",
+    url_contains: _StrListOpt = None,
+    exclude_url_contains: _StrListOpt = None,
+    custom_event_action: str = "",
+    custom_event_category: str = "",
+    custom_event_label: str = "",
+    membership_days: int = 30,
+    tag_id: str = "",
+    description: str = "",
+) -> dict:
+    """Draft a Microsoft Advertising remarketing list filled by the account's UET tag (preview only).
+
+    Either page visitors (url_contains: any of these, optionally minus
+    exclude_url_contains, e.g. visited /pricing but not /signup/thanks) or a
+    custom UET event (custom_event_action, _category, _label, each Equals).
+    The list fills from now on, serves from 1,000 members, and only counts
+    visitors the UET tag sees. The returned plan_id is applied with
+    confirm_and_apply; attach the list with draft_microsoft_audience_attachment.
+
+    Creates the list through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/remarketinglist
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        name: List name (at most 128 characters, unique among the account's lists).
+        url_contains: Page address parts; a visitor of any of them joins.
+        exclude_url_contains: Page address parts whose visitors are left out.
+        custom_event_action: UET custom event action to match.
+        custom_event_category: UET custom event category to match.
+        custom_event_label: UET custom event label to match.
+        membership_days: How long a visitor stays on the list, 1 to 180 (default 30).
+        tag_id: UET tag id; needed only when the account has several.
+        description: Optional note.
+    """
+    from adloop.microsoft_ads.manage import draft_microsoft_remarketing_list as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, url_contains=url_contains,
+                 exclude_url_contains=exclude_url_contains, custom_event_action=custom_event_action,
+                 custom_event_category=custom_event_category, custom_event_label=custom_event_label,
+                 membership_days=membership_days, tag_id=tag_id, description=description)
+
+
+@_tool(title="Draft Microsoft Advertising audience changes", annotations=_WRITE, tags={"microsoft_ads"})
+@_safe
+def draft_microsoft_audience_attachment(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    ad_group_id: str = "",
+    audience_ids: _StrListOpt = None,
+    action: str = "attach",
+    bid_adjustment_pct: float = 0,
+    mode: str = "",
+) -> dict:
+    """Draft attaching, excluding or detaching audiences on a Microsoft Advertising campaign or ad group (preview only).
+
+    attach adds the audiences with one bid adjustment (-90 to 900; again on
+    an attached audience changes its adjustment), exclude keeps their
+    members from the ads, detach removes them. Microsoft allows attached
+    audiences on the campaign or on its ad groups, not both. mode (ad groups
+    only): bid_only keeps the ads open to everyone, target_and_bid limits them
+    to the attached audiences and needs a double confirmation. The returned
+    plan_id is applied with confirm_and_apply, which refuses if the
+    audiences changed after the preview.
+
+    Changes audience criteria through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/audiencecriterion
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        campaign_id: Campaign id (or pass ad_group_id).
+        ad_group_id: Ad group id (or pass campaign_id).
+        audience_ids: Audience ids from get_microsoft_audiences or search_microsoft_audiences.
+        action: attach (default), exclude or detach.
+        bid_adjustment_pct: Bid adjustment for attach, e.g. 20 for +20%.
+        mode: bid_only or target_and_bid (ad group only); empty leaves it.
+    """
+    from adloop.microsoft_ads.manage import draft_microsoft_audience_attachment as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, ad_group_id=ad_group_id,
+                 audience_ids=audience_ids, action=action, bid_adjustment_pct=bid_adjustment_pct, mode=mode)
+
+
 @_tool(title="Draft a Microsoft Advertising campaign", annotations=_WRITE, tags={"microsoft_ads"})
 @_safe
 def draft_microsoft_campaign(
