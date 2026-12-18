@@ -256,7 +256,7 @@ class TestApplyCreate:
 
         experiment = services["ExperimentService"].requests[0].operations[0].create
         assert experiment.type_.name == "SEARCH_CUSTOM" and experiment.status.name == "SETUP"
-        assert experiment.suffix == " [experiment]"
+        assert experiment.suffix == "[experiment]"
         control, treatment = (op.create for op in services["ExperimentArmService"].requests[0].operations)
         assert (control.control, control.traffic_split, list(control.campaigns)) == (
             True, 70, [f"customers/{CID}/campaigns/10"])

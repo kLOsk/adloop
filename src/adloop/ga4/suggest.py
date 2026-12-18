@@ -124,6 +124,12 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         return "Google Ads", f"{changes.get('campaign_name') or ''} / {changes.get('ad_group_name') or plan.entity_id}: ad group bid adjustments changed".lstrip(" /")
     if op == "update_shopping_product_groups":
         return "Google Ads", f"{changes.get('campaign_name') or ''} / {changes.get('ad_group_name') or plan.entity_id}: product groups changed".lstrip(" /")
+    if op in ("create_seasonality_adjustment", "update_seasonality_adjustment", "remove_seasonality_adjustment",
+              "create_data_exclusion", "update_data_exclusion", "remove_data_exclusion"):
+        verb = op.split("_", 1)[0].replace("create", "set").replace("update", "changed").replace("remove", "removed")
+        what = changes.get("kind") or "bidding event"
+        label = changes.get("name") or changes.get("current_name") or plan.entity_id or ""
+        return "Google Ads", f"{what} '{label}' {verb}"
     if op == "create_experiment":
         return "Google Ads", f"{name}: experiment '{changes.get('experiment_name') or ''}' started".replace(" ''", "")
     if op in ("end_experiment", "promote_experiment"):

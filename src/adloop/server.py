@@ -5146,6 +5146,162 @@ def draft_shopping_product_groups(
     )
 
 
+@_tool(title="Seasonality adjustments and data exclusions", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_smart_bidding_events(include_past: bool = False, customer_id: str = "") -> dict:
+    """The account's seasonality adjustments and data exclusions, current and upcoming.
+
+    Seasonality adjustments tell Smart Bidding in advance that the
+    conversion rate will change for a short period (a sale); data exclusions
+    tell it to ignore a period whose conversion data is wrong (a tracking
+    outage). Each comes with its id, name, period (account time zone, end
+    exclusive), scope (campaigns, channels or the whole account), devices,
+    the conversion rate change of a seasonality adjustment, and whether it
+    is upcoming, running or past.
+
+    Args:
+        include_past: Also list the ones that have ended.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bidding_events import get_smart_bidding_events as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        include_past=include_past,
+    )
+
+
+@_tool(title="Draft a seasonality adjustment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_seasonality_adjustment(
+    action: str = "create",
+    adjustment_id: str = "",
+    name: str = "",
+    start: str = "",
+    end: str = "",
+    conversion_rate_change_pct: float | None = None,
+    campaign_ids: _StrListOpt = None,
+    channels: _StrListOpt = None,
+    scope: str = "",
+    devices: _StrListOpt = None,
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a seasonality adjustment for Smart Bidding (create, change or remove) — returns a PREVIEW.
+
+    Tells Smart Bidding in advance that the conversion rate will change for
+    a short future period, such as a sale or a launch, so it bids for that
+    at once and goes back afterwards. Only Smart Bidding uses it (target
+    CPA, target ROAS, Maximize conversions, Maximize conversion value). The
+    period is at most 14 days (Google recommends one to seven) and must lie
+    ahead. A change of 50% or more, or one for whole channels or the whole
+    account, needs a double confirmation. Nothing changes until
+    confirm_and_apply applies the plan_id; a dry run has Google validate it.
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        adjustment_id: For update and remove: the id from
+            get_smart_bidding_events.
+        name: What the period is, e.g. "Black Friday sale".
+        start: First moment, YYYY-MM-DD (start of that day) or
+            YYYY-MM-DD HH:MM, in the account's time zone.
+        end: YYYY-MM-DD (to the end of that day) or YYYY-MM-DD HH:MM
+            (exclusive), in the account's time zone.
+        conversion_rate_change_pct: Expected change of the conversion rate
+            in percent, -90 to 900: 40 for a sale that converts 40% better.
+        campaign_ids: Campaigns it applies to. Exactly one of campaign_ids,
+            channels or scope="account".
+        channels: SEARCH, SHOPPING and/or DISPLAY: every campaign of these
+            channels, including ones created during the period.
+        scope: "account" for every campaign of the account.
+        devices: Optional: DESKTOP, MOBILE, TABLET. Empty: all devices.
+        description: Optional note.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bidding_events import draft_seasonality_adjustment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        adjustment_id=adjustment_id,
+        name=name,
+        start=start,
+        end=end,
+        conversion_rate_change_pct=conversion_rate_change_pct,
+        campaign_ids=campaign_ids,
+        channels=channels,
+        scope=scope,
+        devices=devices,
+        description=description,
+    )
+
+
+@_tool(title="Draft a data exclusion", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_data_exclusion(
+    action: str = "create",
+    exclusion_id: str = "",
+    name: str = "",
+    start: str = "",
+    end: str = "",
+    campaign_ids: _StrListOpt = None,
+    channels: _StrListOpt = None,
+    scope: str = "",
+    devices: _StrListOpt = None,
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a data exclusion for Smart Bidding (create, change or remove) — returns a PREVIEW.
+
+    Tells Smart Bidding to ignore the conversion data of a period that is
+    wrong, such as days when conversion tracking was broken, so it does not
+    lower its bids because of missing conversions. Only Smart Bidding uses
+    it. The period is at most 14 days and usually lies in the past.
+    Removing one lets Smart Bidding learn from that period again. Nothing
+    changes until confirm_and_apply applies the plan_id; a dry run has
+    Google validate it.
+
+    Args:
+        action: "create" (default), "update" or "remove".
+        exclusion_id: For update and remove: the id from
+            get_smart_bidding_events.
+        name: What happened, e.g. "Tracking outage after the site update".
+        start: First moment, YYYY-MM-DD (start of that day) or
+            YYYY-MM-DD HH:MM, in the account's time zone.
+        end: YYYY-MM-DD (to the end of that day) or YYYY-MM-DD HH:MM
+            (exclusive), in the account's time zone.
+        campaign_ids: Campaigns it applies to. Exactly one of campaign_ids,
+            channels or scope="account".
+        channels: SEARCH, SHOPPING and/or DISPLAY: every campaign of these
+            channels.
+        scope: "account" for every campaign of the account.
+        devices: Optional: DESKTOP, MOBILE, TABLET. Empty: all devices.
+        description: Optional note.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.bidding_events import draft_data_exclusion as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        exclusion_id=exclusion_id,
+        name=name,
+        start=start,
+        end=end,
+        campaign_ids=campaign_ids,
+        channels=channels,
+        scope=scope,
+        devices=devices,
+        description=description,
+    )
+
+
 @_tool(title="Experiments", annotations=_READONLY, tags={"ads"})
 @_safe
 def get_experiments(campaign_id: str = "", customer_id: str = "") -> dict:
@@ -5184,7 +5340,7 @@ def draft_experiment(
     traffic_split: int = 50,
     start_date: str = "",
     end_date: str = "",
-    suffix: str = " [experiment]",
+    suffix: str = "[experiment]",
     description: str = "",
     customer_id: str = "",
 ) -> dict:
@@ -5214,8 +5370,9 @@ def draft_experiment(
             (default 50, which gives a clear result fastest).
         start_date: Optional first day, YYYY-MM-DD; default as soon as it
             is scheduled.
-        end_date: Optional last day, YYYY-MM-DD; default runs until ended.
-        suffix: Appended to the experiment campaign's name.
+        end_date: Optional last day, YYYY-MM-DD; without one Google ends
+            it about twelve weeks after the start.
+        suffix: Appended to the experiment campaign's name, after a space.
         description: Optional description.
         customer_id: Google Ads customer ID (digits, dashes optional).
             Defaults to the configured account.

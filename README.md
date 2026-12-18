@@ -124,6 +124,7 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_shopping_product_performance` | Spend, conversions, CPA and ROAS per product across Shopping and Performance Max, plus products that spent without converting |
 | `get_shopping_product_groups` | A Shopping ad group's product groups with their bids, exclusions and last 30 days |
 | `get_experiments` | Experiments with their arms, traffic split, bidding and each arm's results so far |
+| `get_smart_bidding_events` | Seasonality adjustments and data exclusions, current and upcoming |
 | `get_change_history` | What changed before the drop: who changed what and when, through which client (UI, API, scripts, auto-applied recommendations), last 30 days |
 | `get_demographic_targeting` | List demographic criteria (age/gender/parental status/income) on an ad group or campaign |
 | `get_audience_lists` | The account's remarketing and customer lists (size, eligibility, open/closed), custom and combined segments |
@@ -356,6 +357,7 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_asset_group` | Add a further asset group (PAUSED) to an existing Performance Max campaign, with its assets, search themes and, in a retail campaign, a product filter |
 | `draft_pmax_product_exclusions` | Exclude products from a retail PMax asset group by item id, brand or custom label |
 | `draft_shopping_product_groups` | Set a Standard Shopping ad group's product groups: one split by brand, item id, product type or custom label, each group with its own max CPC or excluded |
+| `draft_seasonality_adjustment` / `draft_data_exclusion` | Tell Smart Bidding about a short sale or launch ahead (expected conversion rate change), or to ignore days with broken conversion tracking |
 | `draft_experiment` / `draft_end_experiment` | Test a bidding change (another strategy or target) on part of a Search or Display campaign's traffic, then end the experiment or promote the winner |
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |

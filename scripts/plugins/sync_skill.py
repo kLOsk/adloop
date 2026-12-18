@@ -438,6 +438,7 @@ SUBSECTION_ROUTES: list[tuple[str, str]] = [
     ("### When user wants a Shopping campaign", ADS_PLAYBOOKS),
     ("### When user wants to bid by brand, product type or label in Shopping", ADS_PLAYBOOKS),
     ("### When user wants to test a change", ADS_PLAYBOOKS),
+    ("### When conversion tracking broke, or a sale or launch is coming", ADS_PLAYBOOKS),
     ("### When user wants a Performance Max campaign", ADS_PLAYBOOKS),
     ("### When user wants a Demand Gen campaign", ADS_PLAYBOOKS),
     ("### When user wants to add an ad group", ADS_PLAYBOOKS),

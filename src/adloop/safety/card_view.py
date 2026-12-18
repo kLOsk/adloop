@@ -193,6 +193,18 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "Nach dem Anwenden startet der Test an seinem Starttermin, und die Testvariante bekommt ihren Anteil an "
         "Traffic und Budget der Kampagne. Du kannst ihn jederzeit beenden.",
     ),
+    "create_seasonality_adjustment": (
+        "Smart Bidding bids for the expected conversion rate during the period, then goes back by itself.",
+        "Smart Bidding bietet im Zeitraum für die erwartete Conversion-Rate und kehrt danach von selbst zurück.",
+    ),
+    "create_data_exclusion": (
+        "Smart Bidding ignores the conversion data of this period from now on.",
+        "Smart Bidding ignoriert ab jetzt die Conversion-Daten dieses Zeitraums.",
+    ),
+    "remove_data_exclusion": (
+        "Smart Bidding learns from this period's data again.",
+        "Smart Bidding lernt wieder aus den Daten dieses Zeitraums.",
+    ),
     "end_experiment": (
         "The experiment campaign stops and the base campaign gets all its traffic again. The results stay readable.",
         "Die Testkampagne stoppt, und die Basiskampagne bekommt wieder ihren ganzen Traffic. Die Ergebnisse bleiben "

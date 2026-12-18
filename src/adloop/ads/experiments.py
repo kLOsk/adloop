@@ -245,7 +245,7 @@ def draft_experiment(
     traffic_split: int = 50,
     start_date: str = "",
     end_date: str = "",
-    suffix: str = " [experiment]",
+    suffix: str = "[experiment]",
     description: str = "",
 ) -> dict:
     """Draft a custom experiment that tests a bidding change on part of a campaign's traffic: returns a PREVIEW."""
@@ -261,8 +261,9 @@ def draft_experiment(
     name = " ".join(str(name or "").split())
     if not name:
         errors.append("name is required: the experiment's name, unique in the account")
-    suffix = str(suffix if suffix is not None else "")
-    if not suffix.strip():
+    # Google puts a space between the campaign name and the suffix itself.
+    suffix = " ".join(str(suffix if suffix is not None else "").split())
+    if not suffix:
         errors.append("suffix is required: Google appends it to the experiment campaign's name")
     strategy = str(bidding_strategy or "").strip().upper()
     for label, value in (("target_cpa", target_cpa), ("target_roas", target_roas), ("max_cpc", max_cpc)):
@@ -343,7 +344,8 @@ def draft_experiment(
         "Both share the campaign's daily budget.",
         "The experiment starts " + (f"on {start_date}" if start_date else "as soon as Google has created the "
                                      "experiment campaign (usually within minutes)") + " and runs "
-        + (f"until {end_date}." if end_date else "until it is ended (draft_end_experiment) or the campaign ends."),
+        + (f"until {end_date}." if end_date else "until Google's own end date (about twelve weeks after the "
+           "start; get_experiments shows it) unless it is ended before (draft_end_experiment)."),
     ]
     if strategy in ("MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE") or current["strategy"] in (
             "MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE", "TARGET_CPA", "TARGET_ROAS"):
@@ -379,7 +381,7 @@ def draft_experiment(
             "control": f"{100 - traffic_split}%: {_bidding_text(current)}",
             "treatment": f"{traffic_split}%: {_bidding_text(wanted)}",
             "start_date": start_date or "as soon as it is scheduled",
-            "end_date": end_date or "none (runs until ended)",
+            "end_date": end_date or "Google's default (about twelve weeks)",
             "suffix": suffix,
             **({"description": description.strip()} if str(description or "").strip() else {}),
         },
