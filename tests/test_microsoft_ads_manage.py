@@ -266,7 +266,10 @@ class FakeMicrosoft:
                 for c in body["CampaignCriterions"]:
                     for existing in self.criteria[str(c["CampaignId"])]:
                         if str(existing["Id"]) == str(c["Id"]):
-                            existing["Criterion"].update({k: v for k, v in c["Criterion"].items() if k != "Type"})
+                            # An omitted Criterion or CriterionBid stays as it is.
+                            existing["Criterion"].update({k: v for k, v in (c.get("Criterion") or {}).items() if k != "Type"})
+                            if "CriterionBid" in c:
+                                existing["CriterionBid"] = copy.deepcopy(c["CriterionBid"])
                 return {"PartialErrors": []}
             drop = {int(i) for i in body["CampaignCriterionIds"]}
             self.criteria[str(body["CampaignId"])] = [c for c in self.criteria[str(body["CampaignId"])] if c["Id"] not in drop]
@@ -1866,3 +1869,123 @@ class TestHandlerTable:
             manage.preflight(config, plan)
         with pytest.raises(ValueError, match="Unknown Microsoft operation"):
             manage.apply_plan(config, plan)
+
+
+# ---------------------------------------------------------------------------
+# Bid adjustments
+# ---------------------------------------------------------------------------
+
+
+def _with_schedule_and_devices(api, devices: bool = True):
+    crit = api.criteria[CAMPAIGN]
+    crit[0]["CriterionBid"] = {"Type": "BidMultiplier", "Multiplier": 10.0}
+    crit.append({"Id": 1010, "Type": "BiddableCampaignCriterion", "CampaignId": int(CAMPAIGN),
+                 "Criterion": {"Type": "DayTime", "Day": "Monday", "FromHour": 8, "FromMinute": "Zero",
+                               "ToHour": 17, "ToMinute": "Thirty"},
+                 "CriterionBid": {"Type": "BidMultiplier", "Multiplier": 0.0}})
+    if devices:
+        for i, (name, pct) in enumerate((("Computers", 0.0), ("Smartphones", -20.0), ("Tablets", 0.0))):
+            crit.append({"Id": 1020 + i, "Type": "BiddableCampaignCriterion", "CampaignId": int(CAMPAIGN),
+                         "Criterion": {"Type": "Device", "DeviceName": name},
+                         "CriterionBid": {"Type": "BidMultiplier", "Multiplier": pct}})
+
+
+class TestBidAdjustments:
+    def test_the_read_lists_devices_locations_and_windows(self, api, config):
+        _with_schedule_and_devices(api)
+        result = manage.get_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN)
+        assert result["bidding_strategy"] == "EnhancedCpc"
+        assert [(d["device"], d["adjustment_pct"]) for d in result["devices"]] == [
+            ("Computers", 0.0), ("Smartphones", -20.0), ("Tablets", 0.0)]
+        # The excluded location is no target to adjust.
+        assert result["locations"] == [{"location_id": "190", "name": "Springfield, Illinois", "criterion_id": "1001",
+                                        "adjustment_pct": 10.0}]
+        assert result["schedule"] == [{"schedule_id": "1010", "window": "Mon 08:00–17:30", "adjustment_pct": 0.0}]
+        assert not any("sets each bid itself" in i for i in result["insights"])
+        automated = manage.get_microsoft_bid_adjustments(config, campaign_id="600")
+        assert any("does not say whether MaxConversions uses them" in i for i in automated["insights"])
+        assert any("no device settings yet" in i for i in automated["insights"])
+
+    def test_location_and_window_keep_their_criterion(self, api, config):
+        _with_schedule_and_devices(api)
+        preview = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"location_id": "190", "adjustment_pct": 15}, {"schedule_id": "1010", "adjustment_pct": -30}])
+        assert preview["requires_double_confirm"] is False
+        assert preview["changes"]["adjustments"] == [
+            {"what": "location", "name": "Springfield, Illinois", "current_adjustment": "+10%", "adjustment": "+15%"},
+            {"what": "schedule", "name": "Mon 08:00–17:30", "current_adjustment": "none", "adjustment": "-30%"}]
+        _apply(config, preview)
+        put = _last(api, "CampaignCriterions", "PUT")["body"]
+        assert put["CriterionType"] == "Targets"
+        assert put["CampaignCriterions"] == [
+            {"Type": "BiddableCampaignCriterion", "Id": "1001", "CampaignId": CAMPAIGN,
+             "CriterionBid": {"Type": "BidMultiplier", "Multiplier": 15.0}},
+            {"Type": "BiddableCampaignCriterion", "Id": "1010", "CampaignId": CAMPAIGN,
+             "CriterionBid": {"Type": "BidMultiplier", "Multiplier": -30.0}}]
+        assert not [c for c in api.calls if c["path"] == "CampaignCriterions" and c["method"] in ("POST", "DELETE")]
+        after = manage.get_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN)
+        assert after["locations"][0]["adjustment_pct"] == 15.0 and after["schedule"][0]["adjustment_pct"] == -30.0
+
+    def test_a_campaign_without_device_settings_gets_all_three(self, api, config):
+        _with_schedule_and_devices(api, devices=False)
+        preview = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"device": "mobile", "adjustment_pct": -40}])
+        assert any("set of three" in w for w in preview["warnings"])
+        _apply(config, preview)
+        sent = _last(api, "CampaignCriterions", "POST")["body"]["CampaignCriterions"]
+        assert [(c["Criterion"]["DeviceName"], c["CriterionBid"]["Multiplier"]) for c in sent] == [
+            ("Computers", 0.0), ("Smartphones", -40.0), ("Tablets", 0.0)]
+        # Next time the same device is an update in place.
+        again = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"device": "Smartphones", "adjustment_pct": -50}])
+        _apply(config, again)
+        put = _last(api, "CampaignCriterions", "PUT")["body"]["CampaignCriterions"]
+        assert len(put) == 1 and put[0]["CriterionBid"]["Multiplier"] == -50.0
+
+    def test_switching_a_device_off_is_double_confirmed_and_never_all_three(self, api, config):
+        _with_schedule_and_devices(api)
+        off = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"device": "Tablets", "adjustment_pct": -100}])
+        assert off["requires_double_confirm"] is True
+        assert off["changes"]["adjustments"][0]["adjustment"] == "-100% (no ads)"
+        everything = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"device": d, "adjustment_pct": -100} for d in ("Computers", "Smartphones", "Tablets")])
+        assert "could not serve at all" in _text(everything)
+
+    def test_ranges_caps_and_unknown_targets_are_refused(self, api, config):
+        _with_schedule_and_devices(api)
+        bad = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"location_id": "190", "adjustment_pct": -100},
+            {"device": "Watch", "adjustment_pct": 10},
+            {"schedule_id": "1010", "adjustment_pct": "20"},
+            {"location_id": "190", "device": "Tablets", "adjustment_pct": 10}])
+        text = _text(bad)
+        assert "between -90 and 900" in text and "device must be one of" in text
+        assert "must be a number" in text and "exactly one of" in text
+        # +10% to +250% more than doubles the bid (cap 100%).
+        capped = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"location_id": "190", "adjustment_pct": 250}])
+        assert "exceeds maximum 100%" in _text(capped)
+        excluded = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"location_id": "191", "adjustment_pct": 10}])
+        assert "not one of the campaign's targeted locations" in _text(excluded)
+        same = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"device": "Smartphones", "adjustment_pct": -20}])
+        assert same["status"] == "NO_CHANGE"
+
+    def test_a_change_in_microsoft_after_the_preview_is_refused(self, api, config):
+        _with_schedule_and_devices(api)
+        preview = manage.draft_microsoft_bid_adjustments(config, campaign_id=CAMPAIGN, adjustments=[
+            {"location_id": "190", "adjustment_pct": 20}])
+        api.criteria[CAMPAIGN][0]["CriterionBid"]["Multiplier"] = 40.0  # someone edits it in the UI
+        dry = ads_write.confirm_and_apply(config, plan_id=preview["plan_id"], dry_run=True)
+        assert dry["status"] != "DRY_RUN_SUCCESS" and "changed since the draft" in _text(dry)
+        assert not [c for c in api.calls if c["path"] == "CampaignCriterions" and c["method"] == "PUT"]
+
+    def test_automated_bidding_gets_a_note_not_a_refusal(self, api, config):
+        api.criteria["600"] = [{"Id": 1100, "Type": "BiddableCampaignCriterion", "CampaignId": 600,
+                                "Criterion": {"Type": "Location", "LocationId": 190, "DisplayName": "Springfield, Illinois"}}]
+        preview = manage.draft_microsoft_bid_adjustments(config, campaign_id="600", adjustments=[
+            {"location_id": "190", "adjustment_pct": 10}])
+        assert "plan_id" in preview
+        assert any("does not say whether MaxConversions uses them" in w for w in preview["warnings"])

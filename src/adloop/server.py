@@ -9902,6 +9902,61 @@ def update_microsoft_campaign_targeting(
                  excluded_location_ids=excluded_location_ids, location_intent=location_intent, ad_schedule=ad_schedule)
 
 
+@_tool(title="Microsoft Advertising bid adjustments", annotations=_READONLY, tags={"microsoft_ads"})
+@_safe
+def get_microsoft_bid_adjustments(ad_account_id: str = "", campaign_id: str = "") -> dict:
+    """A Microsoft Advertising campaign's bid adjustments for devices, targeted locations and ad schedule windows.
+
+    Each entry carries adjustment_pct (20 is +20%, -30 is -30%, 0 is none,
+    -100 on a device means no ads there) and the id draft_microsoft_bid_adjustments
+    takes (device name, location_id, schedule_id). insights say when the
+    campaign has no device settings yet and when its bid strategy sets bids
+    itself, where Microsoft's documentation does not say whether the
+    adjustments are used.
+
+    Reads the campaign's target criteria through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/bidmultiplier
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        campaign_id: Campaign id.
+    """
+    from adloop.microsoft_ads.manage import get_microsoft_bid_adjustments as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id)
+
+
+@_tool(title="Draft Microsoft Advertising bid adjustments", annotations=_WRITE, tags={"microsoft_ads"})
+@_safe
+def draft_microsoft_bid_adjustments(ad_account_id: str = "", campaign_id: str = "", adjustments: _DictListOpt = None) -> dict:
+    """Draft bid adjustments for a Microsoft Advertising campaign's devices, locations or ad schedule windows (preview only).
+
+    An adjustment raises or lowers bids for one device, one targeted location
+    or one schedule window: device -100 to 900 percent, location and schedule
+    -90 to 900. A device at -100 gets no ads at all, which needs a double
+    confirmation; setting all three devices to -100 is refused. A raise above
+    safety.max_bid_increase_pct in one step is refused. Microsoft adds device
+    settings only as a set of three, so a campaign without them gets all three
+    (0 for the ones not named). The returned plan_id is applied with
+    confirm_and_apply, which refuses if the adjustments changed after the preview.
+
+    Changes the campaign's target criteria through the Microsoft Advertising API:
+    https://learn.microsoft.com/advertising/campaign-management-service/bidmultiplier
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        campaign_id: Campaign id.
+        adjustments: List of objects, each naming one target and its adjustment_pct:
+            {"device": "Smartphones", "adjustment_pct": -20} (Computers, Smartphones, Tablets),
+            {"location_id": "190", "adjustment_pct": 15} (a location the campaign targets) or
+            {"schedule_id": "...", "adjustment_pct": 20} (a window from get_microsoft_bid_adjustments).
+            0 removes an adjustment.
+    """
+    from adloop.microsoft_ads.manage import draft_microsoft_bid_adjustments as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, adjustments=adjustments)
+
+
 @_tool(title="Draft a Microsoft Advertising campaign", annotations=_WRITE, tags={"microsoft_ads"})
 @_safe
 def draft_microsoft_campaign(

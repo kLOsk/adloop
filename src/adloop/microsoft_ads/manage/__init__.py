@@ -1,6 +1,6 @@
 """Microsoft Advertising management: campaigns, targeting, ad groups, keywords,
-negatives, responsive search ads, ad extensions (image extensions included)
-and removals.
+negatives, responsive search ads, ad extensions (image extensions included),
+bid adjustments and removals.
 
 Every function here drafts a :class:`ChangePlan` (platform ``microsoft``,
 operation ``microsoft_*``) and returns its preview; nothing changes until
@@ -28,8 +28,8 @@ add is POST, update PUT, delete DELETE on the collection path; polymorphic
 objects carry a ``Type`` discriminator; on update an omitted field stays as
 it is and a list that is sent replaces the old one.
 
-The code is split by area (campaigns, targeting, ad_groups, negatives, ads,
-extensions, removal). Each area module drafts its plans and registers its
+The code is split by area (campaigns, targeting, bids, ad_groups, negatives,
+ads, extensions, removal). Each area module drafts its plans and registers its
 operations in ``HANDLERS``: operation -> (dry-run check, apply). The
 package merges them into one table, so :func:`preflight` and
 :func:`apply_plan` look an operation up instead of walking a chain of
@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 from adloop.microsoft_ads.manage import (
     ad_groups,
     ads,
+    bids,
     campaigns,
     extensions,
     negatives,
@@ -69,6 +70,10 @@ from adloop.microsoft_ads.manage.ad_groups import (
 from adloop.microsoft_ads.manage.ads import (
     draft_microsoft_responsive_search_ad,
     update_microsoft_responsive_search_ad,
+)
+from adloop.microsoft_ads.manage.bids import (
+    draft_microsoft_bid_adjustments,
+    get_microsoft_bid_adjustments,
 )
 from adloop.microsoft_ads.manage.campaigns import (
     draft_microsoft_campaign,
@@ -112,6 +117,7 @@ HANDLERS: dict[str, Handler] = {
     **ads.HANDLERS,
     **extensions.HANDLERS,
     **removal.HANDLERS,
+    **bids.HANDLERS,
 }
 OPERATIONS = frozenset(HANDLERS)
 
@@ -157,6 +163,7 @@ __all__ = [
     "bidding_scheme",
     "detach_microsoft_negative_keyword_list",
     "draft_microsoft_ad_group",
+    "draft_microsoft_bid_adjustments",
     "draft_microsoft_call_extension",
     "draft_microsoft_callouts",
     "draft_microsoft_campaign",
@@ -166,6 +173,7 @@ __all__ = [
     "draft_microsoft_sitelinks",
     "draft_microsoft_structured_snippet",
     "get_microsoft_ad_extensions",
+    "get_microsoft_bid_adjustments",
     "get_microsoft_negative_keywords",
     "preflight",
     "propose_microsoft_negative_keyword_list",
