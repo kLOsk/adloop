@@ -321,8 +321,8 @@ def draft_microsoft_bid_adjustments(
                     for d in DEVICES]
             untouched = [d for d in DEVICES if not any(r["what"] == "device" and r["name"] == d for r in rows)]
             if untouched:
-                warnings.append(f"Microsoft sets device adjustments as a set of three: {', '.join(untouched)} "
-                                "get(s) a device setting without an adjustment (0%).")
+                warnings.append(f"Microsoft sets device adjustments as a set of three, so "
+                                f"{' and '.join(untouched)} also get a device setting, without an adjustment (0%).")
         else:
             for d in DEVICES:
                 if device_after[d] != state["devices"][d]["adjustment_pct"]:
