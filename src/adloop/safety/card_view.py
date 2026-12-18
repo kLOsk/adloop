@@ -182,6 +182,28 @@ _EFFECTS: dict[str, tuple[str, str]] = {
     "create_shopping_campaign": _CREATED_PAUSED,
     "create_pmax_campaign": _CREATED_PAUSED,
     "create_demand_gen_campaign": _CREATED_PAUSED,
+    "create_asset_group": (
+        "The asset group is created paused. It serves once you enable it and Google has approved its assets.",
+        "Die Asset-Gruppe wird pausiert angelegt. Sie wird ausgespielt, sobald du sie aktivierst und Google ihre "
+        "Assets freigegeben hat.",
+    ),
+    "create_experiment": (
+        "Once applied, the experiment starts on its start date and the treatment gets its share of the "
+        "campaign's traffic and budget. You can end it at any time.",
+        "Nach dem Anwenden startet der Test an seinem Starttermin, und die Testvariante bekommt ihren Anteil an "
+        "Traffic und Budget der Kampagne. Du kannst ihn jederzeit beenden.",
+    ),
+    "end_experiment": (
+        "The experiment campaign stops and the base campaign gets all its traffic again. The results stay readable.",
+        "Die Testkampagne stoppt, und die Basiskampagne bekommt wieder ihren ganzen Traffic. Die Ergebnisse bleiben "
+        "lesbar.",
+    ),
+    "promote_experiment": (
+        "The base campaign takes over the treatment's changes for all its traffic. Going back means changing it "
+        "again by hand.",
+        "Die Basiskampagne übernimmt die Änderungen der Testvariante für ihren ganzen Traffic. Zurück geht es nur, "
+        "indem du sie wieder von Hand änderst.",
+    ),
     "create_demand_gen_ad": (
         "The ad is created paused, and Google reviews it. It serves once you enable it and it is approved.",
         "Die Anzeige wird pausiert angelegt und von Google geprüft. Sie wird ausgespielt, sobald du sie aktivierst "

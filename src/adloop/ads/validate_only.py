@@ -12,7 +12,8 @@ apply code with placeholder resource names. A later call that references one
 validated meaningfully; it is skipped and counted instead of sent.
 
 The wrapper fails closed: only path helpers, reads, ``mutate*`` and
-``upload*`` calls (both sent validate-only) reach the real service. Any other
+``upload*`` calls and the experiment actions (all sent validate-only) reach
+the real service. Any other
 method raises, so a write path added later cannot slip past a dry run and
 change an account for real.
 """
@@ -25,6 +26,8 @@ PLACEHOLDER = "adloop-validate-only"
 
 # Methods that never change an account and may run for real in a dry run.
 _READ_METHODS = frozenset({"search", "search_stream"})
+# Actions that are not mutates but whose requests carry ``validate_only`` too.
+_VALIDATING_ACTIONS = frozenset({"end_experiment", "promote_experiment", "schedule_experiment"})
 
 
 class ValidateOnlyFailure(Exception):
@@ -78,6 +81,8 @@ class _ValidateOnlyService:
     def __getattr__(self, attr: str) -> object:
         if attr in _READ_METHODS or attr.endswith("_path") or attr.startswith("parse_"):
             return getattr(self._service, attr)
+        if attr in _VALIDATING_ACTIONS:
+            return self._action(attr, getattr(self._service, attr))
         if not (attr.startswith("mutate") or attr.startswith("upload")):
             raise ValidateOnlyFailure(
                 f"{self._name}.{attr} has no validate-only mode, so a dry run "
@@ -116,6 +121,26 @@ class _ValidateOnlyService:
                     )
 
             return _placeholder_response(request.customer_id, len(operations), attr == "mutate")
+
+        return validate
+
+    def _action(self, attr: str, target: object) -> object:
+        """An action with a ``validate_only`` field (ending an experiment, ...).
+
+        Sent validate-only like a mutate; answers with an empty stand-in for
+        the long-running operation the real call returns.
+        """
+
+        def validate(request: object = None, **kwargs: object) -> object:
+            if request is None:
+                request = self._build_request(attr, kwargs)
+            request.validate_only = True
+            if PLACEHOLDER in str(request):
+                self._owner.skipped_calls += 1
+            else:
+                target(request=request)
+                self._owner.validated_calls += 1
+            return SimpleNamespace(operation=None)
 
         return validate
 

@@ -122,6 +122,8 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_detailed_asset_performance` | Top-performing asset combinations — which headline+description+image combos Google selects most |
 | `get_audience_performance` | Audience segment performance — remarketing, in-market, affinity, demographics |
 | `get_shopping_product_performance` | Spend, conversions, CPA and ROAS per product across Shopping and Performance Max, plus products that spent without converting |
+| `get_shopping_product_groups` | A Shopping ad group's product groups with their bids, exclusions and last 30 days |
+| `get_experiments` | Experiments with their arms, traffic split, bidding and each arm's results so far |
 | `get_change_history` | What changed before the drop: who changed what and when, through which client (UI, API, scripts, auto-applied recommendations), last 30 days |
 | `get_demographic_targeting` | List demographic criteria (age/gender/parental status/income) on an ad group or campaign |
 | `get_audience_lists` | The account's remarketing and customer lists (size, eligibility, open/closed), custom and combined segments |
@@ -137,7 +139,7 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_custom_conversion_goals` | Custom conversion goals with their actions, plus one campaign's goal config |
 | `run_gaql` | Arbitrary GAQL queries for anything else |
 | `get_keyword_bids` | Keywords of an ad group or campaign with their own and effective max CPC bids |
-| `get_bid_adjustments` | A campaign's device, location and ad schedule bid adjustments, and whether its bidding strategy uses them |
+| `get_bid_adjustments` | A campaign's device, location and ad schedule bid adjustments, or an ad group's device and demographic ones, and whether its bidding strategy uses them |
 | `get_shared_budgets` | Shared budgets and the campaigns on each |
 | `get_bid_strategies` | Portfolio bid strategies with their targets and campaigns |
 | `get_labels` | Labels and what they are on (campaigns, ad groups, ads, keywords) |
@@ -351,12 +353,15 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_pmax_campaign` | Create a Performance Max campaign: budget, campaign (PAUSED), one asset group with texts and library images, atomically; final URL expansion and text customization off by default; can run on a Merchant Center feed alone |
 | `draft_asset_group_assets` | Add and remove Performance Max assets (text, images incl. uploads, YouTube videos) in one change, so replacing an asset never drops a group below Google's minimums |
 | `draft_asset_group_signals` | Add search themes or set the audience signal of a PMax asset group |
+| `draft_asset_group` | Add a further asset group (PAUSED) to an existing Performance Max campaign, with its assets, search themes and, in a retail campaign, a product filter |
 | `draft_pmax_product_exclusions` | Exclude products from a retail PMax asset group by item id, brand or custom label |
+| `draft_shopping_product_groups` | Set a Standard Shopping ad group's product groups: one split by brand, item id, product type or custom label, each group with its own max CPC or excluded |
+| `draft_experiment` / `draft_end_experiment` | Test a bidding change (another strategy or target) on part of a Search or Display campaign's traffic, then end the experiment or promote the winner |
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
 | `update_keyword_bids` | Set max CPC bids on keywords (MANUAL_CPC campaigns); raises capped by `max_bid_increase_pct`, bids re-read before applying |
-| `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window; refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
+| `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window, or on an ad group by device and demographics (age, gender, parental status, income); refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
 | `draft_shared_budget` | Create, change or remove a shared budget, optionally moving campaigns onto it |
 | `draft_shared_budget_assignment` | Move campaigns onto a shared budget, or back to budgets of their own |
 | `draft_bid_strategy` | Create, change or remove a portfolio bid strategy (Maximize conversions, Maximize conversion value, Maximize clicks) |

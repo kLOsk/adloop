@@ -83,6 +83,105 @@ def _texts(values: list | None) -> list[str]:
     return [" ".join(str(v).split()) for v in (values or []) if str(v or "").strip()]
 
 
+def creative_errors(
+    texts: dict[str, list[str]],
+    business_name: str,
+    images: dict[str, list[str]],
+    videos: list[str],
+    *,
+    brand: bool = True,
+) -> list[str]:
+    """What is wrong with the texts, image ids and videos of one asset group.
+
+    ``brand`` False leaves out the business name and the logos: a campaign
+    with brand guidelines keeps those on the campaign, not the asset group.
+    """
+    from adloop.ads.write import _counted_length
+
+    errors: list[str] = []
+    for name, (_, minimum, maximum, cap) in _TEXTS.items():
+        values = texts[name]
+        label = name.replace("_", " ")
+        if not minimum <= len(values) <= maximum:
+            errors.append(f"{label}: {minimum} to {maximum} required, got {len(values)}")
+        if len({v.lower() for v in values}) != len(values):
+            errors.append(f"{label} must be unique")
+        for value in values:
+            if _counted_length(value) > cap:
+                errors.append(f"{label[:-1]} '{value}' has {_counted_length(value)} characters (max {cap})")
+    if texts["descriptions"] and not any(
+        _counted_length(d) <= _SHORT_DESCRIPTION for d in texts["descriptions"]
+    ):
+        errors.append(
+            f"One description must have {_SHORT_DESCRIPTION} characters or fewer: Google needs "
+            "a short one for small placements"
+        )
+    if brand:
+        if not business_name:
+            errors.append("business_name is required")
+        elif _counted_length(business_name) > _MAX_BUSINESS_NAME:
+            errors.append(
+                f"business_name has {_counted_length(business_name)} characters (max {_MAX_BUSINESS_NAME})"
+            )
+    for name, (field_type, minimum, maximum, _, _, _, ratio) in _IMAGES.items():
+        if not brand and field_type in _BRAND_FIELDS:
+            continue
+        ids = images.get(name) or []
+        if not minimum <= len(ids) <= maximum:
+            errors.append(
+                f"{name}: {minimum} to {maximum} {ratio} image(s) required, got {len(ids)}"
+            )
+    if brand and len(images.get("logo_asset_ids") or []) + len(images.get("landscape_logo_asset_ids") or []) > _MAX_LOGOS_TOTAL:
+        errors.append(f"At most {_MAX_LOGOS_TOTAL} logos in total (square and landscape)")
+    all_images = [i for ids in images.values() for i in ids]
+    bad = [i for i in all_images if not i.isdigit()]
+    if bad:
+        errors.append(
+            f"image and logo ids must be numeric asset ids (from draft_library_image_assets), got {bad}"
+        )
+    if len(set(all_images)) != len(all_images):
+        errors.append("An image asset may be used in one slot only")
+    if len(videos) > 5:
+        errors.append(f"youtube_video_ids: at most 5, got {len(videos)}")
+    return errors
+
+
+def library_image_rows(
+    config: AdLoopConfig, customer_id: str, images: dict[str, list[str]], errors: list[str]
+) -> dict[str, list[dict]]:
+    """Check each image id against the asset library (slot ratio, minimum size).
+
+    Appends to ``errors``; returns ``{slot: [{"asset_id", "size"}]}`` for the preview.
+    """
+    from adloop.ads.demand_gen import _library_images
+
+    wanted = [i for ids in images.values() for i in ids]
+    library = _library_images(config, customer_id, wanted) if wanted else {}
+    image_rows: dict[str, list[dict]] = {}
+    for name, (_, _, _, target, min_w, min_h, ratio) in _IMAGES.items():
+        rows = []
+        for asset_id in images.get(name) or []:
+            image = library.get(asset_id)
+            if image is None:
+                errors.append(
+                    f"{name}: image asset {asset_id} is not in this account's asset library "
+                    "(draft_library_image_assets uploads images)"
+                )
+                continue
+            width, height = image["width"], image["height"]
+            actual = width / height if height else 0
+            if abs(actual - target) / target > _RATIO_TOLERANCE:
+                errors.append(f"{name}: asset {asset_id} is {width}x{height}, not {ratio}")
+            elif width < min_w or height < min_h:
+                errors.append(
+                    f"{name}: asset {asset_id} is {width}x{height}, smaller than the minimum {min_w}x{min_h}"
+                )
+            rows.append({"asset_id": asset_id, "size": f"{width}x{height}"})
+        if rows:
+            image_rows[name] = rows
+    return image_rows
+
+
 def draft_pmax_campaign(
     config: AdLoopConfig,
     *,
@@ -116,8 +215,7 @@ def draft_pmax_campaign(
 ) -> dict:
     """Draft a Performance Max campaign with one asset group (created PAUSED): returns a PREVIEW."""
     from adloop.ads.assets import _show_date_errors
-    from adloop.ads.demand_gen import _library_images
-    from adloop.ads.write import _counted_length, _validate_urls
+    from adloop.ads.write import _validate_urls
     from adloop.safety.guards import (
         SafetyViolation,
         blocked_operation_error,
@@ -197,47 +295,7 @@ def draft_pmax_campaign(
     if not feed_only:
         if not final_url:
             errors.append("final_url is required: the page the ads lead to")
-        for name, (_, minimum, maximum, cap) in _TEXTS.items():
-            values = texts[name]
-            label = name.replace("_", " ")
-            if not minimum <= len(values) <= maximum:
-                errors.append(f"{label}: {minimum} to {maximum} required, got {len(values)}")
-            if len({v.lower() for v in values}) != len(values):
-                errors.append(f"{label} must be unique")
-            for value in values:
-                if _counted_length(value) > cap:
-                    errors.append(f"{label[:-1]} '{value}' has {_counted_length(value)} characters (max {cap})")
-        if texts["descriptions"] and not any(
-            _counted_length(d) <= _SHORT_DESCRIPTION for d in texts["descriptions"]
-        ):
-            errors.append(
-                f"One description must have {_SHORT_DESCRIPTION} characters or fewer: Google needs "
-                "a short one for small placements"
-            )
-        if not business_name:
-            errors.append("business_name is required")
-        elif _counted_length(business_name) > _MAX_BUSINESS_NAME:
-            errors.append(
-                f"business_name has {_counted_length(business_name)} characters (max {_MAX_BUSINESS_NAME})"
-            )
-        for name, (_, minimum, maximum, _, _, _, ratio) in _IMAGES.items():
-            ids = images[name]
-            if not minimum <= len(ids) <= maximum:
-                errors.append(
-                    f"{name}: {minimum} to {maximum} {ratio} image(s) required, got {len(ids)}"
-                )
-        if len(images["logo_asset_ids"]) + len(images["landscape_logo_asset_ids"]) > _MAX_LOGOS_TOTAL:
-            errors.append(f"At most {_MAX_LOGOS_TOTAL} logos in total (square and landscape)")
-        all_images = [i for ids in images.values() for i in ids]
-        bad = [i for i in all_images if not i.isdigit()]
-        if bad:
-            errors.append(
-                f"image and logo ids must be numeric asset ids (from draft_library_image_assets), got {bad}"
-            )
-        if len(set(all_images)) != len(all_images):
-            errors.append("An image asset may be used in one slot only")
-        if len(videos) > 5:
-            errors.append(f"youtube_video_ids: at most 5, got {len(videos)}")
+        errors.extend(creative_errors(texts, business_name, images, videos))
     elif final_url_expansion or text_customization:
         errors.append(
             "final_url_expansion and text_customization need assets and a final_url; a campaign "
@@ -282,28 +340,7 @@ def draft_pmax_campaign(
             return {"error": "Validation failed", "details": [f"final_url: {url_errors[final_url]}"]}
         warnings.extend(f"final_url: {message}" for message in url_warnings.values())
 
-        library = _library_images(config, customer_id, [i for ids in images.values() for i in ids])
-        for name, (_, _, _, target, min_w, min_h, ratio) in _IMAGES.items():
-            rows = []
-            for asset_id in images[name]:
-                image = library.get(asset_id)
-                if image is None:
-                    errors.append(
-                        f"{name}: image asset {asset_id} is not in this account's asset library "
-                        "(draft_library_image_assets uploads images)"
-                    )
-                    continue
-                width, height = image["width"], image["height"]
-                actual = width / height if height else 0
-                if abs(actual - target) / target > _RATIO_TOLERANCE:
-                    errors.append(f"{name}: asset {asset_id} is {width}x{height}, not {ratio}")
-                elif width < min_w or height < min_h:
-                    errors.append(
-                        f"{name}: asset {asset_id} is {width}x{height}, smaller than the minimum {min_w}x{min_h}"
-                    )
-                rows.append({"asset_id": asset_id, "size": f"{width}x{height}"})
-            if rows:
-                image_rows[name] = rows
+        image_rows = library_image_rows(config, customer_id, images, errors)
         if errors:
             return {"error": "Validation failed", "details": errors}
 

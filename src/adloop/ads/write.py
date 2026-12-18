@@ -5242,6 +5242,13 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     from adloop.ads.pmax import apply_asset_group_signals as _apply_asset_group_signals
     from adloop.ads.pmax import apply_pmax_product_filter as _apply_pmax_product_filter
     from adloop.ads.ad_group_bids import apply_ad_group_bid_adjustments
+    from adloop.ads.experiments import (
+        apply_create_experiment,
+        apply_end_experiment,
+        apply_promote_experiment,
+    )
+    from adloop.ads.pmax_asset_group import apply_create_asset_group
+    from adloop.ads.shopping_groups import apply_shopping_product_groups
     from adloop.ads.bids import apply_bid_adjustments, apply_keyword_bids
     from adloop.ads.labels import (
         apply_attach_labels,
@@ -5280,6 +5287,11 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "update_keyword_bids": apply_keyword_bids,
         "update_bid_adjustments": apply_bid_adjustments,
         "update_ad_group_bid_adjustments": apply_ad_group_bid_adjustments,
+        "create_asset_group": apply_create_asset_group,
+        "update_shopping_product_groups": apply_shopping_product_groups,
+        "create_experiment": apply_create_experiment,
+        "end_experiment": apply_end_experiment,
+        "promote_experiment": apply_promote_experiment,
         "create_label": apply_create_label,
         "update_label": apply_update_label,
         "remove_label": apply_remove_label,

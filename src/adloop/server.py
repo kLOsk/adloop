@@ -4979,6 +4979,294 @@ def draft_pmax_product_exclusions(
     )
 
 
+@_tool(title="Draft a Performance Max asset group", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_asset_group(
+    campaign_id: str,
+    asset_group_name: str,
+    final_url: str = "",
+    headlines: _StrListOpt = None,
+    long_headlines: _StrListOpt = None,
+    descriptions: _StrListOpt = None,
+    marketing_image_asset_ids: _StrListOpt = None,
+    square_image_asset_ids: _StrListOpt = None,
+    portrait_image_asset_ids: _StrListOpt = None,
+    youtube_video_ids: _StrListOpt = None,
+    business_name: str = "",
+    logo_asset_ids: _StrListOpt = None,
+    landscape_logo_asset_ids: _StrListOpt = None,
+    search_themes: _StrListOpt = None,
+    product_filter_dimension: str = "",
+    product_filter_values: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft a further asset group in an existing Performance Max campaign — returns a PREVIEW.
+
+    Creates the asset group PAUSED with its texts, library images, videos,
+    search themes and, in a campaign with a Merchant Center feed, its product
+    filter, in one request (Google refuses an asset group without its
+    minimum assets). Use a second asset group for another product line,
+    audience or landing page in the same campaign. A campaign with brand
+    guidelines (all newer ones) keeps the business name and logos on the
+    campaign: leave them out then; an older campaign without them needs both
+    here. In a retail campaign the asset group may have no assets at all
+    (Google builds the ads from the feed). Nothing changes until
+    confirm_and_apply applies the plan_id; a dry run has Google validate it.
+
+    Args:
+        campaign_id: Numeric id of the Performance Max campaign (from
+            get_pmax_performance).
+        asset_group_name: Name of the new asset group, unique in the campaign.
+        final_url: Landing page, checked for reachability. Required unless
+            the asset group runs on the feed alone.
+        headlines: 3 to 15 headlines, up to 30 characters each.
+        long_headlines: 1 to 5 long headlines, up to 90 characters each.
+        descriptions: 2 to 5 descriptions, up to 90 characters; one must
+            have 60 characters or fewer.
+        marketing_image_asset_ids: 1 to 20 landscape images (1.91:1) from
+            the asset library (draft_library_image_assets uploads them).
+        square_image_asset_ids: 1 to 20 square images (1:1).
+        portrait_image_asset_ids: Optional portrait images (4:5).
+        youtube_video_ids: Optional YouTube video IDs, up to 5.
+        business_name: Only for campaigns without brand guidelines: up to
+            25 characters.
+        logo_asset_ids: Only for campaigns without brand guidelines: 1 to 5
+            square logos.
+        landscape_logo_asset_ids: Only for campaigns without brand
+            guidelines: optional 4:1 logos.
+        search_themes: Optional search themes (up to 50, 80 characters each).
+        product_filter_dimension: Retail campaigns only: "item_id", "brand"
+            or "custom_label_0" to "custom_label_4" to advertise only some
+            products. Empty advertises all products.
+        product_filter_values: The values of that dimension whose products
+            this asset group advertises, exactly as in the feed.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.pmax_asset_group import draft_asset_group as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+        asset_group_name=asset_group_name,
+        final_url=final_url,
+        headlines=headlines,
+        long_headlines=long_headlines,
+        descriptions=descriptions,
+        business_name=business_name,
+        marketing_image_asset_ids=marketing_image_asset_ids,
+        square_image_asset_ids=square_image_asset_ids,
+        portrait_image_asset_ids=portrait_image_asset_ids,
+        logo_asset_ids=logo_asset_ids,
+        landscape_logo_asset_ids=landscape_logo_asset_ids,
+        youtube_video_ids=youtube_video_ids,
+        search_themes=search_themes,
+        product_filter_dimension=product_filter_dimension,
+        product_filter_values=product_filter_values,
+    )
+
+
+@_tool(title="Shopping product groups", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_shopping_product_groups(ad_group_id: str = "", campaign_id: str = "", customer_id: str = "") -> dict:
+    """The product groups of a Standard Shopping ad group, or of every ad group of a Shopping campaign.
+
+    Each group with its value, max CPC or exclusion, and its last 30 days
+    (impressions, clicks, cost, conversions, conversion value), plus the
+    "everything else" group. Trees split on one level by item id, brand,
+    product type or a custom label are marked editable for
+    draft_shopping_product_groups; deeper trees are listed node by node.
+
+    Args:
+        ad_group_id: Numeric id of a Shopping product ad group.
+        campaign_id: Numeric id of a Standard Shopping campaign, instead of
+            ad_group_id.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shopping_groups import get_shopping_product_groups as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        ad_group_id=ad_group_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft Shopping product groups", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_shopping_product_groups(
+    ad_group_id: str,
+    dimension: str = "",
+    groups: _DictListOpt = None,
+    everything_else_bid: float | None = None,
+    everything_else_excluded: bool = False,
+    customer_id: str = "",
+) -> dict:
+    """Draft the product groups of a Standard Shopping ad group — returns a PREVIEW.
+
+    Pass the complete split: one dimension, each value with its own max CPC
+    or excluded, and what happens to everything else. Values left out go
+    back into "everything else". When the dimension stays, only the groups
+    that differ change (bids in place, so their history stays); another
+    dimension rebuilds the tree in one request. Bid raises are capped by
+    max_bid_increase_pct against the bid those products get now; under
+    Maximize clicks or Target ROAS Google sets the bids, so only exclusions
+    can change there. Performance Max products are filtered per asset group
+    instead (draft_pmax_product_exclusions). Nothing changes until
+    confirm_and_apply applies the plan_id; a dry run has Google validate it.
+
+    Args:
+        ad_group_id: Numeric id of a Shopping product ad group (from
+            get_shopping_product_groups).
+        dimension: "brand", "item_id", "product_type" (level 1) or
+            "custom_label_0" to "custom_label_4". Empty: one group for all
+            products.
+        groups: Objects {"value": "Acme", "bid": 0.8} or {"value": "Acme",
+            "excluded": true}. A group without a bid keeps the bid its
+            products get now. Values exactly as in the feed.
+        everything_else_bid: Max CPC for every product not listed. Empty
+            keeps the current one.
+        everything_else_excluded: True advertises only the listed groups.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.shopping_groups import draft_shopping_product_groups as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        ad_group_id=ad_group_id,
+        dimension=dimension,
+        groups=groups,
+        everything_else_bid=everything_else_bid,
+        everything_else_excluded=everything_else_excluded,
+    )
+
+
+@_tool(title="Experiments", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_experiments(campaign_id: str = "", customer_id: str = "") -> dict:
+    """The account's Google Ads experiments: status, dates, arms and results so far.
+
+    Each experiment with its control and treatment arm (traffic split,
+    campaign, bidding), and once it has run, each arm's clicks, cost,
+    conversions, CTR, CPC, CPA, conversion rate and ROAS over the run, plus
+    the treatment's change against the control. Statuses: SETUP (being
+    set up, not serving), INITIATED (being scheduled), ENABLED (scheduled or
+    running), HALTED (ended), PROMOTED, GRADUATED.
+
+    Args:
+        campaign_id: Optional: only experiments of this base campaign.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.experiments import get_experiments as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+    )
+
+
+@_tool(title="Draft an experiment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_experiment(
+    campaign_id: str,
+    name: str,
+    bidding_strategy: str = "",
+    target_cpa: float = 0,
+    target_roas: float = 0,
+    max_cpc: float = 0,
+    traffic_split: int = 50,
+    start_date: str = "",
+    end_date: str = "",
+    suffix: str = " [experiment]",
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft a custom experiment that tests a bidding change on part of a campaign's traffic — returns a PREVIEW.
+
+    The control arm keeps the Search or Display campaign as it is; the
+    treatment arm is a copy with another bidding strategy or target, and
+    gets traffic_split percent of the traffic and budget. Applying creates
+    the experiment and its arms, changes the treatment's bidding and
+    schedules it; when a step fails the experiment is removed again. Judge
+    the result with get_experiments after two to four weeks, then end it or
+    promote the treatment with draft_end_experiment. Nothing changes until
+    confirm_and_apply applies the plan_id.
+
+    Args:
+        campaign_id: Numeric id of the Search or Display campaign to test on.
+        name: Experiment name, unique in the account.
+        bidding_strategy: The treatment's strategy: MAXIMIZE_CONVERSIONS,
+            TARGET_CPA, MAXIMIZE_CONVERSION_VALUE, TARGET_ROAS, TARGET_SPEND
+            (Maximize clicks) or MANUAL_CPC. Empty with a target tests that
+            target on the matching strategy.
+        target_cpa: Target CPA in the account currency (Maximize conversions).
+        target_roas: Target ROAS as a factor, 3.5 = 350% (Maximize conversion
+            value).
+        max_cpc: CPC ceiling for TARGET_SPEND.
+        traffic_split: The treatment's share of traffic in percent, 1 to 99
+            (default 50, which gives a clear result fastest).
+        start_date: Optional first day, YYYY-MM-DD; default as soon as it
+            is scheduled.
+        end_date: Optional last day, YYYY-MM-DD; default runs until ended.
+        suffix: Appended to the experiment campaign's name.
+        description: Optional description.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.experiments import draft_experiment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+        name=name,
+        bidding_strategy=bidding_strategy,
+        target_cpa=target_cpa,
+        target_roas=target_roas,
+        max_cpc=max_cpc,
+        traffic_split=traffic_split,
+        start_date=start_date,
+        end_date=end_date,
+        suffix=suffix,
+        description=description,
+    )
+
+
+@_tool(title="Draft ending an experiment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_end_experiment(experiment_id: str, action: str = "end", customer_id: str = "") -> dict:
+    """Draft ending a running experiment, or promoting its treatment — returns a PREVIEW.
+
+    "end" stops the experiment campaign; the base campaign gets all its
+    traffic again with its own settings. "promote" copies the treatment's
+    changes onto the base campaign for all its traffic and ends the
+    experiment (double confirmation: going back means changing the campaign
+    by hand). Nothing changes until confirm_and_apply applies the plan_id;
+    a dry run has Google validate it.
+
+    Args:
+        experiment_id: Numeric experiment id (from get_experiments).
+        action: "end" (default) or "promote".
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.experiments import draft_end_experiment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        experiment_id=experiment_id,
+        action=action,
+    )
+
+
 @_tool(title="Draft Performance Max asset changes", annotations=_WRITE, tags={"ads"})
 @_safe
 def draft_asset_group_assets(
