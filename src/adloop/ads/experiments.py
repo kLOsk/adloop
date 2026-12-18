@@ -469,9 +469,14 @@ def apply_create_experiment(client: object, cid: str, changes: dict) -> dict:
             if control:
                 arm.campaigns.append(f"customers/{cid}/campaigns/{changes['campaign_id']}")
             arm_ops.append(arm_op)
-        arm_response = arms.mutate_experiment_arms(
-            customer_id=cid, operations=arm_ops,
-            response_content_type=client.enums.ResponseContentTypeEnum.MUTABLE_RESOURCE)
+        # The response must carry the arms themselves: the treatment's draft
+        # campaign only comes back that way. The client's flattened call has
+        # no response_content_type argument, so the request goes as an object.
+        request = client.get_type("MutateExperimentArmsRequest")
+        request.customer_id = cid
+        request.operations.extend(arm_ops)
+        request.response_content_type = client.enums.ResponseContentTypeEnum.MUTABLE_RESOURCE
+        arm_response = arms.mutate_experiment_arms(request=request)
     except Exception as exc:  # noqa: BLE001
         undo("Creating the experiment arms", exc)
     if validating:

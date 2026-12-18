@@ -217,7 +217,8 @@ class _Arms:
     def __init__(self):
         self.requests = []
 
-    def mutate_experiment_arms(self, request=None, customer_id=None, operations=None, response_content_type=None):
+    # Same keyword arguments as Google's client: a call it would refuse fails here too.
+    def mutate_experiment_arms(self, request=None, *, customer_id=None, operations=None):
         if request is None:
             request = SimpleNamespace(customer_id=customer_id, operations=list(operations), validate_only=False)
         self.requests.append(request)
@@ -260,6 +261,7 @@ class TestApplyCreate:
         assert (control.control, control.traffic_split, list(control.campaigns)) == (
             True, 70, [f"customers/{CID}/campaigns/10"])
         assert (treatment.control, treatment.traffic_split, list(treatment.campaigns)) == (False, 30, [])
+        assert services["ExperimentArmService"].requests[0].response_content_type.name == "MUTABLE_RESOURCE"
         update = services["CampaignService"].requests[0].operations[0]
         assert update.update.resource_name == f"customers/{CID}/campaigns/12"
         assert update.update.maximize_conversions.target_cpa_micros == 30_000_000
@@ -332,6 +334,29 @@ class TestEnd:
                                                                   apply_payload=lambda: payload))
         assert end["status"] == "ENDED"
         assert services["ExperimentService"].actions[-1] == ("end", f"customers/{CID}/experiments/900")
+
+
+class TestClientSignatures:
+    """The fakes above stand in for Google's clients; the calls must also fit the real ones."""
+
+    @pytest.mark.parametrize("service, method, kwargs", [
+        ("experiment_service", "mutate_experiments", {"customer_id", "operations"}),
+        ("experiment_arm_service", "mutate_experiment_arms", {"request"}),
+        ("campaign_service", "mutate_campaigns", {"customer_id", "operations"}),
+        ("experiment_service", "schedule_experiment", {"resource_name"}),
+        ("experiment_service", "end_experiment", {"experiment"}),
+        ("experiment_service", "promote_experiment", {"resource_name"}),
+    ])
+    def test_the_real_client_takes_these_arguments(self, service, method, kwargs):
+        import importlib
+        import inspect
+
+        from adloop.ads.client import GOOGLE_ADS_API_VERSION
+
+        module = importlib.import_module(
+            f"google.ads.googleads.{GOOGLE_ADS_API_VERSION}.services.services.{service}.client")
+        cls = next(v for k, v in vars(module).items() if k.endswith("ServiceClient") and isinstance(v, type))
+        assert kwargs <= set(inspect.signature(getattr(cls, method)).parameters)
 
 
 class TestTools:
