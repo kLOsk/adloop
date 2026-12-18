@@ -9668,6 +9668,48 @@ def get_microsoft_location_performance(
                  date_range_end=date_range_end, campaign_id=campaign_id, group_by=group_by)
 
 
+@_tool(title="Microsoft Advertising change history", annotations=_READONLY, tags={"microsoft_ads"})
+@_safe
+def get_microsoft_change_history(
+    ad_account_id: str = "",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    campaign_id: str = "",
+    item: str = "",
+    how: str = "",
+    changed_by: str = "",
+    limit: int = 200,
+) -> dict:
+    """What changed in a Microsoft Advertising account, who changed it and with which tool, newest first.
+
+    Each change has its time (account time zone), the user (an email; "Administrator"
+    means Microsoft itself, e.g. an editorial review), the tool (API, web client,
+    Editor, scripts, ...), the item and attribute, how (Added, Changed, Removed) and
+    the old and new value. Counts by item, user, tool and day, and insights on
+    budget, bid and status changes. The first stop for "what changed before the
+    drop?". Changes appear about an hour after they are made.
+
+    Built from Microsoft's change history report, which takes a few seconds:
+    https://learn.microsoft.com/advertising/reporting-service/searchcampaignchangehistoryreportrequest
+
+    Args:
+        ad_account_id: Microsoft ad account id. Empty uses the config default.
+        date_range_start: First day, YYYY-MM-DD. Empty means 29 days before the end.
+        date_range_end: Last day (inclusive). Empty means today.
+        campaign_id: Limit to one campaign; empty means the whole account.
+        item: Only one kind: campaign, ad_group, ad, keyword, audience, extension,
+            negative_keyword or account.
+        how: Only added, changed or removed.
+        changed_by: Only changes by users whose name or email contains this text.
+        limit: How many changes to return, newest first (at most 2000).
+    """
+    from adloop.microsoft_ads.history import get_microsoft_change_history as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, date_range_start=date_range_start,
+                 date_range_end=date_range_end, campaign_id=campaign_id, item=item, how=how,
+                 changed_by=changed_by, limit=limit)
+
+
 @_tool(title="Microsoft Advertising conversion setup audit", annotations=_READONLY, tags={"microsoft_ads"})
 @_safe
 def get_microsoft_conversion_setup(
