@@ -1,6 +1,6 @@
 [project]
 name = "adloop"
-version = "0.62.1"
+version = "0.62.2"
 description = "Google Ads MCP server for Claude, ChatGPT and Cursor, with Microsoft Advertising, Reddit Ads and GA4. Every change is previewed first."
 readme = "README.md"
 authors = [
@@ -38,7 +38,7 @@ Changelog = "https://github.com/kLOsk/adloop/releases"
 adloop = "adloop:main"
 
 [build-system]
-requires = ["uv_build>=0.10.8,<0.11.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [project.optional-dependencies]
