@@ -4013,8 +4013,12 @@ def update_keyword_bids(bids: _DictList, customer_id: str = "") -> dict:
 
 @_tool(title="Bid adjustments", annotations=_READONLY, tags={"ads"})
 @_safe
-def get_bid_adjustments(campaign_id: str, customer_id: str = "") -> dict:
-    """A campaign's bid adjustments for devices, locations and ad schedule windows.
+def get_bid_adjustments(campaign_id: str = "", customer_id: str = "", ad_group_id: str = "") -> dict:
+    """A campaign's bid adjustments for devices, locations and ad schedule windows, or an ad group's for devices and demographics.
+
+    With ad_group_id: the ad group's device adjustments (they replace the
+    campaign's for that device) and its age, gender, parental status and
+    income adjustments, with how each dimension is targeted today.
 
     Each entry carries adjustment_pct (20 is +20%, -30 is -30%, 0 is no
     adjustment, -100 on a device means no ads there). adjustments_used says
@@ -4027,23 +4031,37 @@ def get_bid_adjustments(campaign_id: str, customer_id: str = "") -> dict:
     https://support.google.com/google-ads/answer/2732132
 
     Args:
-        campaign_id: Numeric campaign ID.
+        campaign_id: Numeric campaign ID (or pass ad_group_id).
         customer_id: Google Ads customer ID (digits, dashes optional).
             Defaults to the configured account.
+        ad_group_id: Numeric ad group ID, for its device and demographic adjustments.
     """
+    if bool(str(campaign_id or "").strip()) == bool(str(ad_group_id or "").strip()):
+        return {"error": "Pass exactly one of campaign_id or ad_group_id."}
+    customer = customer_id or current_config().ads.customer_id
+    if ad_group_id:
+        from adloop.ads.ad_group_bids import get_ad_group_bid_adjustments
+
+        return get_ad_group_bid_adjustments(current_config(), customer_id=customer, ad_group_id=ad_group_id)
     from adloop.ads.bids import get_bid_adjustments as _impl
 
-    return _impl(
-        current_config(),
-        customer_id=customer_id or current_config().ads.customer_id,
-        campaign_id=campaign_id,
-    )
+    return _impl(current_config(), customer_id=customer, campaign_id=campaign_id)
 
 
 @_tool(title="Draft bid adjustments", annotations=_WRITE, tags={"ads"})
 @_safe
-def draft_bid_adjustments(campaign_id: str, adjustments: _DictList, customer_id: str = "") -> dict:
-    """Draft bid adjustments for a campaign's devices, locations or ad schedule windows — returns a PREVIEW.
+def draft_bid_adjustments(
+    campaign_id: str = "", adjustments: _DictListOpt = None, customer_id: str = "", ad_group_id: str = "",
+) -> dict:
+    """Draft bid adjustments for a campaign's devices, locations or ad schedule windows, or an ad group's devices and demographics — returns a PREVIEW.
+
+    With ad_group_id the adjustments are the ad group's: devices (-100 to 900;
+    they replace the campaign's for that device) and demographics (age_range,
+    gender, parental_status, income_range; -90 to 900). An ad group without
+    criteria of a demographic dimension gets every group of it added once, so
+    its reach stays the same and only the named groups change their bid; one
+    that already targets a few groups only changes those (an adjustment that
+    would widen the reach, or touch an excluded group, is refused).
 
     An adjustment raises or lowers bids for one device, one targeted location
     or one schedule window: device -100 to 900 percent, location and schedule
@@ -4063,18 +4081,25 @@ def draft_bid_adjustments(campaign_id: str, adjustments: _DictList, customer_id:
             {"geo_target_id": "2276", "adjustment_pct": 15} (a location the
             campaign targets) or {"schedule_id": "...", "adjustment_pct": 20}
             (a window from get_bid_adjustments). 0 removes an adjustment.
-            Devices: DESKTOP, MOBILE, TABLET, CONNECTED_TV.
+            Devices: DESKTOP, MOBILE, TABLET, CONNECTED_TV. With ad_group_id:
+            {"device": "MOBILE", ...}, {"age_range": "AGE_RANGE_18_24", ...},
+            {"gender": "FEMALE", ...}, {"parental_status": "PARENT", ...},
+            {"income_range": "INCOME_RANGE_90_UP", ...}.
         customer_id: Google Ads customer ID (digits, dashes optional).
             Defaults to the configured account.
+        ad_group_id: Numeric ad group ID (instead of campaign_id).
     """
+    if bool(str(campaign_id or "").strip()) == bool(str(ad_group_id or "").strip()):
+        return {"error": "Pass exactly one of campaign_id or ad_group_id."}
+    customer = customer_id or current_config().ads.customer_id
+    if ad_group_id:
+        from adloop.ads.ad_group_bids import draft_ad_group_bid_adjustments
+
+        return draft_ad_group_bid_adjustments(current_config(), customer_id=customer, ad_group_id=ad_group_id,
+                                              adjustments=adjustments)
     from adloop.ads.bids import draft_bid_adjustments as _impl
 
-    return _impl(
-        current_config(),
-        customer_id=customer_id or current_config().ads.customer_id,
-        campaign_id=campaign_id,
-        adjustments=adjustments,
-    )
+    return _impl(current_config(), customer_id=customer, campaign_id=campaign_id, adjustments=adjustments)
 
 
 @_tool(title="Labels", annotations=_READONLY, tags={"ads"})

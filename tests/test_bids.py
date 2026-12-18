@@ -735,7 +735,9 @@ class TestTools:
             assert tools[name].annotations.destructive_hint is False
         assert set(tools["update_keyword_bids"].parameters["properties"]) == {"bids", "customer_id"}
         assert set(tools["draft_bid_adjustments"].parameters["properties"]) == {
-            "campaign_id", "adjustments", "customer_id"}
+            "campaign_id", "adjustments", "customer_id", "ad_group_id"}
+        assert set(tools["get_bid_adjustments"].parameters["properties"]) == {
+            "campaign_id", "customer_id", "ad_group_id"}
 
     def test_an_applied_bid_change_suggests_a_note_in_analytics(self):
         from adloop.ga4.suggest import _headline
@@ -747,4 +749,7 @@ class TestTools:
                                   changes={"campaign_name": "Search | DACH", "count": 3})
 
         assert _headline(adjustments) == ("Google Ads", "Search | DACH: bid adjustments changed")
+        on_group = ChangePlan(operation="update_ad_group_bid_adjustments", entity_type="ad_group", entity_id="9",
+                              changes={"campaign_name": "Search | DACH", "ad_group_name": "Brand"})
+        assert _headline(on_group) == ("Google Ads", "Search | DACH / Brand: ad group bid adjustments changed")
         assert _headline(keyword_bids) == ("Google Ads", "Search | DACH: 3 keyword bid(s) changed")
