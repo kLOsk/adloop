@@ -2055,7 +2055,7 @@ class TestAudiences:
         lst = result["audiences"][0]
         assert lst["rule"] == "visited a page where Url Contains 'acme'"
         assert lst["uet_tag"] == {"tag_id": "26001", "name": "Acme site", "status": "Active"}
-        assert any("640 members" in i and "1000" in i for i in result["insights"])
+        assert any("640 members" in i and "1,000" in i for i in result["insights"])
         query = _last(api, "Audiences/QueryByIds")["body"]["Type"]
         assert "InMarket" not in query and "RemarketingList" in query
 
@@ -2071,7 +2071,7 @@ class TestAudiences:
             membership_days=60)
         assert preview["changes"]["rule"] == ("visited a page where Url Contains '/pricing', but none where "
                                               "Url Contains '/thanks'")
-        assert any("1000" in w for w in preview["warnings"]) and any("consent" in w for w in preview["warnings"])
+        assert any("1,000" in w for w in preview["warnings"]) and any("consent" in w for w in preview["warnings"])
         result = _apply(config, preview)
         sent = _last(api, "Audiences", "POST")["body"]["Audiences"][0]
         assert sent == {"Type": "RemarketingList", "Name": "Pricing, no sign-up", "Scope": "Account", "ParentId": ACCOUNT,

@@ -156,7 +156,7 @@ def get_microsoft_audiences(config: AdLoopConfig, *, ad_account_id: str = "") ->
                             "inactive or unverified tag stays empty.")
         elif r["type"] == "RemarketingList" and size < SERVE_FROM:
             insights.append(f"'{r['name']}' has {size} members on search; Microsoft serves a remarketing list "
-                            f"from {SERVE_FROM}.")
+                            f"from {SERVE_FROM:,}.")
     insights.append("Microsoft's in-market audiences are not listed here; search_microsoft_audiences finds them by name.")
     return {
         "ad_account_id": account,
@@ -309,7 +309,7 @@ def get_microsoft_audience_targeting(
         insights.append("Bid only (Microsoft's default): everyone can see the ads; the audiences change the bids.")
     for r in targeted:
         if r["type"] == "RemarketingList" and r["search_size"] is not None and r["search_size"] < SERVE_FROM:
-            insights.append(f"'{r['name']}' has {r['search_size']} members; Microsoft serves a remarketing list from {SERVE_FROM}.")
+            insights.append(f"'{r['name']}' has {r['search_size']} members; Microsoft serves a remarketing list from {SERVE_FROM:,}.")
     if not rows:
         insights.append("No audiences attached.")
     return {
@@ -417,7 +417,7 @@ def draft_microsoft_remarketing_list(
 
     warnings = [
         "The list fills from now on: people who visited before it existed are not in it.",
-        f"Microsoft serves a remarketing list once it has {SERVE_FROM} members; a small site may take weeks or never get there.",
+        f"Microsoft serves a remarketing list once it has {SERVE_FROM:,} members; a small site may take weeks or never get there.",
         "Visitors who decline tracking on the website's consent banner never join.",
         "Pages match when the full address contains the text, so '/pricing' also matches '/en/pricing'.",
     ]
@@ -594,7 +594,7 @@ def draft_microsoft_audience_attachment(
         rows.append({"audience": label, "change": f"attached, bid adjustment {pct:+g}%"})
         size = _size(known.get("SearchSize"))
         if known.get("Type") == "RemarketingList" and (size is None or size < SERVE_FROM):
-            warnings.append(f"{label} has {size if size is not None else 'no'} members yet; it serves from {SERVE_FROM}.")
+            warnings.append(f"{label} has {size if size is not None else 'no'} members yet; it serves from {SERVE_FROM:,}.")
 
     biddable_adds = [a for a in adds if a["Type"].startswith("Biddable")]
     if biddable_adds and ad_group_id and any(not is_negative(r) for r in campaign_rows):
