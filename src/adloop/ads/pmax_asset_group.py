@@ -151,9 +151,9 @@ def draft_asset_group(
     if campaign is None:
         return {"error": f"Campaign {campaign_id} was not found in this account"}
     if campaign["channel"] != "PERFORMANCE_MAX":
-        return {"error": f"Campaign {campaign_id} is {campaign['channel'] or 'not'} a Performance Max campaign; "
-                         "asset groups exist only there (Search and Demand Gen campaigns have ad groups: "
-                         "draft_ad_group)."}
+        kind = f"a {campaign['channel']} campaign" if campaign["channel"] else "not a Performance Max campaign"
+        return {"error": f"Campaign {campaign_id} is {kind}; asset groups exist only in Performance Max campaigns "
+                         "(Search and Demand Gen campaigns have ad groups: draft_ad_group)."}
     if campaign["status"] == "REMOVED":
         return {"error": f"Campaign {campaign_id} is removed"}
     taken = {g["name"].lower() for g in campaign["asset_groups"]}

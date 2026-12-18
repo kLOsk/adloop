@@ -344,9 +344,14 @@ def draft_experiment(
         "The experiment starts " + (f"on {start_date}" if start_date else "as soon as Google has created the "
                                      "experiment campaign (usually within minutes)") + " and runs "
         + (f"until {end_date}." if end_date else "until it is ended (draft_end_experiment) or the campaign ends."),
-        "Smart Bidding needs time to learn: judge the result after the learning period and on at least two to "
-        "four weeks of data, on CPA or ROAS rather than clicks.",
     ]
+    if strategy in ("MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE") or current["strategy"] in (
+            "MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE", "TARGET_CPA", "TARGET_ROAS"):
+        warnings.append("Smart Bidding needs time to learn: judge the result after the learning period and on at "
+                        "least two to four weeks of data, on CPA or ROAS rather than clicks.")
+    else:
+        warnings.append("Judge the result on at least two to four weeks of data, on cost per conversion rather "
+                        "than clicks.")
     if traffic_split != 50:
         warnings.append("A split other than 50/50 takes longer to give a clear result.")
     if end_date:

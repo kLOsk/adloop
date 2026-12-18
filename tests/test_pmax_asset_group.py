@@ -119,6 +119,7 @@ class TestDraft:
 
         result = _draft(config)
 
+        assert result["error"].startswith("Campaign 55 is a SEARCH campaign; asset groups exist only")
         assert "draft_ad_group" in result["error"]
 
     def test_names_are_unique_in_the_campaign(self, config):

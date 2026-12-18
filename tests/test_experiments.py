@@ -129,6 +129,16 @@ class TestDraft:
         assert payload["bidding"]["strategy"] == "MAXIMIZE_CONVERSIONS" and payload["traffic_split"] == 50
         assert "learning" in " ".join(preview["warnings"])
 
+    def test_the_learning_period_is_only_named_for_smart_bidding(self, config, account):
+        account.campaigns["10"] = _campaign(**{"campaign.bidding_strategy_type": "TARGET_SPEND",
+                                               "campaign.maximize_conversions.target_cpa_micros": 0,
+                                               "campaign.target_spend.cpc_bid_ceiling_micros": 5_000_000})
+
+        preview = _draft(config, target_cpa=0, max_cpc=3)
+
+        warnings = " ".join(preview["warnings"])
+        assert "learning period" not in warnings and "cost per conversion" in warnings
+
     def test_the_same_bidding_is_no_experiment(self, config, account):
         result = _draft(config, target_cpa=20)
 
