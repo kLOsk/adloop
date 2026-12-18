@@ -268,5 +268,8 @@ def test_every_asset_apply_runs_validate_only(tmp_path):
 
 
 def test_the_new_operations_are_dispatched():
-    table = write._dispatch_ads_plan.__code__.co_consts
-    assert {"create_call_asset", "update_call_asset", "add_ad_schedule"} <= set(table)
+    # Older Pythons keep a large dict literal's keys in one tuple constant.
+    table = set()
+    for const in write._dispatch_ads_plan.__code__.co_consts:
+        table.update(const if isinstance(const, tuple) else (const,))
+    assert {"create_call_asset", "update_call_asset", "add_ad_schedule"} <= table
