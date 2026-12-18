@@ -62,14 +62,17 @@ def _payload(preview):
 
 
 class TestDraft:
-    def test_a_device_updates_its_row_and_an_age_adds_the_full_set(self, config, group):
+    def test_an_unset_device_row_is_created_and_an_age_adds_the_full_set(self, config, group):
         preview = _draft(config, {"device": "mobile", "adjustment_pct": -20}, {"age_range": "18_24", "adjustment_pct": 25})
         assert preview["operation"] == "update_ad_group_bid_adjustments"
         assert preview["changes"]["adjustments"] == [
             {"what": "device", "name": "MOBILE", "current_adjustment": "no adjustment", "adjustment": "-20%"},
             {"what": "age", "name": "AGE_RANGE_18_24", "current_adjustment": "no adjustment", "adjustment": "+25%"}]
         payload = _payload(preview)
-        assert payload["device_updates"] == [{"criterion_id": "30001", "bid_modifier": 0.8}]
+        # The report lists a MOBILE row without a modifier; Google cannot update
+        # such a row (RESOURCE_NOT_FOUND, seen live), so it is created.
+        assert payload["device_updates"] == []
+        assert payload["device_creates"] == [{"device": "MOBILE", "bid_modifier": 0.8}]
         # Every age range, so the ad group still reaches every age; only 18-24 bids more.
         creates = payload["criterion_creates"]
         assert [c["value"] for c in creates] == list(ad_group_bids.DIMENSIONS["age_range"][1])
@@ -116,6 +119,12 @@ class TestDraft:
         unused = _draft(config, {"device": "TABLET", "adjustment_pct": 20})
         assert any("not used" in w for w in unused["warnings"])
 
+    def test_a_device_with_an_adjustment_is_updated_in_place(self, config, group):
+        group.state = _state(devices={"MOBILE": {"criterion_id": "30001", "bid_modifier": 1.1}})
+        payload = _payload(_draft(config, {"device": "MOBILE", "adjustment_pct": -20}))
+        assert payload["device_updates"] == [{"criterion_id": "30001", "bid_modifier": 0.8}]
+        assert payload["device_creates"] == []
+
     def test_a_missing_device_row_is_created(self, config, group):
         group.state = _state(devices={})
         preview = _draft(config, {"device": "CONNECTED_TV", "adjustment_pct": -100})
@@ -140,8 +149,22 @@ class TestApply:
         assert [op.create.gender.type_.name for op in ops] == ["FEMALE", "MALE", "UNDETERMINED"]
         assert [round(op.create.bid_modifier, 2) for op in ops] == [1.15, 0.0, 0.0]  # unset reads as 0.0
         (device,) = modifiers.requests[0].operations
-        assert device.update.resource_name == f"customers/{CID}/adGroupBidModifiers/{AD_GROUP}~30001"
-        assert round(device.update.bid_modifier, 2) == 0.8
+        assert device.create.ad_group == f"customers/{CID}/adGroups/{AD_GROUP}"
+        assert device.create.device.type_.name == "MOBILE"
+        assert round(device.create.bid_modifier, 2) == 0.8
+
+    def test_a_dry_run_failure_never_claims_part_was_applied(self, config, group, monkeypatch):
+        preview = _draft(config, {"device": "MOBILE", "adjustment_pct": -20}, {"gender": "FEMALE", "adjustment_pct": 15})
+        monkeypatch.setattr(ad_group_bids, "_ad_group_state", lambda *_a: _state())
+        inner, _, modifiers = self._client()
+
+        def refuse(**_kwargs):
+            raise RuntimeError("RESOURCE_NOT_FOUND")
+
+        modifiers.mutate_ad_group_bid_modifiers = refuse
+        with pytest.raises(RuntimeError, match="RESOURCE_NOT_FOUND"):
+            ad_group_bids.apply_ad_group_bid_adjustments(
+                ValidateOnlyClient(inner), CID, preview_store.get_plan(preview["plan_id"]).apply_payload())
 
     def test_a_change_after_the_preview_is_refused(self, config, group, monkeypatch):
         preview = _draft(config, {"age_range": "18_24", "adjustment_pct": 25})

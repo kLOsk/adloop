@@ -1,9 +1,10 @@
 """Bid adjustments on one Google Ads ad group: devices and demographics.
 
 Devices
-    ``ad_group_bid_modifier`` with a device criterion. Ad groups carry these
-    rows for each device (seen in a live account, December 2026); a missing
-    one is created. An ad group adjustment replaces the campaign's for that
+    ``ad_group_bid_modifier`` with a device criterion. Reports list a row
+    for each device, but one without a modifier does not exist as a resource
+    and cannot be updated (RESOURCE_NOT_FOUND, seen live December 2026), so
+    such a device, like a missing one, gets a new modifier. An ad group adjustment replaces the campaign's for that
     device, except when the campaign has the device at -100%
     (https://support.google.com/google-ads/answer/2732132). Range -100% to
     +900%; 0.0 (-100%) opts the ad group out of the device.
@@ -311,10 +312,13 @@ def draft_ad_group_bid_adjustments(
             if percent == -100:
                 opt_out = True
                 warnings.append(f"{value}: -100% stops every ad of this ad group on that device.")
-            if current:
+            if current and current["bid_modifier"] is not None:
                 device_updates.append({"criterion_id": current["criterion_id"], "bid_modifier": _multiplier(percent)})
                 expected["devices"][value] = current["bid_modifier"]
             else:
+                # Reports list a row for each device even when none was ever
+                # set; such a row has no bid modifier and cannot be updated
+                # (RESOURCE_NOT_FOUND, seen live December 2026): create it.
                 device_creates.append({"device": value, "bid_modifier": _multiplier(percent)})
                 expected["devices"][value] = "missing"
             rows.append({"what": "device", "name": value, "current_adjustment": _percent_text(current_pct),
@@ -433,7 +437,7 @@ def apply_ad_group_bid_adjustments(client: object, cid: str, changes: dict) -> d
     for device, before in (expected.get("devices") or {}).items():
         now = state["devices"].get(device)
         if before == "missing":
-            if now is not None:
+            if now is not None and now["bid_modifier"] is not None:
                 moved.append(device)
         elif now is None or not _same(now["bid_modifier"], before):
             moved.append(device)
@@ -489,7 +493,7 @@ def apply_ad_group_bid_adjustments(client: object, cid: str, changes: dict) -> d
             response = client.get_service("AdGroupBidModifierService").mutate_ad_group_bid_modifiers(
                 customer_id=cid, operations=modifier_ops)
         except Exception as exc:
-            if done:
+            if done and not getattr(client, "is_validate_only", False):
                 from adloop.safety.outcomes import PartialApplyError
 
                 raise PartialApplyError(
