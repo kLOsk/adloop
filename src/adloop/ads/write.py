@@ -5274,6 +5274,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     from adloop.ads.pmax_asset_group import apply_create_asset_group
     from adloop.ads.bidding_events import OPERATIONS as _EVENT_OPERATIONS, apply_bidding_event
     from adloop.ads.shopping_groups import apply_shopping_product_groups
+    from adloop.ads.value_rules import OPERATIONS as _VALUE_RULE_OPERATIONS, apply_conversion_value_rule
     from adloop.ads.bids import apply_bid_adjustments, apply_keyword_bids
     from adloop.ads.labels import (
         apply_attach_labels,
@@ -5319,6 +5320,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "end_experiment": apply_end_experiment,
         "promote_experiment": apply_promote_experiment,
         **{op: apply_bidding_event for op in _EVENT_OPERATIONS.values()},
+        **{op: apply_conversion_value_rule for op in _VALUE_RULE_OPERATIONS.values()},
         "create_label": apply_create_label,
         "update_label": apply_update_label,
         "remove_label": apply_remove_label,

@@ -204,6 +204,17 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "Smart Bidding bids for the expected conversion rate during the period, then goes back by itself.",
         "Smart Bidding bietet im Zeitraum für die erwartete Conversion-Rate und kehrt danach von selbst zurück.",
     ),
+    "create_conversion_value_rule": (
+        "Conversions that match count with the new value from now on; campaigns that bid on conversion value "
+        "start bidding for it.",
+        "Passende Conversions zählen ab jetzt mit dem neuen Wert; Kampagnen, die auf den Conversion-Wert bieten, "
+        "bieten ab jetzt dafür.",
+    ),
+    "remove_conversion_value_rule": (
+        "Matching conversions count with their original value again from now on. This cannot be undone.",
+        "Passende Conversions zählen ab jetzt wieder mit ihrem ursprünglichen Wert. Das lässt sich nicht "
+        "rückgängig machen.",
+    ),
     "create_data_exclusion": (
         "Smart Bidding ignores the conversion data of this period from now on.",
         "Smart Bidding ignoriert ab jetzt die Conversion-Daten dieses Zeitraums.",

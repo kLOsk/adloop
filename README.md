@@ -125,6 +125,7 @@ The best features come from real workflows. If you're using AdLoop and find your
 | `get_shopping_product_groups` | A Shopping ad group's product groups with their bids, exclusions and last 30 days |
 | `get_experiments` | Experiments with their arms, traffic split, bidding and each arm's results so far |
 | `get_smart_bidding_events` | Seasonality adjustments and data exclusions, current and upcoming |
+| `get_conversion_value_rules` | Conversion value rules in the order Google applies them, and the campaigns whose bids they change |
 | `get_change_history` | What changed before the drop: who changed what and when, through which client (UI, API, scripts, auto-applied recommendations), last 30 days |
 | `get_demographic_targeting` | List demographic criteria (age/gender/parental status/income) on an ad group or campaign |
 | `get_audience_lists` | The account's remarketing and customer lists (size, eligibility, open/closed), custom and combined segments |
@@ -358,6 +359,7 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_pmax_product_exclusions` | Exclude products from a retail PMax asset group by item id, brand or custom label |
 | `draft_shopping_product_groups` | Set a Standard Shopping ad group's product groups: one split by brand, item id, product type or custom label, each group with its own max CPC or excluded |
 | `draft_seasonality_adjustment` / `draft_data_exclusion` | Tell Smart Bidding about a short sale or launch ahead (expected conversion rate change), or to ignore days with broken conversion tracking |
+| `draft_conversion_value_rule` | Make conversions worth more or less by location, device or audience, for value-based bidding |
 | `draft_experiment` / `draft_end_experiment` | Test a bidding change (another strategy or target) on part of a Search or Display campaign's traffic, then end the experiment or promote the winner |
 | `draft_feature_experiment` | Test AI Max or broad match on half of a Search campaign's traffic, with Google's significance values in `get_experiments` |
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |

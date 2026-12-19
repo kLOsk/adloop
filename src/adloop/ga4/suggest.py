@@ -130,6 +130,11 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         what = changes.get("kind") or "bidding event"
         label = changes.get("name") or changes.get("current_name") or plan.entity_id or ""
         return "Google Ads", f"{what} '{label}' {verb}"
+    if op in ("create_conversion_value_rule", "update_conversion_value_rule", "remove_conversion_value_rule"):
+        verb = {"create": "created", "remove": "removed", "pause": "paused", "enable": "enabled"}.get(
+            str(changes.get("action") or ""), "changed")
+        rule = changes.get("rule") or changes.get("rule_after") or changes.get("rule_now") or ""
+        return "Google Ads", f"conversion value rule {verb}: {rule}".rstrip(": ")
     if op in ("create_experiment", "create_feature_experiment"):
         return "Google Ads", f"{name}: experiment '{changes.get('experiment_name') or ''}' started".replace(" ''", "")
     if op in ("end_experiment", "promote_experiment"):

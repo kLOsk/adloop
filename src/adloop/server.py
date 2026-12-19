@@ -5146,6 +5146,94 @@ def draft_shopping_product_groups(
     )
 
 
+@_tool(title="Conversion value rules", annotations=_READONLY, tags={"ads"})
+@_safe
+def get_conversion_value_rules(customer_id: str = "") -> dict:
+    """The account's conversion value rules: what makes a conversion worth more or less.
+
+    Returns each rule set (the whole account, or one campaign, which then
+    ignores the account's rules) with its rules in the order Google checks
+    them (the first match wins), each rule as a sentence ("location Austria:
+    value x1.3"), rules that belong to no set and do nothing, and the
+    enabled campaigns that bid on conversion value, the only ones whose bids
+    the rules change.
+
+    Args:
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.value_rules import get_conversion_value_rules as _impl
+
+    return _impl(current_config(), customer_id=customer_id or current_config().ads.customer_id)
+
+
+@_tool(title="Draft a conversion value rule", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_conversion_value_rule(
+    action: str = "create",
+    rule_id: str = "",
+    scope: str = "",
+    campaign_id: str = "",
+    devices: _StrListOpt = None,
+    location_ids: _StrListOpt = None,
+    excluded_location_ids: _StrListOpt = None,
+    location_match: str = "ANY",
+    audience_ids: _StrListOpt = None,
+    multiply_by: float | None = None,
+    add_value: float | None = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft a conversion value rule (create, update, pause, enable, remove) — returns a PREVIEW.
+
+    A value rule makes conversions worth more or less when a condition holds
+    (a location, a device, an audience): "sales from Austria are worth 1.3x".
+    Bids change only in campaigns on target ROAS, Maximize conversion value
+    or Performance Max; elsewhere only the reported values change, from now
+    on. AdLoop adds the rule to the rule set of its scope (the account, or
+    one campaign) or creates that set, in one request; Google allows at most
+    two kinds of condition per set and checks rules in order. Account-wide
+    rules, factors of 2 or more (or 0.5) and removals need a double
+    confirmation. Nothing changes until confirm_and_apply applies the
+    plan_id; a dry run has Google validate the whole request.
+
+    Args:
+        action: "create" (default), "update" (new value), "pause", "enable"
+            or "remove".
+        rule_id: For update, pause, enable and remove: the id from
+            get_conversion_value_rules.
+        scope: "account" for a rule on the whole account (create only).
+        campaign_id: Or the one campaign the rule is for (create only).
+        devices: Condition: MOBILE, DESKTOP and/or TABLET.
+        location_ids: Condition: geo target ids (e.g. 2040 Austria).
+        excluded_location_ids: Condition: everywhere except these geo ids.
+        location_match: "ANY" (people in or interested in the places,
+            default) or "LOCATION_OF_PRESENCE" (people in them).
+        audience_ids: Condition: user list ids (get_audience_lists).
+        multiply_by: Value factor, 0.5 to 10 (1.3 = 30% more).
+        add_value: Amount added to each conversion's value, in the account
+            currency.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.value_rules import draft_conversion_value_rule as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        action=action,
+        rule_id=rule_id,
+        scope=scope,
+        campaign_id=campaign_id,
+        devices=devices,
+        location_ids=location_ids,
+        excluded_location_ids=excluded_location_ids,
+        location_match=location_match,
+        audience_ids=audience_ids,
+        multiply_by=multiply_by,
+        add_value=add_value,
+    )
+
+
 @_tool(title="Seasonality adjustments and data exclusions", annotations=_READONLY, tags={"ads"})
 @_safe
 def get_smart_bidding_events(include_past: bool = False, customer_id: str = "") -> dict:
