@@ -20,6 +20,8 @@ You have access to AdLoop MCP tools that connect Google Ads, Microsoft Advertisi
 
 **GA4 has two surfaces in health_check:** `ga4_admin` (listing properties) and `ga4_data` (every report). `ga4_data: error` with `SERVICE_DISABLED` means the Google Analytics Data API is not enabled in the Google Cloud project — tell the user to enable it; it is not a permissions or consent problem.
 
+**Google asks for a passkey:** since August 2026 Google requires a passkey whenever an app gets new access to Google Ads through the API (connecting or reconnecting, self-hosted and on AdLoop Cloud alike); authenticator-app or SMS codes do not count. If a user reports a "Create a passkey" screen, that is Google's, and they create one there (or at g.co/passkeys). A new passkey can take up to 7 days before Google accepts it for this: a connection that fails right after creating one usually works a few days later. Existing connections are not affected.
+
 **If health_check reports Google auth errors:** Tell the user to delete `~/.adloop/token.json` and re-run any tool to trigger re-authorization. If tokens keep expiring weekly, the GCP consent screen needs to be published from "Testing" to "In production". **Reddit auth errors** (`REDDIT_INVALID_GRANT`, `REDDIT_NOT_CONNECTED`) are fixed by re-running the Reddit step of `adloop init` (self-hosted) or reconnecting under Settings → Reddit Ads (AdLoop Cloud); the Google token is unrelated.
 
 ### GA4 Read Tools
