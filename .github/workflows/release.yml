@@ -86,9 +86,33 @@ jobs:
           curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/mcp-publisher_linux_amd64.tar.gz \
             | tar xz mcp-publisher
 
+      # A fresh upload takes a while to show in PyPI's JSON API, and the
+      # registry refuses a version it cannot see there yet. Wait for it,
+      # then still allow a few tries for the registry's own view to catch up.
+      - name: Wait for the version on PyPI
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null "https://pypi.org/pypi/adloop/${tag}/json"; then
+              echo "adloop ${tag} is on PyPI"
+              exit 0
+            fi
+            echo "Not on PyPI yet (try ${attempt}/30), waiting 10s"
+            sleep 10
+          done
+          echo "adloop ${tag} did not appear on PyPI within 5 minutes" >&2
+          exit 1
+
       - name: Publish to the MCP registry
         env:
           MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
         run: |
           ./mcp-publisher login dns --domain getadloop.com --private-key "$MCP_REGISTRY_PRIVATE_KEY"
-          ./mcp-publisher publish
+          for attempt in 1 2 3 4 5; do
+            if ./mcp-publisher publish; then
+              exit 0
+            fi
+            echo "Registry refused (try ${attempt}/5), retrying in 30s"
+            sleep 30
+          done
+          exit 1
