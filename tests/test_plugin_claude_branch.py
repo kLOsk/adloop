@@ -82,6 +82,8 @@ SKILL = NOTE + """
 
 Apps such as claude.ai cache the tool list. Tell the user to contact AdLoop support (hello@getadloop.com); it is not a consent problem.
 
+A "Create a passkey" screen is Google's; the user creates one there (or at g.co/passkeys).
+
 Headlines are for punchy hooks. Set the display URL (e.g. `example.com/Features/Pricing` instead of bare `example.com`).
 
 | File | Read it for |
