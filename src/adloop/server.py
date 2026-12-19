@@ -5396,6 +5396,64 @@ def draft_experiment(
     )
 
 
+@_tool(title="Draft an AI Max or broad match experiment", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_feature_experiment(
+    campaign_id: str,
+    feature: str,
+    name: str,
+    start_date: str = "",
+    end_date: str = "",
+    text_asset_automation: bool = True,
+    final_url_expansion: bool = False,
+    description: str = "",
+    customer_id: str = "",
+) -> dict:
+    """Draft an experiment that tests AI Max or broad match inside one Search campaign — returns a PREVIEW.
+
+    Google splits the campaign's traffic 50/50 and turns the feature on for
+    the treatment half only; no copy of the campaign is made. AI Max adds
+    search term matching beyond the keywords, with text customization and
+    final URL expansion as chosen; broad match lets the campaign's keywords
+    match as broad match. Refused unless the campaign uses Smart Bidding
+    (both match far broader searches), and for shared budgets, which Google
+    does not allow here. Judge it with get_experiments (Google's significance
+    values) after four weeks or more, then end it or promote the feature to
+    all traffic with draft_end_experiment. Nothing changes until
+    confirm_and_apply applies the plan_id; a dry run has Google validate the
+    whole request.
+
+    Args:
+        campaign_id: Numeric id of the Search campaign.
+        feature: "ai_max" or "broad_match".
+        name: Experiment name, unique in the account.
+        start_date: Optional first day, YYYY-MM-DD; default right away.
+        end_date: Optional last day, YYYY-MM-DD.
+        text_asset_automation: AI Max only: let Google write text from the
+            landing pages and ads for the treatment (default true, as Google
+            sets it up).
+        final_url_expansion: AI Max only: let Google send clicks to other
+            pages of the site (default false).
+        description: Optional description.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.experiments import draft_feature_experiment as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        campaign_id=campaign_id,
+        feature=feature,
+        name=name,
+        start_date=start_date,
+        end_date=end_date,
+        text_asset_automation=text_asset_automation,
+        final_url_expansion=final_url_expansion,
+        description=description,
+    )
+
+
 @_tool(title="Draft ending an experiment", annotations=_WRITE, tags={"ads"})
 @_safe
 def draft_end_experiment(experiment_id: str, action: str = "end", customer_id: str = "") -> dict:

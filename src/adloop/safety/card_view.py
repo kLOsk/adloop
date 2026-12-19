@@ -193,6 +193,13 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "Nach dem Anwenden startet der Test an seinem Starttermin, und die Testvariante bekommt ihren Anteil an "
         "Traffic und Budget der Kampagne. Du kannst ihn jederzeit beenden.",
     ),
+    "create_feature_experiment": (
+        "Once applied, half of the campaign's traffic gets the feature from the start date, the other half stays "
+        "as it is. You can end the test at any time; promoting turns the feature on for all traffic.",
+        "Nach dem Anwenden bekommt ab dem Starttermin die Hälfte des Traffics der Kampagne die Funktion, die andere "
+        "Hälfte bleibt wie sie ist. Du kannst den Test jederzeit beenden; Übernehmen schaltet die Funktion für den "
+        "ganzen Traffic ein.",
+    ),
     "create_seasonality_adjustment": (
         "Smart Bidding bids for the expected conversion rate during the period, then goes back by itself.",
         "Smart Bidding bietet im Zeitraum für die erwartete Conversion-Rate und kehrt danach von selbst zurück.",

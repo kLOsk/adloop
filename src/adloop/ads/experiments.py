@@ -163,6 +163,69 @@ def _metrics(config: AdLoopConfig, customer_id: str, campaign_ids: list[str], st
     return out
 
 
+_EXPERIMENT_METRICS = (
+    "metrics.impressions, metrics.control_impressions, metrics.clicks, metrics.control_clicks, "
+    "metrics.cost_micros, metrics.control_cost_micros, metrics.conversions, metrics.control_conversions, "
+    "metrics.conversions_value, metrics.control_conversion_value, metrics.clicks_p_value, "
+    "metrics.cost_micros_p_value, metrics.cost_per_conversion_p_value, metrics.conversions_absolute_change_p_value, "
+    "metrics.conversion_value_per_cost_p_value"
+)
+_P_VALUES = {
+    "clicks": "metrics.clicks_p_value",
+    "cost": "metrics.cost_micros_p_value",
+    "conversions": "metrics.conversions_absolute_change_p_value",
+    "cpa": "metrics.cost_per_conversion_p_value",
+    "roas": "metrics.conversion_value_per_cost_p_value",
+}
+
+
+def _experiment_metrics(config: AdLoopConfig, customer_id: str) -> dict[str, dict]:
+    """Google's own treatment-against-control numbers per experiment (resource name -> row)."""
+    try:
+        rows = _query(config, customer_id, (
+            f"SELECT experiment.resource_name, {_EXPERIMENT_METRICS} FROM experiment "
+            "WHERE experiment.status != 'REMOVED'"
+        ))
+    except Exception:  # noqa: BLE001 - the campaign numbers still stand without them
+        return {}
+    return {str(r.get("experiment.resource_name")): r for r in rows}
+
+
+def _arm_numbers(row: dict, prefix: str) -> dict:
+    """One arm's totals from an experiment row: prefix "" (treatment) or "control_"."""
+    def value(name: str, control_name: str | None = None) -> float:
+        key = f"metrics.{control_name or 'control_' + name}" if prefix else f"metrics.{name}"
+        return float(row.get(key) or 0)
+
+    m = {
+        "impressions": int(value("impressions")),
+        "clicks": int(value("clicks")),
+        "cost": round(value("cost_micros") / 1_000_000, 2),
+        "conversions": round(value("conversions"), 2),
+        "conversion_value": round(value("conversions_value", "control_conversion_value"), 2),
+    }
+    m["ctr"] = round(m["clicks"] / m["impressions"], 4) if m["impressions"] else None
+    m["cpc"] = round(m["cost"] / m["clicks"], 2) if m["clicks"] else None
+    m["cpa"] = round(m["cost"] / m["conversions"], 2) if m["conversions"] else None
+    m["conversion_rate"] = round(m["conversions"] / m["clicks"], 4) if m["clicks"] else None
+    m["roas"] = round(m["conversion_value"] / m["cost"], 2) if m["cost"] else None
+    return m
+
+
+def _significance(row: dict) -> dict | None:
+    """p-values Google computes for the treatment's difference; below 0.05 is significant."""
+    if not row or not (row.get("metrics.clicks") or row.get("metrics.control_clicks")):
+        return None
+    out = {}
+    for key, field in _P_VALUES.items():
+        p = row.get(field)
+        if p is None:
+            continue
+        p = float(p)
+        out[key] = {"p_value": round(p, 4), "significant": p < 0.05}
+    return out or None
+
+
 def _change(control: dict | None, treatment: dict | None, key: str) -> str | None:
     a, b = (control or {}).get(key), (treatment or {}).get(key)
     if not a or b is None:
@@ -187,6 +250,7 @@ def get_experiments(config: AdLoopConfig, *, customer_id: str = "", campaign_id:
                                              f"({', '.join(all_ids)})"):
             settings[str(r.get("campaign.id"))] = {"name": r.get("campaign.name") or "", "bidding": _bidding(r)}
     insights: list[str] = []
+    google_numbers = _experiment_metrics(config, customer_id) if experiments else {}
     for e in experiments:
         for arm in e["arms"]:
             ids = arm["campaign_ids"] or arm["draft_campaign_ids"]
@@ -198,10 +262,18 @@ def get_experiments(config: AdLoopConfig, *, customer_id: str = "", campaign_id:
                                                                                  "GRADUATED")
         if started:
             end = min(e["end_date"] or today, today)
-            metrics = _metrics(config, customer_id, [a["campaign_id"] for a in e["arms"] if a["campaign_id"]],
-                               e["start_date"], end)
-            for arm in e["arms"]:
-                arm["results"] = metrics.get(arm["campaign_id"] or "")
+            numbers = google_numbers.get(e["resource_name"]) or {}
+            if e["type"] in FEATURE_TYPES:
+                # Both arms are the same campaign: only Google's split numbers tell them apart.
+                for arm in e["arms"]:
+                    arm["results"] = _arm_numbers(numbers, "control_" if arm["control"] else "") if numbers else None
+            else:
+                metrics = _metrics(config, customer_id, [a["campaign_id"] for a in e["arms"] if a["campaign_id"]],
+                                   e["start_date"], end)
+                for arm in e["arms"]:
+                    arm["results"] = metrics.get(arm["campaign_id"] or "")
+            if (significance := _significance(numbers)) is not None:
+                e["significance"] = significance
             control = next((a.get("results") for a in e["arms"] if a["control"]), None)
             treatment = next((a.get("results") for a in e["arms"] if not a["control"]), None)
             e["results_period"] = {"from": e["start_date"], "to": end}
@@ -212,8 +284,8 @@ def get_experiments(config: AdLoopConfig, *, customer_id: str = "", campaign_id:
             low = [a["name"] for a in e["arms"] if (a.get("results") or {}).get("conversions", 0) < 30]
             if low and e["status"] == "ENABLED":
                 insights.append(f"{e['name']}: fewer than 30 conversions in {', '.join(low)} so far; differences "
-                                "this small are often noise. Google's experiment report shows whether a difference "
-                                "is statistically significant.")
+                                "this small are often noise. `significance` shows Google's p-values: below 0.05 "
+                                "the difference is unlikely to be chance.")
         if e["status"] == "SETUP":
             insights.append(f"{e['name']} is still being set up and does not serve.")
         if e["status"] == "INITIATED":
@@ -550,7 +622,21 @@ def draft_end_experiment(
                                              f"({', '.join(ids)})"):
             settings[str(r.get("campaign.id"))] = r
     base_row, trial_row = settings.get(base or ""), settings.get(trial or "")
-    if action == "end":
+    feature = _FEATURE_NAMES.get(e["type"])
+    if feature and action == "end":
+        warnings = [
+            f"{feature} stops for the test half; the whole campaign serves as it did before the experiment. "
+            "The results stay readable with get_experiments.",
+        ]
+    elif feature:
+        warnings = [
+            f"Promoting turns {feature} on for all of the campaign's traffic and ends the experiment. Going back "
+            "means switching it off again by hand"
+            + (" (draft_ai_max_settings)." if e["type"] == "ADOPT_AI_MAX" else " (keyword match types)."),
+            "Promote only on a clear result: compare CPA or ROAS over the whole run and check `significance` "
+            "(get_experiments).",
+        ]
+    elif action == "end":
         warnings = [
             "The experiment campaign stops; the base campaign gets all its traffic again, with its own settings. "
             "The results stay readable with get_experiments.",
@@ -571,8 +657,10 @@ def draft_end_experiment(
             "experiment_name": e["name"],
             "action": action,
             "base_campaign": (base_row or {}).get("campaign.name") or base,
-            "base_bidding": _bidding_text(_bidding(base_row)) if base_row else None,
-            "treatment_bidding": _bidding_text(_bidding(trial_row)) if trial_row else None,
+            **({"tests": feature} if feature else {
+                "base_bidding": _bidding_text(_bidding(base_row)) if base_row else None,
+                "treatment_bidding": _bidding_text(_bidding(trial_row)) if trial_row else None,
+            }),
         },
         apply_only_payload={"experiment": e["resource_name"]},
         requires_double_confirm=action == "promote",
@@ -594,4 +682,241 @@ def apply_promote_experiment(client: object, cid: str, changes: dict) -> dict:
         "operation": getattr(getattr(operation, "operation", None), "name", None),
         "next_steps": "Google copies the treatment's changes onto the base campaign; get_experiments shows "
                       "PROMOTED when it is done. Check the base campaign's bidding afterwards (get_campaign_settings).",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Feature experiments: AI Max and broad match, tested inside one campaign
+# ---------------------------------------------------------------------------
+#
+# Google runs these "intra-campaign": no copy of the campaign. Both arms
+# point at the same campaign and split its traffic 50/50, and Google turns
+# the feature on for the treatment half only. One GoogleAdsService.Mutate
+# creates the experiment (status ENABLED), both arms and, for AI Max, the
+# campaign's AI Max settings, which are "applied to the base campaign but
+# are only active for the treatment traffic split".
+# https://developers.google.com/google-ads/api/docs/experiments/intra-campaign
+
+OPERATION_FEATURE = "create_feature_experiment"
+FEATURES = {"ai_max": "ADOPT_AI_MAX", "broad_match": "ADOPT_BROAD_MATCH_KEYWORDS"}
+FEATURE_TYPES = frozenset(FEATURES.values())
+_FEATURE_NAMES = {"ADOPT_AI_MAX": "AI Max", "ADOPT_BROAD_MATCH_KEYWORDS": "broad match"}
+# Broad matching needs a strategy that bids on conversions (AdLoop's rule for
+# broad match keywords, and AI Max's search term matching is broader still).
+SMART_BIDDING = ("MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE", "TARGET_CPA", "TARGET_ROAS")
+
+
+def draft_feature_experiment(
+    config: AdLoopConfig,
+    *,
+    customer_id: str = "",
+    campaign_id: str = "",
+    feature: str = "",
+    name: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    text_asset_automation: bool = True,
+    final_url_expansion: bool = False,
+    description: str = "",
+) -> dict:
+    """Draft an AI Max or broad match experiment inside one Search campaign: returns a PREVIEW."""
+    from adloop.ads import ai_max as ai
+    from adloop.safety.guards import store_draft
+    from adloop.safety.preview import ChangePlan
+
+    if blocked := _blocked(OPERATION_FEATURE, config):
+        return blocked
+    errors: list[str] = []
+    feature = str(feature or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if feature not in FEATURES:
+        errors.append("feature must be 'ai_max' or 'broad_match'")
+    campaign_id = str(campaign_id or "").strip()
+    if not campaign_id.isdigit():
+        errors.append("campaign_id is required: the Search campaign to test on")
+    name = " ".join(str(name or "").split())
+    if not name:
+        errors.append("name is required: the experiment's name, unique in the account")
+    start_date, end_date = str(start_date or "").strip(), str(end_date or "").strip()
+    today = _dt.date.today().isoformat()
+    for label, value in (("start_date", start_date), ("end_date", end_date)):
+        if value and not _valid_date(value):
+            errors.append(f"{label} must be YYYY-MM-DD")
+    if not errors:
+        if start_date and start_date < today:
+            errors.append("start_date is in the past")
+        if end_date and end_date <= (start_date or today):
+            errors.append("end_date must be after the start")
+    if feature == "broad_match" and final_url_expansion:
+        errors.append("final_url_expansion belongs to AI Max experiments")
+    if errors:
+        return {"error": "Validation failed", "details": errors}
+
+    rows = _query(config, customer_id, (
+        f"SELECT {_CAMPAIGN_FIELDS}, campaign.network_settings.target_content_network, "
+        "campaign.ai_max_setting.enable_ai_max, campaign_budget.explicitly_shared "
+        f"FROM campaign WHERE campaign.id = {campaign_id}"
+    ))
+    if not rows:
+        return {"error": f"Campaign {campaign_id} was not found in this account"}
+    row = rows[0]
+    channel = str(row.get("campaign.advertising_channel_type") or "")
+    status = str(row.get("campaign.status") or "")
+    label = _FEATURE_NAMES[FEATURES[feature]]
+    if channel != "SEARCH":
+        return {"error": f"{label} experiments run on Search campaigns; campaign {campaign_id} is {channel}."}
+    if status == "REMOVED":
+        return {"error": f"Campaign {campaign_id} is removed"}
+    if str(row.get("campaign.experiment_type") or "BASE") not in ("BASE", "", "UNSPECIFIED", "UNKNOWN"):
+        return {"error": f"Campaign {campaign_id} is itself an experiment or draft campaign; test on its base campaign."}
+    bidding = _bidding(row)
+    if bidding["strategy"] not in SMART_BIDDING:
+        return {"error": "Validation failed", "details": [
+            f"Campaign {campaign_id} bids with {bidding['strategy'] or 'an unknown strategy'}. {label} matches far "
+            "broader searches, which only pays off with Smart Bidding, which judges each search by its chance to "
+            "convert: "
+            "move the campaign to Maximize conversions, target CPA, Maximize conversion value or target ROAS first "
+            "(update_campaign), or test that change first (draft_experiment)."]}
+    if row.get("campaign_budget.explicitly_shared"):
+        return {"error": "Validation failed", "details": [
+            "The campaign uses a shared budget, which Google does not allow in these experiments. Give it a budget "
+            "of its own first (draft_shared_budget_assignment with remove=true)."]}
+    if feature == "broad_match" and row.get("campaign.network_settings.target_content_network"):
+        return {"error": "Validation failed", "details": [
+            "The campaign also shows on the Display Network, which Google does not allow in a broad match "
+            "experiment. Switch display expansion off first (update_campaign display_network_enabled=false)."]}
+
+    automation: list[dict] = []
+    if feature == "ai_max":
+        if row.get("campaign.ai_max_setting.enable_ai_max"):
+            return {"error": f"AI Max is already on in campaign {campaign_id}; there is nothing to test."}
+        state = ai.get_ai_max_settings(config, customer_id=customer_id, campaign_id=campaign_id)
+        current = next((c for c in state.get("campaigns") or [] if c.get("campaign_id") == campaign_id), {})
+        automation = ai.merge_asset_automation(current.get("asset_automation_settings") or [], {
+            ai.TEXT_ASSET_AUTOMATION: "OPTED_IN" if text_asset_automation else "OPTED_OUT",
+            ai.FINAL_URL_EXPANSION: "OPTED_IN" if final_url_expansion else "OPTED_OUT",
+        })
+
+    existing = _experiments(config, customer_id)
+    if any(e["name"].lower() == name.lower() for e in existing):
+        return {"error": "Validation failed", "details": [f"An experiment named '{name}' exists; names are unique."]}
+    busy = [e["name"] for e in existing if e["status"] in _LIVE and any(
+        campaign_id in a["campaign_ids"] for a in e["arms"])]
+    if busy:
+        return {"error": "Validation failed", "details": [
+            f"Campaign {campaign_id} is already in the experiment '{busy[0]}'; a campaign takes part in one "
+            "experiment at a time. End it first (draft_end_experiment)."]}
+
+    if feature == "ai_max":
+        treatment = ("AI Max on: search term matching beyond the keywords, "
+                     + ("text customization on" if text_asset_automation else "text customization off") + ", "
+                     + ("final URL expansion on" if final_url_expansion else "final URL expansion off"))
+    else:
+        treatment = "the campaign's keywords also match as broad match"
+    warnings = [
+        "Half of the campaign's traffic gets the treatment, half stays as it is; Google splits 50/50 and the "
+        "budget is shared. No copy of the campaign is made.",
+        "The experiment starts " + (f"on {start_date}" if start_date else "right away") + " and runs "
+        + (f"until {end_date}." if end_date else "until Google's own end date unless it is ended before "
+           "(draft_end_experiment)."),
+        f"{label} reaches searches the keywords do not name: check the search terms of the test half weekly "
+        "(get_search_terms) and add negatives where they waste money.",
+        "Judge it on CPA or ROAS over four weeks or more; get_experiments shows Google's significance values.",
+    ]
+    if feature == "ai_max" and final_url_expansion:
+        warnings.append("Final URL expansion sends clicks to other pages of the site than the ads name; check "
+                        "that every page it could pick is fit to land on.")
+    if feature == "ai_max" and text_asset_automation:
+        warnings.append("Text customization lets Google write headlines and descriptions from the landing pages "
+                        "and the ads; they serve without a separate approval.")
+    if status != "ENABLED":
+        warnings.append("The campaign is not enabled: the experiment only serves while it is.")
+
+    plan = ChangePlan(
+        operation=OPERATION_FEATURE,
+        entity_type="campaign",
+        entity_id=campaign_id,
+        customer_id=customer_id,
+        changes={
+            "campaign_id": campaign_id,
+            "campaign_name": row.get("campaign.name") or "",
+            "experiment_name": name,
+            "experiment_type": FEATURES[feature],
+            "control": "50%: the campaign as it is",
+            "treatment": f"50%: {treatment}",
+            "bidding": _bidding_text(bidding),
+            "start_date": start_date or "right away",
+            "end_date": end_date or "Google's default",
+            **({"description": description.strip()} if str(description or "").strip() else {}),
+        },
+        apply_only_payload={
+            "start": start_date or None,
+            "end": end_date or None,
+            "asset_automation_settings": automation,
+        },
+    )
+    return store_draft(plan, warnings=warnings)
+
+
+def apply_create_feature_experiment(client: object, cid: str, changes: dict) -> dict:
+    """One atomic request: experiment, both arms and (AI Max) the campaign settings."""
+    from google.protobuf import field_mask_pb2
+
+    experiment_temp = f"customers/{cid}/experiments/-1"
+    campaign = client.get_service("CampaignService").campaign_path(cid, changes["campaign_id"])
+    request = client.get_type("MutateGoogleAdsRequest")
+    request.customer_id = cid
+
+    op = client.get_type("MutateOperation")
+    experiment = op.experiment_operation.create
+    experiment.resource_name = experiment_temp
+    experiment.name = changes["experiment_name"]
+    experiment.type_ = getattr(client.enums.ExperimentTypeEnum, changes["experiment_type"])
+    experiment.status = client.enums.ExperimentStatusEnum.ENABLED
+    if changes.get("description"):
+        experiment.description = changes["description"]
+    if changes.get("start"):
+        experiment.start_date = changes["start"]
+    if changes.get("end"):
+        experiment.end_date = changes["end"]
+    request.mutate_operations.append(op)
+
+    for control in (True, False):
+        op = client.get_type("MutateOperation")
+        arm = op.experiment_arm_operation.create
+        arm.experiment = experiment_temp
+        arm.name = "control" if control else "treatment"
+        arm.control = control
+        arm.traffic_split = 50
+        arm.campaigns.append(campaign)
+        request.mutate_operations.append(op)
+
+    if changes["experiment_type"] == "ADOPT_AI_MAX":
+        op = client.get_type("MutateOperation")
+        update = op.campaign_operation.update
+        update.resource_name = campaign
+        update.ai_max_setting.enable_ai_max = True
+        for item in changes.get("asset_automation_settings") or []:
+            entry = {"asset_automation_type": item["asset_automation_type"]}
+            if item.get("asset_automation_status"):
+                entry["asset_automation_status"] = item["asset_automation_status"]
+            if item.get("automated_video_crawl_setting"):
+                entry["automated_video_crawl_setting"] = item["automated_video_crawl_setting"]
+            update.asset_automation_settings.append(entry)
+        paths = ["ai_max_setting.enable_ai_max"] + (
+            ["asset_automation_settings"] if changes.get("asset_automation_settings") else [])
+        op.campaign_operation.update_mask.CopyFrom(field_mask_pb2.FieldMask(paths=paths))
+        request.mutate_operations.append(op)
+
+    response = client.get_service("GoogleAdsService").mutate(request=request)
+    if getattr(client, "is_validate_only", False):
+        return {"validated": True}
+    names = [str(r.experiment_result.resource_name) for r in response.mutate_operation_responses
+             if r.experiment_result.resource_name]
+    experiment_id = names[0].rsplit("/", 1)[-1] if names else None
+    return {
+        "experiment_id": experiment_id,
+        "campaign_id": changes["campaign_id"],
+        "status": "ENABLED",
+        "next_steps": "Google splits the campaign's traffic from the start date. get_experiments shows the results "
+                      "and significance; draft_end_experiment ends it or promotes the feature to all traffic.",
     }

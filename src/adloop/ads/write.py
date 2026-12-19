@@ -5267,6 +5267,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     from adloop.ads.ad_group_bids import apply_ad_group_bid_adjustments
     from adloop.ads.experiments import (
         apply_create_experiment,
+        apply_create_feature_experiment,
         apply_end_experiment,
         apply_promote_experiment,
     )
@@ -5314,6 +5315,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "create_asset_group": apply_create_asset_group,
         "update_shopping_product_groups": apply_shopping_product_groups,
         "create_experiment": apply_create_experiment,
+        "create_feature_experiment": apply_create_feature_experiment,
         "end_experiment": apply_end_experiment,
         "promote_experiment": apply_promote_experiment,
         **{op: apply_bidding_event for op in _EVENT_OPERATIONS.values()},

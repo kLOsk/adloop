@@ -130,7 +130,7 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         what = changes.get("kind") or "bidding event"
         label = changes.get("name") or changes.get("current_name") or plan.entity_id or ""
         return "Google Ads", f"{what} '{label}' {verb}"
-    if op == "create_experiment":
+    if op in ("create_experiment", "create_feature_experiment"):
         return "Google Ads", f"{name}: experiment '{changes.get('experiment_name') or ''}' started".replace(" ''", "")
     if op in ("end_experiment", "promote_experiment"):
         verb = "ended" if op == "end_experiment" else "promoted"

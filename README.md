@@ -359,6 +359,7 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_shopping_product_groups` | Set a Standard Shopping ad group's product groups: one split by brand, item id, product type or custom label, each group with its own max CPC or excluded |
 | `draft_seasonality_adjustment` / `draft_data_exclusion` | Tell Smart Bidding about a short sale or launch ahead (expected conversion rate change), or to ignore days with broken conversion tracking |
 | `draft_experiment` / `draft_end_experiment` | Test a bidding change (another strategy or target) on part of a Search or Display campaign's traffic, then end the experiment or promote the winner |
+| `draft_feature_experiment` | Test AI Max or broad match on half of a Search campaign's traffic, with Google's significance values in `get_experiments` |
 | `update_campaign` | Modify existing campaign settings — bidding, budget, geo/language targeting, geo exclusions and the ad schedule (both replace the current list), the location option, campaign URL options, campaign-level broad match (Smart Bidding only), Search partners, display expansion, and TARGET_SPEND (Maximize Clicks) `max_cpc` caps. |
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
