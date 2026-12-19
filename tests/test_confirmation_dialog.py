@@ -199,6 +199,59 @@ async def test_stable_keys_still_seal_the_round_trip(fake_apply):
     assert asked
 
 
+async def test_a_late_answer_explains_itself_and_changes_nothing(fake_apply):
+    """An answer after the dialog expired came back as the SDK's bare
+    "Invalid or expired requestState" (HTTP 400). It is now a result that
+    says what happened, and the next call asks again."""
+    import asyncio
+
+    from mcp.server.request_state import RequestStateSecurity
+
+    from adloop.safety.preview import get_plan
+
+    server._seal_request_state(RequestStateSecurity.ephemeral(ttl=0.01))
+    try:
+        plan_id = _plan()
+        asked: list[str] = []
+
+        async def slow(message, response_type, params, ctx):
+            asked.append(message)
+            await asyncio.sleep(0.05)
+            return {"apply": True}
+
+        async with Client(server.mcp, elicitation_handler=slow) as client:
+            result = await client.call_tool(
+                "confirm_and_apply", {"plan_id": plan_id, "dry_run": False}, raise_on_error=False
+            )
+        late = result.structured_content or {}
+        assert late["status"] == "CONFIRMATION_EXPIRED"
+        assert late["plan_id"] == plan_id
+        assert "nothing was changed" in late["message"]
+        assert fake_apply == []
+        assert asked
+        # The dialog mark is cleared: the next call shows a new dialog, it
+        # does not report the old one as unanswered.
+        assert get_plan(plan_id).dialog_requested_at == ""
+    finally:
+        server._use_dialog_lifetime()
+
+    status, asked_again = await _apply(plan_id, answer={"apply": True})
+    assert status == "APPLIED"
+    assert asked_again
+
+
+def test_only_confirm_and_apply_answers_are_explained():
+    from types import SimpleNamespace
+
+    def ctx(method, name, state="x"):
+        return SimpleNamespace(method=method, params={"name": name, "requestState": state, "arguments": {"plan_id": "p1"}})
+
+    assert server._late_dialog_answer(ctx("tools/call", "confirm_and_apply")) == "p1"
+    assert server._late_dialog_answer(ctx("tools/call", "pause_entity")) is None
+    assert server._late_dialog_answer(ctx("prompts/get", "confirm_and_apply")) is None
+    assert server._late_dialog_answer(ctx("tools/call", "confirm_and_apply", state=None)) is None
+
+
 def test_a_dialog_may_be_answered_for_an_hour():
     """The SDK refuses an answer after ten minutes with a bare "Invalid or
     expired requestState"; someone who stepped away needs longer than that,

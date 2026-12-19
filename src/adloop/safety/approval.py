@@ -616,6 +616,35 @@ def _dialog_unanswered(plan: ChangePlan) -> dict:
     }
 
 
+def dialog_answer_expired(plan_id: str) -> dict:
+    """The result for a dialog answered after its time ran out.
+
+    The SDK refuses such an answer before any tool code runs, with a bare
+    protocol error. Nothing was applied; the plan's dialog mark is cleared so
+    the next call shows a new dialog instead of reporting it unanswered.
+    """
+    plan = None
+    try:
+        from adloop.safety.preview import get_plan
+
+        plan = get_plan(plan_id) if plan_id else None
+        if plan is not None and plan.dialog_requested_at:
+            _mark_dialog(plan, False)
+    except Exception:  # noqa: BLE001 - the explanation must reach the user regardless
+        plan = None
+    return {
+        "status": "CONFIRMATION_EXPIRED",
+        "plan_id": plan_id,
+        "operation": plan.operation if plan is not None else "",
+        "message": (
+            "The user answered the confirmation dialog after it had expired (a dialog "
+            "can be answered for an hour), so nothing was changed and the plan stays "
+            "pending. Tell the user; if they still want the change, call "
+            "confirm_and_apply again and a new dialog appears."
+        ),
+    }
+
+
 def _mark_dialog(plan: ChangePlan, open_: bool) -> None:
     """Record (or clear) that a dialog for this plan awaits an answer."""
     from datetime import datetime, timezone

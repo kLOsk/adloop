@@ -379,14 +379,62 @@ mcp.add_middleware(_ConfirmationDialog())
 DIALOG_ANSWER_SECONDS = 3600
 
 
+def _late_dialog_answer(ctx) -> str | None:
+    """The plan_id when *ctx* answers a confirm_and_apply dialog, else None."""
+    params = ctx.params or {}
+    if ctx.method != "tools/call" or params.get("requestState") is None:
+        return None
+    if params.get("name") != "confirm_and_apply":
+        return None
+    return str((params.get("arguments") or {}).get("plan_id") or "")
+
+
+def _boundary_class():
+    """The SDK's request-state boundary, explaining a late dialog answer.
+
+    An answer after DIALOG_ANSWER_SECONDS (or one the server can no longer
+    unseal, after a key change) is refused by the SDK with the bare protocol
+    error "Invalid or expired requestState". For confirm_and_apply that
+    becomes a normal result saying the dialog expired and nothing changed.
+    The state is still refused: nothing runs on an answer that failed the
+    check, and every other method keeps the SDK's error.
+    """
+    import mcp_types
+    from mcp.server.request_state import RequestStateBoundary
+    from mcp.shared.exceptions import MCPError
+    from mcp_types import INVALID_PARAMS
+
+    class _ExplainingBoundary(RequestStateBoundary):
+        async def __call__(self, ctx, call_next):
+            plan_id = _late_dialog_answer(ctx)
+            if plan_id is not None:
+                try:
+                    self._unseal(ctx)
+                except MCPError as error:
+                    if error.code != INVALID_PARAMS:
+                        raise
+                    from adloop.safety.approval import dialog_answer_expired
+
+                    result = dialog_answer_expired(plan_id)
+                    return mcp_types.CallToolResult(
+                        content=[mcp_types.TextContent(type="text", text=json.dumps(result))],
+                        structured_content=result,
+                        is_error=False,
+                    )
+            return await super().__call__(ctx, call_next)
+
+    return _ExplainingBoundary
+
+
 def _seal_request_state(security) -> None:
     """Use *security* for the state a tool hands to the app between rounds."""
     from mcp.server.request_state import RequestStateBoundary
 
     mcp._request_state_security = security
     low_level = mcp._mcp_server
+    boundary = _boundary_class()
     low_level.middleware[:] = [
-        RequestStateBoundary(security, default_audience=low_level.name)
+        boundary(security, default_audience=low_level.name)
         if isinstance(m, RequestStateBoundary)
         else m
         for m in low_level.middleware
@@ -7935,7 +7983,9 @@ def confirm_and_apply(
     Confirmation dialogs: in apps that show dialogs instead, dry_run=false
     first asks the user in a dialog. A declined dialog returns NOT_CONFIRMED;
     an app that receives the dialog but never answers it gets
-    CONFIRMATION_UNANSWERED on the next call, with the ways out.
+    CONFIRMATION_UNANSWERED on the next call, with the ways out. An answer
+    after the dialog expired (one hour) returns CONFIRMATION_EXPIRED:
+    nothing was changed, and calling again shows a new dialog.
 
     Args:
         plan_id: The plan_id returned by a prior draft_*, update_*, add_*,
