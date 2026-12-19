@@ -15,7 +15,6 @@ Manage Google Ads, Microsoft Advertising and Reddit Ads, and report on LinkedIn 
 [![Google Ads API](https://img.shields.io/badge/Google%20Ads-API%20v25-4285F4.svg?logo=google-ads&logoColor=white)](https://developers.google.com/google-ads/api/docs/start)
 [![GA4 Data API](https://img.shields.io/badge/GA4-Data%20API-E37400.svg?logo=google-analytics&logoColor=white)](https://developers.google.com/analytics/devguides/reporting/data/v1)
 [![GitHub stars](https://img.shields.io/github/stars/kLOsk/adloop?style=social)](https://github.com/kLOsk/adloop)
-[![Smithery](https://img.shields.io/badge/Smithery-adloop-FF5601.svg)](https://smithery.ai/servers/adloop/adloop)
 [![kLOsk/adloop MCP server](https://glama.ai/mcp/servers/kLOsk/adloop/badges/score.svg)](https://glama.ai/mcp/servers/kLOsk/adloop)
 
 **[☁️ Skip the setup: use AdLoop Cloud (free plan, no card)](https://getadloop.com)** &nbsp;·&nbsp; or self-host: `pip install adloop`
