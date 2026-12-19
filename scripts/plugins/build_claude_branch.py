@@ -144,6 +144,7 @@ SKILL_REPLACEMENTS: list[tuple[str, str]] = [
     ("dashboard at getadloop.com", "dashboard"),
     (" (hello@getadloop.com)", ""),
     ("claude.ai", "Claude"),
+    (" (or at g.co/passkeys)", " (or in their Google account's security settings)"),
     (
         "(e.g. `example.com/Features/Pricing` instead of bare `example.com`)",
         "(e.g. the domain followed by `Features/Pricing` instead of the bare domain)",
