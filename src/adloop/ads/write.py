@@ -3301,8 +3301,17 @@ def confirm_and_apply(
     if (refusal := blocked_plan_refusal(config, plan, dry_run=dry_run)) is not None:
         return refusal
 
-    forced_by_config = bool(config.safety.require_dry_run) and not dry_run
-    if config.safety.require_dry_run:
+    from adloop.safety.extensions import family_for
+
+    # A plan family the host registered (its own settings, for example).
+    family = family_for(plan.operation)
+    # "Live changes off" guards ad and analytics accounts; a family that
+    # touches none of them keeps its normal flow.
+    live_changes_guard = config.safety.require_dry_run and (
+        family is None or family.ad_account_change
+    )
+    forced_by_config = bool(live_changes_guard) and not dry_run
+    if live_changes_guard:
         dry_run = True
 
     from adloop.ga4.write import GA4_OPERATIONS
@@ -3320,7 +3329,8 @@ def confirm_and_apply(
     # the Ads steps with validate_only and re-reads the GA4 ones.
     is_setup = plan.operation == "conversion_tracking_setup"
     platform_label = (
-        "Google Ads and Google Analytics" if is_setup
+        family.label if family is not None
+        else "Google Ads and Google Analytics" if is_setup
         else "Reddit Ads" if is_reddit
         else "Microsoft Advertising" if is_microsoft
         else "LinkedIn Ads" if is_linkedin
@@ -3339,7 +3349,9 @@ def confirm_and_apply(
         # Either way a failed check leaves dry_run_result unset, so two-phase
         # apply keeps refusing the real write.
         try:
-            if is_reddit or is_gtm or is_microsoft or is_linkedin or is_gsc:
+            if family is not None:
+                preflight_checks = family.preflight(config, plan)
+            elif is_reddit or is_gtm or is_microsoft or is_linkedin or is_gsc:
                 # Reddit, Microsoft Advertising, Tag Manager and Search
                 # Console have no validate-only mode for these calls; the dry
                 # run re-reads the target and re-runs the safety checks
@@ -3413,7 +3425,7 @@ def confirm_and_apply(
                 "Analytics by re-reading the property)"
                 if is_setup
                 else f"re-checked the target against {platform_label}"
-                if is_reddit or is_microsoft or is_linkedin or is_gtm or is_gsc or is_ga4 or is_ads_reread
+                if family is not None or is_reddit or is_microsoft or is_linkedin or is_gtm or is_gsc or is_ga4 or is_ads_reread
                 else "sent the change to Google Ads in validate-only mode"
             )
             return {
@@ -3467,6 +3479,12 @@ def confirm_and_apply(
                 "Google Ads validated its steps (validate_only) and the Google "
                 "Analytics steps were re-read, because the GA4 Admin API has no "
                 "validate-only mode. Nothing was changed."
+            )
+        elif preflight_checks is not None and family is not None:
+            response["checks"] = preflight_checks
+            response["note"] = (
+                f"The dry run re-read the {platform_label} settings and re-checked "
+                "the change; nothing was changed."
             )
         elif preflight_checks is not None:
             response["checks"] = preflight_checks
@@ -5129,6 +5147,11 @@ def _execute_plan(
     how many calls Google validated; any rejection raises.
     """
     from adloop.ads.client import get_ads_client, normalize_customer_id
+    from adloop.safety.extensions import family_for
+
+    # A family the host registered carries its own executor.
+    if (family := family_for(plan.operation)) is not None:
+        return family.preflight(config, plan) if validate_only else family.apply(config, plan)
 
     # Reddit plans have their own executors and never touch Google: the
     # branch sits before the Ads client is built AND before the customer

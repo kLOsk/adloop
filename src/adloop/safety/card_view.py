@@ -455,7 +455,14 @@ def _effect(operation: str, entity_type: str, changes: dict) -> tuple[str, str] 
         if _has_value(changes.get("bidding_strategy")):
             return _NEW_BID_STRATEGY
         return _NEW_BUDGET if _is_number(changes.get("daily_budget")) else None
-    return _EFFECTS.get(operation)
+    if (effect := _EFFECTS.get(operation)) is not None:
+        return effect
+    from adloop.safety.extensions import family_for
+
+    family = family_for(operation or "")
+    if family is not None and family.effect is not None:
+        return family.effect(operation, changes)
+    return None
 
 
 def _texts(items: Any) -> list[tuple[str, str]]:
