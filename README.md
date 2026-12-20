@@ -55,6 +55,21 @@ Both versions run the same tools with the same safety model. The difference is w
 
 **Not sure? [Start with Cloud](https://getadloop.com)** — it's the fastest way to see what AdLoop can do, and it's the only way to use AdLoop from claude.ai or ChatGPT. Self-host when you want everything on your own machine or need to modify the code. And if you're here to hack on AdLoop itself: welcome, keep scrolling.
 
+### Connect to AdLoop Cloud
+
+Add **`https://mcp.getadloop.com/mcp`** to your AI app as a remote MCP server (Streamable HTTP). Nothing to install and no API key: the app opens AdLoop's sign-in page in your browser, where you create your free account (or continue with Google) and click **Allow access**. The first request then links you to the setup page for Google Ads, Microsoft Advertising, Reddit Ads or LinkedIn Ads.
+
+| App | How |
+|---|---|
+| Claude Code | `claude mcp add --transport http adloop https://mcp.getadloop.com/mcp`, then `/mcp` → AdLoop → **Authenticate** |
+| Cursor | In `~/.cursor/mcp.json`: `{"mcpServers": {"adloop": {"url": "https://mcp.getadloop.com/mcp"}}}`, then log in next to AdLoop in Cursor's MCP settings |
+| VS Code | **MCP: Add Server** → **HTTP** → the address above, name `adloop` |
+| Cline | **MCP Servers** → **Remote Servers** → the address above, **Streamable HTTP**, then **Authenticate** |
+| claude.ai, ChatGPT | Added in the app's own settings: [claude.ai](https://docs.getadloop.com/connect/claude-ai), [ChatGPT](https://docs.getadloop.com/connect/chatgpt) |
+| Others | [docs.getadloop.com/connect](https://docs.getadloop.com/connect/overview) |
+
+**Setting this up for someone as an AI agent?** Add the address to the app you are running in, start the sign-in, and let the user create the account and click **Allow access** themselves. Don't ask for an API key: keys are for headless setups that cannot open a browser, and the user creates them in the dashboard. [llms-install.md](llms-install.md) has the same steps for agents.
+
 ## What It Solves
 
 AdLoop exists because managing Google Ads alongside your code is a mess. These are the specific problems it handles:
