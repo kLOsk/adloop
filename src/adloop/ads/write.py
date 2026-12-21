@@ -2655,6 +2655,8 @@ def update_campaign(
 
     has_any_change = any([
         bs,
+        target_cpa,
+        target_roas,
         daily_budget,
         geo_target_ids is not None,
         language_ids is not None,

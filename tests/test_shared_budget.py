@@ -217,7 +217,9 @@ def test_a_target_alone_is_sent_with_the_strategy_the_campaign_has(config):
 ])
 def test_a_target_nothing_would_use_is_refused_instead_of_shown(config, kwargs, strategy, problem):
     with _reads(strategy=strategy):
-        assert problem in _update(config, **kwargs)["details"][0]
+        details = _update(config, **kwargs)["details"]
+    # The one problem, not also "no changes specified".
+    assert len(details) == 1 and problem in details[0]
 
 
 def test_a_switch_to_another_strategy_names_the_target_it_drops(config):
