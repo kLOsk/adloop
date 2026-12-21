@@ -6014,9 +6014,13 @@ def update_campaign(
             MAXIMIZE_CONVERSION_VALUE | TARGET_SPEND | MANUAL_CPC. Empty leaves
             the strategy unchanged.
         target_cpa: Target CPA in the account's currency; required if
-            bidding_strategy is TARGET_CPA. 0 leaves it unchanged.
+            bidding_strategy is TARGET_CPA. Alone, it changes the target of a
+            campaign that already bids for conversions. bidding_strategy
+            MAXIMIZE_CONVERSIONS without target_cpa REMOVES the current
+            target: pass it again to keep it.
         target_roas: Target ROAS as a ratio (e.g. 4.0 = 400%); required if
-            bidding_strategy is TARGET_ROAS. 0 leaves it unchanged.
+            bidding_strategy is TARGET_ROAS. Alone, and left out next to
+            MAXIMIZE_CONVERSION_VALUE, it works like target_cpa.
         daily_budget: New daily budget in the account's currency (not micros),
             at most the config's max_daily_budget. 0 leaves it unchanged. On a
             shared budget it is the amount for every campaign sharing it.
@@ -9821,7 +9825,9 @@ def update_linkedin_campaign(
         ad_account_id: LinkedIn ad account id. Empty uses the config default.
         campaign_id: The campaign's id (get_linkedin_campaigns).
         daily_budget: New daily budget in the account currency.
-        total_budget: New lifetime budget in the account currency.
+        total_budget: New lifetime budget in the account currency. On a
+            campaign without a daily budget, its share per day until the end
+            date is checked against the daily cap.
         bid: New bid, target cost or cost cap per the campaign's bidding,
             in the account currency.
         end_date: New last day, YYYY-MM-DD.
@@ -9854,7 +9860,9 @@ def update_linkedin_campaign_group(
     Args:
         ad_account_id: LinkedIn ad account id. Empty uses the config default.
         campaign_group_id: The group's id (get_linkedin_campaign_groups).
-        total_budget: New total budget in the account currency.
+        total_budget: New total budget in the account currency. In a group
+            with budget optimization, its share per day until the end date is
+            checked against the daily cap.
         end_date: New last day, YYYY-MM-DD.
         remove_end_date: Remove the end date.
     """
@@ -9946,7 +9954,8 @@ def draft_linkedin_campaign(
             usual one for the language.
         daily_budget: Daily budget in the account currency.
         total_budget: Optional lifetime budget (with an end_date when there
-            is no daily budget).
+            is no daily budget; its share per day is then checked against the
+            daily cap).
         bidding: "automated" (default, LinkedIn bids for the objective),
             "manual" (your bid per click or per 1,000 impressions) or
             "target_cost" (website visits and engagement).

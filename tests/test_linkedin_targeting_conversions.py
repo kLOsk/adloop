@@ -47,6 +47,7 @@ def _ms(days_ago: int) -> int:
 class Api:
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
+        self.segment_name: str | None = "Website visitors"
         self.campaigns = [
             {"id": 1, "name": "A", "status": "ACTIVE", "campaignGroup": "urn:li:sponsoredCampaignGroup:9",
              "objectiveType": "WEBSITE_CONVERSION", "targetingCriteria": TARGETING},
@@ -88,7 +89,9 @@ class Api:
             elements = [{"urn": u, "name": ENTITY_NAMES[u], "facetUrn": "x"} for u in wanted]
             return {"elements": elements + elements}
         if path.startswith("adSegments/"):
-            return {"name": "Website visitors"}
+            if self.segment_name is None:
+                raise RuntimeError("not yours")
+            return {"name": self.segment_name}
         if path == "insightTags":
             return {"elements": self.tags}
         if path == "insightTagDomains":
@@ -242,3 +245,22 @@ def test_silent_tag_disabled_stale_and_loose_conversions(api):
 def test_tag_without_any_domain(api):
     api.domains = []
     assert any("never received it from a website" in i for i in _setup()["insights"])
+
+
+def test_an_accounts_audience_name_stays_with_that_account(api):
+    from adloop.runtime import use_runtime
+
+    segment = "urn:li:adSegment:55"
+    with use_runtime(_config(), tenant="1"):
+        assert tgt.resolve_values(_config(), [segment, "urn:li:geo:101282230"])[0] == {
+            segment: "Website visitors", "urn:li:geo:101282230": "Germany"}
+        first = len(api.calls)
+        tgt.resolve_values(_config(), [segment, "urn:li:geo:101282230"])
+        assert len(api.calls) == first  # cached for this account
+
+    api.segment_name = None
+    with use_runtime(_config(), tenant="2"):
+        names, _ = tgt.resolve_values(_config(), [segment, "urn:li:geo:101282230"])
+    assert names[segment] == ""  # LinkedIn did not name it for this account
+    assert names["urn:li:geo:101282230"] == "Germany"
+    assert api.calls[-1][0] == "adSegments/55"

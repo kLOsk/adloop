@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from adloop.linkedin_ads.client import li_get, li_write, urn, urn_id
 from adloop.linkedin_ads.read import account_meta
-from adloop.linkedin_ads.write import _blocked, _store, _validation_error
+from adloop.linkedin_ads.write import _blocked, _store, _validation_error, li_create
 
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
@@ -376,7 +376,7 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     preflight(config, plan)
     data = plan.apply_payload()
     if plan.operation == "linkedin_create_lead_form":
-        _, headers = li_write(config, "leadForms", data["body"], restli_method="CREATE")
+        headers = li_create(config, "leadForms", data["body"], "lead form")
         new_id = next((str(v) for k, v in (headers or {}).items() if k.lower() == "x-restli-id"), "")
         return {"lead_form_id": urn_id(new_id) or None, "name": data.get("entity_name"), "state": "PUBLISHED",
                 "next_step": "Use it in a lead generation ad: draft_linkedin_ad with lead_form_id."}

@@ -182,3 +182,37 @@ def test_archiving_a_form_needs_a_double_confirmation(linkedin):
     draft = L.draft_linkedin_lead_form_update(_config(), lead_form_id="77", archive=True)
     assert draft["requires_double_confirm"] is True
     assert draft["changes"]["new_state"] == "ARCHIVED"
+
+
+def test_a_new_campaign_with_only_a_total_budget_is_held_to_the_daily_cap(linkedin):
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    base = dict(campaign_group_id="11", name="x", objective="website_visits", targeting={"locations": [GEO]},
+                start_date=(today + timedelta(days=1)).isoformat(), end_date=(today + timedelta(days=10)).isoformat())
+    assert "exceeds maximum 100.00" in C.draft_linkedin_campaign(_config(), total_budget=5000, **base)["error"]
+    draft = C.draft_linkedin_campaign(_config(), total_budget=900, **base)
+    assert draft["changes"]["daily_equivalent"] == 90.0
+    # With a daily budget the total is a limit, not a rate.
+    assert "plan_id" in C.draft_linkedin_campaign(_config(), total_budget=5000, daily_budget=50, **base)
+
+    config = _config()
+    config.safety.max_daily_budget = 50
+    with pytest.raises(ValueError, match="exceeds maximum 50.00"):
+        W.preflight(config, get_plan(draft["plan_id"]))
+
+
+@pytest.mark.parametrize("status, retired", [(0, True), (503, True), (400, False)])
+def test_a_create_without_an_answer_is_not_left_to_be_repeated(linkedin, monkeypatch, status, retired):
+    from adloop.safety.outcomes import PartialApplyError
+
+    config = _config()
+    draft = C.draft_linkedin_campaign_group(config, name="G")
+
+    def lost(*_args, **_kwargs):
+        raise LinkedInAdsApiError("Could not reach LinkedIn for x (ReadTimeout); try again.", status=status)
+
+    monkeypatch.setattr(W, "li_write", lost)
+    with pytest.raises(PartialApplyError if retired else LinkedInAdsApiError) as err:
+        W.apply_plan(config, get_plan(draft["plan_id"]))
+    assert ("may or may not exist" in str(err.value) and "try again" not in str(err.value)) is retired

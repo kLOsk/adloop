@@ -240,3 +240,85 @@ def test_an_unmapped_account_gets_a_hint_that_names_the_portal_page():
 
     assert result["auth_error"] == "LINKEDIN_ADS_ACCOUNT_NOT_MAPPED"
     assert "View Ad Accounts" in result["hint"]
+
+
+# ---------------------------------------------------------------------------
+# Total budgets and the daily cap (100 a day here)
+# ---------------------------------------------------------------------------
+
+
+def _in(days: int) -> str:
+    return (datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat()
+
+
+def _only_total(linkedin, amount: str, days: int) -> dict:
+    """The campaign, with a total budget and an end date instead of a daily budget."""
+    campaign = linkedin["entities"][f"adAccounts/{ACCOUNT}/adCampaigns/22"]
+    del campaign["dailyBudget"]
+    campaign["totalBudget"] = {"amount": amount, "currencyCode": "EUR"}
+    campaign["runSchedule"] = {"start": START_MS, "end": W._end_of_day_ms(datetime.now(timezone.utc).date() + timedelta(days=days))}
+    return campaign
+
+
+def _only_total_budget(linkedin, amount: str) -> None:
+    linkedin["entities"][f"adAccounts/{ACCOUNT}/adCampaigns/22"]["totalBudget"]["amount"] = amount
+
+
+def test_a_total_budget_without_a_daily_one_counts_against_the_cap_by_its_share_per_day(linkedin):
+    config = _config()
+    _only_total(linkedin, "500.00", 10)
+    refused = W.draft_linkedin_campaign_update(config, campaign_id="22", total_budget=2000)
+    assert "exceeds maximum 100.00" in refused["error"] and "days left" in refused["error"]
+
+    fits = W.draft_linkedin_campaign_update(config, campaign_id="22", total_budget=900)
+    assert fits["changes"]["daily_equivalent"] == 90.0
+    _apply(config, fits)
+
+    # A daily budget holds the spending back itself, so the total is only a limit.
+    campaign = linkedin["entities"][f"adAccounts/{ACCOUNT}/adCampaigns/22"]
+    campaign["dailyBudget"] = {"amount": "50.00", "currencyCode": "EUR"}
+    assert "plan_id" in W.draft_linkedin_campaign_update(config, campaign_id="22", total_budget=2000)
+
+
+def test_an_earlier_end_date_squeezes_the_total_budget_into_fewer_days(linkedin):
+    config = _config()
+    _only_total(linkedin, "900.00", 10)
+    assert "exceeds" in W.draft_linkedin_campaign_update(config, campaign_id="22", end_date=_in(3))["error"]
+    assert "exceeds" in W.draft_linkedin_campaign_update(config, campaign_id="22", remove_end_date=True)["error"]
+    # Later spreads it thinner, which never needs the cap.
+    _only_total_budget(linkedin, "9000.00")
+    assert "plan_id" in W.draft_linkedin_campaign_update(config, campaign_id="22", end_date=_in(20))
+
+
+def test_the_only_budget_of_a_campaign_is_not_removed(linkedin):
+    _only_total(linkedin, "500.00", 10)
+    assert "only limit" in W.draft_linkedin_campaign_update(_config(), campaign_id="22", remove_total_budget=True)["error"]
+    assert "plan_id" in W.draft_linkedin_campaign_update(_config(), campaign_id="22", remove_total_budget=True, daily_budget=40)
+
+
+def test_the_cap_and_the_daily_budget_are_checked_again_at_apply(linkedin):
+    config = _config()
+    campaign = _only_total(linkedin, "500.00", 10)
+    plan = get_plan(W.draft_linkedin_campaign_update(config, campaign_id="22", total_budget=900)["plan_id"])
+    config.safety.max_daily_budget = 50
+    with pytest.raises(ValueError, match="exceeds maximum 50.00"):
+        W.apply_plan(config, plan)
+    config.safety.max_daily_budget = 100
+    campaign["runSchedule"] = {"start": START_MS, "end": campaign["runSchedule"]["end"] - 86_400_000}
+    with pytest.raises(ValueError, match="runSchedule changed"):
+        W.apply_plan(config, plan)
+    assert linkedin["writes"] == []
+
+
+def test_a_group_total_counts_only_when_linkedin_spends_from_it(linkedin):
+    config = _config()
+    group = linkedin["entities"][f"adAccounts/{ACCOUNT}/adCampaignGroups/11"]
+    limit = W.draft_linkedin_campaign_group_update(config, campaign_group_id="11", total_budget=5000, end_date=_in(10))
+    assert "daily_equivalent" not in limit["changes"]
+
+    group["budgetOptimization"] = {"budgetOptimizationStrategy": "DYNAMIC"}
+    refused = W.draft_linkedin_campaign_group_update(config, campaign_group_id="11", total_budget=5000, end_date=_in(10))
+    assert "exceeds maximum 100.00" in refused["error"]
+    fits = W.draft_linkedin_campaign_group_update(config, campaign_group_id="11", total_budget=900, end_date=_in(10))
+    assert fits["changes"]["daily_equivalent"] == 90.0 and "budget optimization is on" in fits["warnings"][0]
+    _apply(config, fits)

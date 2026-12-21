@@ -98,7 +98,7 @@ def resolve_facet(config: AdLoopConfig, facet: str) -> str:
 
 
 def search_linkedin_targeting(config: AdLoopConfig, *, facet: str, query: str = "", limit: int = 25) -> dict:
-    from adloop.linkedin_ads.targeting import _names, _lock as names_lock, facet_label
+    from adloop.linkedin_ads.targeting import facet_label, remember_names
 
     name = resolve_facet(config, facet)
     finders = facet_finders(config)[name]
@@ -122,8 +122,7 @@ def search_linkedin_targeting(config: AdLoopConfig, *, facet: str, query: str = 
               for e in payload.get("elements") or [] if isinstance(e, dict) and e.get("urn")]
     if how == "full list" and query:
         values = [v for v in values if query.lower() in v["name"].lower()]
-    with names_lock:
-        _names.update({v["urn"]: v["name"] for v in values if v["name"]})
+    remember_names({v["urn"]: v["name"] for v in values})
     total = len(values)
     return {
         "facet": name,

@@ -156,6 +156,61 @@ def _money_value(amount: float, currency: str) -> dict:
     return {"amount": f"{amount:.2f}", "currencyCode": currency}
 
 
+def total_per_day(total: float, start_ms: Any, end_ms: Any) -> float:
+    """What a total budget comes to per day until its end date.
+
+    Counted from now when the campaign already runs: days that have passed
+    must not thin out the share. What was spent is not known here, so the
+    whole budget counts, as for Reddit's lifetime budgets. Without an end
+    date the whole amount could go in a day.
+    """
+    if not end_ms:
+        return round(total, 2)
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    left = int(end_ms) + 1 - max(int(start_ms or 0), now)
+    return round(total / max(left // 86_400_000, 1), 2)
+
+
+def total_budget_refusal(per_day: float, config: AdLoopConfig) -> str | None:
+    """The daily cap applied to a total budget that no daily budget holds back."""
+    from adloop.safety.guards import SafetyViolation, check_budget_cap
+
+    try:
+        check_budget_cap(per_day, config.safety)
+    except SafetyViolation as e:
+        return f"{e}. That is the total budget divided by the days left until the end date."
+    return None
+
+
+def shares_group_budget(group: dict) -> bool:
+    """Whether LinkedIn spends the group's budget across its campaigns (budget
+    optimization). Otherwise a group total only limits what they spend."""
+    strategy = (group.get("budgetOptimization") or {}).get("budgetOptimizationStrategy")
+    return str(strategy or "") == "DYNAMIC"
+
+
+def li_create(config: AdLoopConfig, path: str, body: dict, what: str) -> dict:
+    """POST something new and return the response headers, which name its id.
+
+    LinkedIn creates have no idempotency key. When the answer is lost, the
+    thing may exist, so the plan is retired instead of left to be repeated.
+    """
+    from adloop.linkedin_ads.auth import LinkedInAdsApiError
+    from adloop.safety.outcomes import PartialApplyError
+
+    try:
+        _, headers = li_write(config, path, body, restli_method="CREATE")
+    except LinkedInAdsApiError as exc:
+        if 0 < exc.status < 500:
+            raise
+        raise PartialApplyError(
+            f"LinkedIn did not confirm the new {what} ({str(exc).removesuffix('; try again.')}). It may or may "
+            "not exist: check Campaign Manager before drafting it again.",
+            unknown=True,
+        ) from None
+    return headers
+
+
 def _fingerprint(entity: dict, fields: list[str]) -> dict:
     """The current values of the fields a plan changes, compared again at apply."""
     return {field: entity.get(field) for field in fields}
@@ -396,6 +451,24 @@ def draft_linkedin_campaign_update(
             warnings.append("Without an end date, the campaign keeps running and spending until it is paused.")
         fields.append("runSchedule")
 
+    # Without a daily budget the total budget is what LinkedIn spends from,
+    # so its share per day counts against the daily cap.
+    per_day = None
+    if daily is None and not _money(campaign.get("dailyBudget")):
+        if remove_total_budget:
+            return {"error": "The campaign has no daily budget, so its total budget is its only limit. Give daily_budget in the same call."}
+        total_after = total if total is not None else _money(campaign.get("totalBudget"))
+        before, after = campaign.get("runSchedule") or {}, patch_set.get("runSchedule") or campaign.get("runSchedule") or {}
+        sooner = after.get("end") != before.get("end") and (
+            not after.get("end") or int(after["end"]) < int(before.get("end") or 0)
+        )
+        if total_after and (total is not None or sooner):
+            per_day = total_per_day(total_after, after.get("start"), after.get("end"))
+            if refusal := total_budget_refusal(per_day, config):
+                return {"error": refusal}
+            changes["daily_equivalent"] = per_day
+            fields += [f for f in ("dailyBudget", "totalBudget", "runSchedule") if f not in fields]
+
     serving = _not_serving(campaign)
     if serving:
         warnings.append("LinkedIn reports serving holds on this campaign: " + ", ".join(serving) + ".")
@@ -405,7 +478,7 @@ def draft_linkedin_campaign_update(
     if patch_delete:
         patch["$delete"] = patch_delete
     payload = {"ad_account_id": account, "patch": patch, "fingerprint": _fingerprint(campaign, fields),
-               "daily_budget": daily, "bid": new_bid}
+               "daily_budget": daily, "total_per_day": per_day, "bid": new_bid}
     return _store(operation, "campaign", campaign_id, account, changes, payload, warnings=warnings, double=double)
 
 
@@ -468,7 +541,11 @@ def draft_linkedin_campaign_group_update(
         changes["new_total_budget"] = total
         patch_set["totalBudget"] = _money_value(total, currency)
         fields.append("totalBudget")
-        warnings.append("The group's total budget caps every campaign in it together.")
+        warnings.append(
+            "LinkedIn spends the group's total budget across its campaigns (budget optimization is on)."
+            if shares_group_budget(group)
+            else "The group's total budget caps every campaign in it together."
+        )
     if end_day is not None or remove_end_date:
         run = group.get("runSchedule") or {}
         start_ms = run.get("start")
@@ -503,7 +580,20 @@ def draft_linkedin_campaign_group_update(
             ) + "."
         }
 
-    payload = {"ad_account_id": account, "patch": {"$set": patch_set}, "fingerprint": _fingerprint(group, fields)}
+    per_day = None
+    if shares_group_budget(group):
+        total_after = total if total is not None else _money(group.get("totalBudget"))
+        before_end = (group.get("runSchedule") or {}).get("end")
+        sooner = bool(run_after.get("end")) and int(run_after["end"]) < int(before_end or 0)
+        if total_after and (total is not None or sooner):
+            per_day = total_per_day(total_after, run_after.get("start"), run_after.get("end"))
+            if refusal := total_budget_refusal(per_day, config):
+                return {"error": refusal}
+            changes["daily_equivalent"] = per_day
+            fields += [f for f in ("totalBudget", "runSchedule", "budgetOptimization") if f not in fields]
+
+    payload = {"ad_account_id": account, "patch": {"$set": patch_set}, "fingerprint": _fingerprint(group, fields),
+               "total_per_day": per_day}
     return _store(operation, "campaign_group", group_id, account, changes, payload, warnings=warnings, double=double)
 
 
@@ -540,6 +630,10 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
                 raise ValueError(f"{field} changed in LinkedIn since the draft; draft again.")
         if data.get("daily_budget") is not None:
             check_budget_cap(float(data["daily_budget"]), config.safety)
+            checks["budget_cap_ok"] = True
+        if data.get("total_per_day") is not None:
+            if refusal := total_budget_refusal(float(data["total_per_day"]), config):
+                raise ValueError(refusal)
             checks["budget_cap_ok"] = True
         if data.get("bid") is not None:
             current = _money(entity.get("unitCost"))

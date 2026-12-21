@@ -18,7 +18,7 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from adloop.linkedin_ads.client import li_get, li_write, urn, urn_id
+from adloop.linkedin_ads.client import li_get, urn, urn_id
 from adloop.linkedin_ads.read import _money, account_meta
 from adloop.linkedin_ads.write import (
     _amount,
@@ -29,6 +29,9 @@ from adloop.linkedin_ads.write import (
     _store,
     _validation_error,
     fetch,
+    li_create,
+    total_budget_refusal,
+    total_per_day,
 )
 
 if TYPE_CHECKING:
@@ -313,6 +316,13 @@ def draft_linkedin_campaign(
     schedule: dict[str, Any] = {"start": start_ms}
     if end_day is not None:
         schedule["end"] = _end_of_day_ms(end_day)
+    # Without a daily budget the total budget is what LinkedIn spends from,
+    # so its share per day counts against the daily cap.
+    per_day = None
+    if daily is None and total is not None:
+        per_day = total_per_day(total, start_ms, schedule.get("end"))
+        if refusal := total_budget_refusal(per_day, config):
+            return {"error": refusal}
     body: dict[str, Any] = {
         "account": urn("sponsoredAccount", account),
         "campaignGroup": urn("sponsoredCampaignGroup", group_id),
@@ -362,6 +372,7 @@ def draft_linkedin_campaign(
         "bid": bid_amount,
         "daily_budget": daily,
         "total_budget": total,
+        "daily_equivalent": per_day,
         "currency": currency,
         "start_date": start_day,
         "end_date": end_day.isoformat() if end_day else "none",
@@ -390,7 +401,8 @@ def draft_linkedin_campaign(
         warnings.append("Audience expansion is on: LinkedIn also reaches people similar to the targeting.")
     if group.get("status") != "ACTIVE":
         warnings.append(f"The group '{group.get('name')}' is {group.get('status')}; it must be active too before anything delivers.")
-    payload = {"ad_account_id": account, "body": body, "campaign_group_id": group_id, "daily": daily}
+    payload = {"ad_account_id": account, "body": body, "campaign_group_id": group_id, "daily": daily,
+               "total_per_day": per_day}
     return _store(operation, "campaign", "", account, changes, payload, warnings=warnings)
 
 
@@ -518,6 +530,10 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
         if data.get("daily") is not None:
             check_budget_cap(float(data["daily"]), config.safety)
             checks["budget_cap_ok"] = True
+        if data.get("total_per_day") is not None:
+            if refusal := total_budget_refusal(float(data["total_per_day"]), config):
+                raise ValueError(refusal)
+            checks["budget_cap_ok"] = True
         checks["campaign_group"] = group.get("name")
         return checks
     if plan.operation == "linkedin_create_ad":
@@ -539,7 +555,9 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
         "linkedin_create_campaign": ("adCampaigns", "campaign_id"),
         "linkedin_create_ad": ("creatives", "creative_id"),
     }[plan.operation]
-    _, headers = li_write(config, f"adAccounts/{account}/{collection[0]}", data["body"], restli_method="CREATE")
+    headers = li_create(
+        config, f"adAccounts/{account}/{collection[0]}", data["body"], collection[1].removesuffix("_id").replace("_", " ")
+    )
     new_id = urn_id(_created_id(headers))
     return {
         collection[1]: new_id or None,

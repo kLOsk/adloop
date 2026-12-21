@@ -6,8 +6,9 @@ facet URN (``urn:li:adTargetingFacet:jobFunctions``) with value URNs
 ``adTargetingEntities?q=urns`` finder names any of those values in one
 call, whatever the facet (places, functions, industries, company sizes,
 languages, skills, companies, ...), so one lookup serves every campaign.
-Names are public taxonomy and cached per process; a value LinkedIn does not
-name keeps its URN.
+Names of public taxonomy are cached per process, names an ad account gave
+(matched audiences) per account owner; a value LinkedIn does not name keeps
+its URN.
 """
 
 from __future__ import annotations
@@ -57,8 +58,30 @@ _PLACE_FACETS = {"locations", "profileLocations", "ipLocations", "interfaceLocal
 _BATCH = 50
 _MAX_CACHED = 20_000
 
+# Value URNs whose name is the same for everyone. Any other kind is taken for
+# account data, like urn:li:adSegment, and never crosses tenants.
+_PUBLIC_KINDS = frozenset({
+    "geo", "country", "region", "locale", "function", "seniority", "title", "skill", "industry",
+    "staffCountRange", "organization", "company", "revenue", "growthRate", "companyCategory", "degree",
+    "fieldOfStudy", "school", "group", "memberBehavior", "interest", "yearsOfExperienceRange", "ageRange",
+    "gender",
+})
+
 _names: dict[str, str] = {}
 _lock = threading.Lock()
+
+
+def _cache_key(value: str) -> str:
+    from adloop.runtime import current_tenant
+
+    parts = value.split(":")
+    public = len(parts) > 3 and parts[2] in _PUBLIC_KINDS
+    return value if public else f"{current_tenant()}|{value}"
+
+
+def remember_names(names: dict[str, str]) -> None:
+    with _lock:
+        _names.update({_cache_key(urn): name for urn, name in names.items() if name})
 
 
 def reset_name_cache() -> None:
@@ -92,7 +115,7 @@ def resolve_values(config: AdLoopConfig, values: list[str]) -> tuple[dict[str, s
     with _lock:
         if len(_names) > _MAX_CACHED:
             _names.clear()
-        missing = [v for v in dict.fromkeys(values) if v and v not in _names]
+        missing = [v for v in dict.fromkeys(values) if v and _cache_key(v) not in _names]
     note = None
     found: dict[str, str] = {}
     for start in range(0, len(missing), _BATCH):
@@ -110,9 +133,9 @@ def resolve_values(config: AdLoopConfig, values: list[str]) -> tuple[dict[str, s
             name = _segment_name(config, value)
             if name:
                 found[value] = name
+    remember_names(found)
     with _lock:
-        _names.update(found)
-        return {v: _names.get(v, "") for v in values}, note
+        return {v: _names.get(_cache_key(v), "") for v in values}, note
 
 
 def _groups(criteria: Any) -> tuple[list[dict[str, list[str]]], dict[str, list[str]]]:
