@@ -217,3 +217,31 @@ class TestMoney:
     def test_rate_limit_header_parsing(self):
         assert client._rate_limit_reset({"RateLimit": '"a";r=3;t=12,"b";r=0;t=7'}) == 7
         assert client._rate_limit_reset({}) is None
+
+
+class TestLostAnswers:
+    """A change whose answer never came may have been made; a read just failed."""
+
+    @pytest.mark.parametrize("method, error, unanswered", [
+        ("POST", "ReadTimeout", True),
+        ("POST", "ConnectionError", True),
+        ("PATCH", "ReadTimeout", True),
+        ("POST", "ConnectTimeout", False),
+        ("GET", "ReadTimeout", False),
+    ])
+    def test_a_broken_connection(self, config, creds, method, error, unanswered):
+        import requests
+
+        with patch("requests.request", side_effect=getattr(requests, error)("boom token-abc")):
+            with pytest.raises(RedditApiError) as err:
+                client.reddit_request(config, method, "ad_accounts/a2_x/campaigns")
+        assert err.value.unanswered is unanswered
+        assert ("may or may not" in str(err.value)) is unanswered
+        assert "token-abc" not in str(err.value)
+
+    @pytest.mark.parametrize("status, unanswered", [(400, False), (403, False), (500, True), (504, True)])
+    def test_an_error_answer(self, config, creds, status, unanswered):
+        with patch("requests.request", return_value=_Resp(status, {"error": {"message": "x"}})):
+            with pytest.raises(RedditApiError) as err:
+                client.reddit_post(config, "ad_accounts/a2_x/campaigns", {})
+        assert err.value.unanswered is unanswered

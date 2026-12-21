@@ -69,11 +69,15 @@ class RedditApiError(Exception):
         status: int = 0,
         url: str = "",
         reset_seconds: int | None = None,
+        unanswered: bool = False,
     ):
         super().__init__(message)
         self.status = status
         self.url = url
         self.reset_seconds = reset_seconds
+        # The request went out and no answer came back: a change may have
+        # been made. A 5xx says as little.
+        self.unanswered = unanswered or status >= 500
 
 
 def build_user_agent(config: AdLoopConfig) -> str:

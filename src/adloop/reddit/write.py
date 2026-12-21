@@ -2276,8 +2276,31 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     return checks
 
 
+def _create(config: AdLoopConfig, path: str, payload: dict, what: str) -> dict:
+    """POST something new and return it.
+
+    Reddit creates have no idempotency key. When the answer is lost, the
+    thing may exist, so the plan is retired instead of left to be repeated.
+    """
+    from adloop.reddit.auth import RedditApiError
+    from adloop.safety.outcomes import PartialApplyError
+
+    try:
+        return data_of(reddit_post(config, path, {"data": payload}))
+    except RedditApiError as exc:
+        if not exc.unanswered:
+            raise
+        raise PartialApplyError(
+            f"Reddit did not confirm the new {what} ({exc}). It may or may not exist: check Reddit Ads "
+            "Manager before drafting it again.",
+            unknown=True,
+        ) from None
+
+
 def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     """Execute a Reddit plan. Called by ``confirm_and_apply`` after the gate."""
+    from adloop.safety.outcomes import PartialApplyError
+
     _require_scope_for_writes(config)
     changes = plan.changes or {}
     account = changes.get("ad_account_id") or plan.customer_id
@@ -2313,9 +2336,18 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
             result["click_url"] = data.get("click_url")
             result["updated_fields"] += sorted(changes["patch"].keys())
         if changes.get("post_patch") and changes.get("post_id"):
-            post = data_of(
-                reddit_patch(config, f"posts/{changes['post_id']}", {"data": changes["post_patch"]})
-            )
+            try:
+                post = data_of(
+                    reddit_patch(config, f"posts/{changes['post_id']}", {"data": changes["post_patch"]})
+                )
+            except Exception as exc:
+                if not result["updated_fields"]:
+                    raise
+                done = ", ".join(result["updated_fields"])
+                raise PartialApplyError(
+                    f"The ad was changed ({done}), but the comment setting on its post was not: {exc}",
+                    created={"updated_fields": result["updated_fields"]},
+                ) from exc
             result["allow_comments"] = post.get("allow_comments", changes["post_patch"].get("allow_comments"))
             result["updated_fields"].append("allow_comments")
         return result
@@ -2335,7 +2367,7 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     if op == "reddit_create_campaign":
         payload = dict(changes["payload"])
         payload["configured_status"] = "PAUSED"
-        data = data_of(reddit_post(config, f"ad_accounts/{account}/campaigns", {"data": payload}))
+        data = _create(config, f"ad_accounts/{account}/campaigns", payload, "campaign")
         return {
             "campaign_id": data.get("id"),
             "name": data.get("name"),
@@ -2347,7 +2379,7 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     if op == "reddit_create_ad_group":
         payload = dict(changes["payload"])
         payload["configured_status"] = "PAUSED"
-        data = data_of(reddit_post(config, f"ad_accounts/{account}/ad_groups", {"data": payload}))
+        data = _create(config, f"ad_accounts/{account}/ad_groups", payload, "ad group")
         return {
             "ad_group_id": data.get("id"),
             "campaign_id": data.get("campaign_id", payload.get("campaign_id")),
@@ -2358,9 +2390,7 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
         }
 
     if op == "reddit_create_custom_audience":
-        data = data_of(
-            reddit_post(config, f"ad_accounts/{account}/custom_audiences", {"data": changes["payload"]})
-        )
+        data = _create(config, f"ad_accounts/{account}/custom_audiences", changes["payload"], "audience")
         return {
             "audience_id": data.get("id"),
             "name": data.get("name", changes["payload"].get("name")),
@@ -2380,24 +2410,26 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
             post = get_reddit_post(config, post_id) or {"id": post_id}
         else:
             post_payload = _resolve_uploads(changes["post"])
-            post = data_of(reddit_post(config, f"profiles/{profile_id}/posts", {"data": post_payload}))
+            post = _create(config, f"profiles/{profile_id}/posts", post_payload, "post")
             post_id = post.get("id")
             if not post_id:
-                raise ValueError("Reddit created the post but returned no post id; check Ads Manager.")
+                raise PartialApplyError("Reddit created the post but returned no post id; check Ads Manager.")
         ad_payload = dict(changes["ad"])
         ad_payload["post_id"] = post_id
         ad_payload["configured_status"] = "PAUSED"
         try:
-            ad = data_of(reddit_post(config, f"ad_accounts/{account}/ads", {"data": ad_payload}))
+            ad = _create(config, f"ad_accounts/{account}/ads", ad_payload, "ad")
         except Exception as exc:
             if changes.get("existing_post_id"):
                 raise
-            # The post exists now; say so instead of leaving an orphan the
-            # user cannot find.
-            raise ValueError(
+            # The post is public now. Say where it is, and retire the plan:
+            # applying it again would publish the post a second time.
+            raise PartialApplyError(
                 f"The post was created (post_id {post_id}, {post.get('post_url') or 'no url'}) "
-                f"but the ad could not be: {exc}. Reuse the post_id when retrying "
-                "(draft_reddit_ad accepts post_id)."
+                f"but the ad could not be: {str(exc).rstrip('.')}. Reuse the post_id for the next draft "
+                "(draft_reddit_ad accepts post_id), so the post is not published twice.",
+                created={"post_id": post_id, "post_url": post.get("post_url")},
+                unknown=getattr(exc, "unknown", False),
             ) from exc
         return {
             "ad_id": ad.get("id"),

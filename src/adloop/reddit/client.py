@@ -153,14 +153,25 @@ def reddit_request(
     rate_limit_tries = 0
     while True:
         headers["Authorization"] = f"Bearer {creds.token()}"
-        response = requests.request(
-            method.upper(),
-            url,
-            params=params or None,
-            json=json_body,
-            headers=headers,
-            timeout=_REQUEST_TIMEOUT_SECONDS,
-        )
+        try:
+            response = requests.request(
+                method.upper(),
+                url,
+                params=params or None,
+                json=json_body,
+                headers=headers,
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            # A read can simply be repeated; a change may have been made
+            # before the connection broke, unless it never came about.
+            unanswered = method.upper() != "GET" and not isinstance(exc, requests.ConnectTimeout)
+            raise RedditApiError(
+                f"Could not reach the Reddit Ads API ({type(exc).__name__}); "
+                + ("the change may or may not have been made." if unanswered else "nothing was changed, try again."),
+                url=url,
+                unanswered=unanswered,
+            ) from None
         status = response.status_code
 
         if status == 401 and not refreshed_once:

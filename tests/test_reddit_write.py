@@ -1112,6 +1112,34 @@ class TestConfirmAndApplyIntegration:
             result = ads_write.confirm_and_apply(_config(), plan_id=plan_id, dry_run=False)
         assert "post_id post1" in result["error"]
         assert "Reuse the post_id" in result["error"]
+        # Applying it again would publish the post a second time.
+        assert result["status"] == "PARTIAL_APPLY"
+        assert result["created"] == {"post_id": "post1", "post_url": "https://reddit.com/p/post1"}
+        assert preview_store.get_plan(plan_id) is None
+
+    @pytest.mark.parametrize("failure, status, pending", [
+        ({"status": 503}, "UNKNOWN_OUTCOME", False),
+        ({"unanswered": True}, "UNKNOWN_OUTCOME", False),
+        ({"status": 400}, None, True),
+    ])
+    def test_a_create_without_an_answer_is_not_left_to_be_repeated(self, failure, status, pending):
+        from adloop.ads import write as ads_write
+        from adloop.reddit.auth import RedditApiError
+
+        _, ctx = _fake_api({("GET", "ad_accounts/a2_acct"): _ACCOUNT})
+        with ctx:
+            plan_id = write.draft_reddit_campaign(
+                _config(), campaign_name="Q4", objective="CLICKS", funding_instrument_id="fi1",
+            )["plan_id"]
+
+        def failing(body):
+            raise RedditApiError("no luck", **failure)
+
+        _, ctx = _fake_api({("POST", "ad_accounts/a2_acct/campaigns"): failing})
+        with ctx, _no_scope_check():
+            result = ads_write.confirm_and_apply(_config(), plan_id=plan_id, dry_run=False)
+        assert result.get("status") == status and "no luck" in result["error"]
+        assert (preview_store.get_plan(plan_id) is not None) is pending
 
     def test_create_campaign_forces_paused(self):
         from adloop.ads import write as ads_write
