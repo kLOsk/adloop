@@ -2177,3 +2177,42 @@ class TestAudiences:
         assert "exactly one" in _text(both)
         assert "only goes with action attach" in _text(manage.draft_microsoft_audience_attachment(
             config, ad_group_id="11", audience_ids=["7700"], action="exclude", bid_adjustment_pct=10))
+
+
+# ---------------------------------------------------------------------------
+# A batch Microsoft carried out in part
+# ---------------------------------------------------------------------------
+
+
+_REFUSED = {"Index": 1, "ErrorCode": "InvalidBid", "Message": "too low"}
+
+
+@pytest.mark.parametrize("payload, sent, done", [
+    # An update answers with the errors alone.
+    ({"PartialErrors": [_REFUSED]}, 3, "2 of 3"),
+    # Two errors on one item are one refused item.
+    ({"PartialErrors": [_REFUSED, {**_REFUSED, "ErrorCode": "Other"}]}, 2, "1 of 2"),
+    ({"NestedPartialErrors": [None, {"Index": 1, "BatchErrors": [_REFUSED]}]}, 2, "1 of 2"),
+    ({"PartialErrors": [{**_REFUSED, "Index": 0}]}, 1, None),
+    ({"PartialErrors": [{**_REFUSED, "Index": 0}, _REFUSED]}, 2, None),
+    # A create names what it made: no id, nothing made.
+    ({"KeywordIds": [None, None], "PartialErrors": [_REFUSED]}, 2, None),
+])
+def test_a_batch_carried_out_in_part_is_not_called_refused(payload, sent, done):
+    from adloop.microsoft_ads.auth import MicrosoftAdsApiError
+    from adloop.microsoft_ads.manage._common import _raise_partial
+    from adloop.safety.outcomes import PartialApplyError
+
+    with pytest.raises(PartialApplyError if done else MicrosoftAdsApiError) as err:
+        _raise_partial(payload, "keyword bids", sent)
+    assert "too low" in str(err.value)
+    assert (f"carried out {done} items of the keyword bids" in str(err.value)) if done else ("refused the keyword bids" in str(err.value))
+
+
+def test_created_audience_criteria_count_as_created():
+    from adloop.microsoft_ads.manage._common import _raise_partial
+    from adloop.safety.outcomes import PartialApplyError
+
+    with pytest.raises(PartialApplyError) as err:
+        _raise_partial({"AdGroupCriterionIds": [7, None], "NestedPartialErrors": [{"Index": 1, "BatchErrors": [_REFUSED]}]}, "audiences", 2)
+    assert err.value.created == {"audiences": ["7"]}

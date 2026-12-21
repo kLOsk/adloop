@@ -102,7 +102,9 @@ def _check_url(url: str, errors: list[str], warnings: list[str], field: str = "f
     warnings.extend(inconclusive.values())
 
 
-_ID_FIELDS = ("CampaignIds", "AdGroupIds", "KeywordIds", "AdIds", "CampaignCriterionIds", "ListItemIds", "MediaIds")
+_ID_FIELDS = ("CampaignIds", "AdGroupIds", "KeywordIds", "AdIds", "CampaignCriterionIds", "AdGroupCriterionIds",
+              "AudienceIds", "ListItemIds", "MediaIds")
+_CREATE_ANSWER = frozenset({*_ID_FIELDS, "AdExtensionIdentities", "SharedEntityId", "NegativeKeywordIds"})
 
 
 def _created_ids(payload: dict) -> list[str]:
@@ -129,7 +131,26 @@ def _partial_errors(payload: dict) -> list[dict]:
     return entries
 
 
-def _raise_partial(payload: dict, what: str) -> None:
+def _sent_items(body: dict) -> int:
+    """How many items a request changes: Microsoft accepts or refuses each on its own."""
+    return sum(len(value) for value in body.values() if isinstance(value, list))
+
+
+def _failed_items(payload: dict) -> int:
+    """How many of them Microsoft refused; one item can have several errors."""
+    failed = set()
+    for key in ("PartialErrors", "NestedPartialErrors"):
+        for n, error in enumerate(payload.get(key) or []):
+            if isinstance(error, dict) and (
+                key == "PartialErrors" or error.get("BatchErrors") or error.get("ErrorCode") or error.get("Message")
+            ):
+                index = error.get("Index")
+                failed.add(index if index is not None else f"{key} {n}")
+    return len(failed)
+
+
+def _raise_partial(payload: dict, what: str, sent: int = 0) -> None:
+    """Raise when Microsoft refused items: all of ``sent``, or only some of them."""
     entries = _partial_errors(payload)
     if not entries:
         return
@@ -143,6 +164,17 @@ def _raise_partial(payload: dict, what: str) -> None:
         raise PartialApplyError(
             f"Microsoft created part of the {what} (ids {created}) and refused the rest: {message or entries}",
             created={what: created},
+        )
+    # Updates, removals and links answer with the errors alone: an item not
+    # named there was carried out. A create names what it made, so without
+    # an id nothing was.
+    done = 0 if _CREATE_ANSWER.intersection(payload) else sent - _failed_items(payload)
+    if done > 0:
+        from adloop.safety.outcomes import PartialApplyError
+
+        raise PartialApplyError(
+            f"Microsoft carried out {done} of {sent} items of the {what} and refused the rest: {message or entries}",
+            created={"done": [f"{done} of {sent} items of the {what}"]},
         )
     raise MicrosoftAdsApiError(f"Microsoft refused the {what}: {message or entries}")
 
@@ -166,7 +198,7 @@ def _call(config: AdLoopConfig, changes: dict, method: str, path: str, body: dic
                 unknown=True,
             ) from None
         raise
-    _raise_partial(payload, what)
+    _raise_partial(payload, what, _sent_items(body))
     return payload
 
 
