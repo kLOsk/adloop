@@ -34,7 +34,7 @@ def config(tmp_path) -> AdLoopConfig:
                         safety=SafetyConfig(log_file=str(tmp_path / "audit.log"), max_daily_budget=500))
 
 
-def _reads(*, found=True, budget_users=(), portfolio="", portfolio_users=()):
+def _reads(*, found=True, budget_users=(), portfolio="", portfolio_users=(), strategy="MAXIMIZE_CONVERSIONS", cpa=0, roas=0):
     """GAQL answers for the campaign, its budget's and its portfolio's campaigns."""
     def execute_query(_config, _cid, query):
         if "FROM bidding_strategy" in query:
@@ -43,8 +43,15 @@ def _reads(*, found=True, budget_users=(), portfolio="", portfolio_users=()):
             return [{"campaign.id": i, "campaign.name": n} for i, n in [("1001", "Brand"), *budget_users]]
         if "campaign.bidding_strategy = " in query:
             return [{"campaign.id": i, "campaign.name": n} for i, n in [("1001", "Brand"), *portfolio_users]]
+        if query.split()[:2] == ["SELECT", "campaign.bidding_strategy_type"]:
+            return [{"campaign.bidding_strategy_type": strategy}] if found else []
+        if "campaign.keyword_match_type" in query:
+            return [{"campaign.keyword_match_type": "UNSPECIFIED", "campaign.bidding_strategy_type": strategy}]
         if "FROM campaign WHERE campaign.id = 1001" in query:
             return [{"campaign.id": 1001, "campaign.campaign_budget": BUDGET, "campaign.bidding_strategy": portfolio,
+                     "campaign.bidding_strategy_type": strategy,
+                     "campaign.maximize_conversions.target_cpa_micros": cpa * 1_000_000,
+                     "campaign.maximize_conversion_value.target_roas": roas,
                      "campaign_budget.name": "Gemeinsames Budget", "campaign_budget.amount_micros": 20_000_000}] if found else []
         raise AssertionError(f"unexpected query: {query}")
     return patch("adloop.ads.gaql.execute_query", side_effect=execute_query)
@@ -96,13 +103,16 @@ def test_unknown_and_non_numeric_campaigns_are_refused(config):
 # ---------------------------------------------------------------------------
 
 
-def _client(budget=BUDGET, portfolio="", sharing=("1001", "1002")):
+def _client(budget=BUDGET, portfolio="", sharing=("1001", "1002"), cpa=0, roas=0):
     client = _Client()
 
     def search(customer_id, query):
         if "campaign.campaign_budget = " in query:
             return iter(SimpleNamespace(campaign=SimpleNamespace(id=int(i))) for i in sharing)
-        return iter([SimpleNamespace(campaign=SimpleNamespace(campaign_budget=budget, bidding_strategy=portfolio))])
+        return iter([SimpleNamespace(campaign=SimpleNamespace(
+            campaign_budget=budget, bidding_strategy=portfolio,
+            maximize_conversions=SimpleNamespace(target_cpa_micros=cpa * 1_000_000), target_cpa=SimpleNamespace(target_cpa_micros=0),
+            maximize_conversion_value=SimpleNamespace(target_roas=roas), target_roas=SimpleNamespace(target_roas=0)))])
 
     client.ads.search = search
     return client
@@ -144,3 +154,83 @@ def test_plans_from_before_the_pins_apply_as_they_did():
     client = _client(budget="customers/1/campaignBudgets/99")
     write._apply_update_campaign(client, "1", {"campaign_id": "1001", "daily_budget": 30})
     assert client.ads.operations[0].campaign_budget_operation.update.resource_name == "customers/1/campaignBudgets/99"
+
+
+# ---------------------------------------------------------------------------
+# Targets: what a bidding change does to the one the campaign has
+# ---------------------------------------------------------------------------
+
+
+def _update(config, **kwargs):
+    return write.update_campaign(config, customer_id="1", campaign_id="1001", **kwargs)
+
+
+def _payload(preview):
+    return preview_store.get_plan(preview["plan_id"]).apply_payload()
+
+
+def test_maximize_conversions_without_a_target_says_that_it_removes_the_current_one(config):
+    with _reads(cpa=40):
+        preview = _update(config, bidding_strategy="MAXIMIZE_CONVERSIONS")
+    assert (preview["changes"]["current_target_cpa"], preview["changes"]["target_cpa"]) == (40.0, "")
+    assert preview["requires_double_confirm"] is True
+    assert any("Removes the campaign's target CPA (currently 40.0)" in w and "target_cpa=40.0" in w for w in preview["warnings"])
+    client = _client(cpa=40)
+    write._apply_update_campaign(client, "1", _payload(preview))
+    update = client.ads.operations[0].campaign_operation
+    assert update.update.maximize_conversions.target_cpa_micros == 0
+    assert list(update.update_mask.paths) == ["maximize_conversions.target_cpa_micros"]
+
+
+def test_a_target_that_stays_or_was_never_there_needs_no_warning(config):
+    with _reads(cpa=40):
+        same = _update(config, bidding_strategy="MAXIMIZE_CONVERSIONS", target_cpa=40)
+    with _reads():
+        none = _update(config, bidding_strategy="MAXIMIZE_CONVERSIONS")
+    for preview in (same, none):
+        assert "warnings" not in preview and preview["requires_double_confirm"] is False
+        assert "current_target_cpa" not in preview["changes"]
+
+
+def test_a_target_alone_is_sent_with_the_strategy_the_campaign_has(config):
+    with _reads(cpa=40):
+        preview = _update(config, target_cpa=25)
+    changes = preview["changes"]
+    assert (changes["bidding_strategy"], changes["current_target_cpa"], changes["target_cpa"]) == ("MAXIMIZE_CONVERSIONS", 40.0, 25)
+    client = _client(cpa=40)
+    write._apply_update_campaign(client, "1", _payload(preview))
+    assert client.ads.operations[0].campaign_operation.update.maximize_conversions.target_cpa_micros == 25_000_000
+
+    with _reads(strategy="MAXIMIZE_CONVERSION_VALUE", roas=3.0):
+        value = _update(config, target_roas=4.5, daily_budget=30)
+    assert (value["changes"]["current_target_roas"], value["changes"]["target_roas"]) == (3.0, 4.5)
+    assert value["changes"]["bidding_strategy"] == "MAXIMIZE_CONVERSION_VALUE"
+
+
+@pytest.mark.parametrize("kwargs, strategy, problem", [
+    ({"target_cpa": 25}, "TARGET_SPEND", "the campaign uses TARGET_SPEND"),
+    ({"target_cpa": 25, "daily_budget": 30}, "MANUAL_CPC", "the campaign uses MANUAL_CPC"),
+    ({"target_roas": 4}, "MAXIMIZE_CONVERSIONS", "target_roas needs bidding_strategy"),
+    ({"bidding_strategy": "TARGET_SPEND", "target_cpa": 25}, "TARGET_SPEND", "not with bidding_strategy TARGET_SPEND"),
+    ({"bidding_strategy": "TARGET_CPA", "target_cpa": 25, "target_roas": 4}, "TARGET_CPA", "not both"),
+    ({"target_cpa": -5}, "MAXIMIZE_CONVERSIONS", "cannot be negative"),
+])
+def test_a_target_nothing_would_use_is_refused_instead_of_shown(config, kwargs, strategy, problem):
+    with _reads(strategy=strategy):
+        assert problem in _update(config, **kwargs)["details"][0]
+
+
+def test_a_switch_to_another_strategy_names_the_target_it_drops(config):
+    with _reads(cpa=40):
+        preview = _update(config, bidding_strategy="TARGET_SPEND")
+    assert "target CPA (currently 40.0) does not carry over to TARGET_SPEND" in " ".join(preview["warnings"])
+    assert preview["changes"]["current_bidding_strategy"] == "MAXIMIZE_CONVERSIONS"
+
+
+def test_apply_refuses_when_the_target_changed_after_the_preview(config):
+    with _reads():
+        payload = _payload(_update(config, bidding_strategy="MAXIMIZE_CONVERSIONS"))
+    client = _client(cpa=35)
+    with pytest.raises(RuntimeError, match="target_cpa is 35.0 now, not unset"):
+        write._apply_update_campaign(client, "1", payload)
+    assert client.ads.operations is None

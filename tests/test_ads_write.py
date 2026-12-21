@@ -2088,6 +2088,53 @@ class TestTwoPhaseApply:
         assert result["status"] == "APPLIED"
         assert preview_store.get_plan(plan_id) is None
 
+    @pytest.mark.parametrize("fails", ["log", "log and store"])
+    def test_a_live_change_is_not_reported_as_failed_when_the_log_is_down(self, tmp_path, monkeypatch, caplog, fails):
+        config = self._config(tmp_path, two_phase=False)
+        plan_id = self._stage_plan()
+        monkeypatch.setattr(write, "_execute_plan", lambda *_: {"resource_name": "ok"})
+
+        def down(*_args, **_kwargs):
+            raise OSError("disk full, secret-in-the-record")
+
+        monkeypatch.setattr("adloop.safety.audit.log_mutation", down)
+        if fails == "log and store":
+            monkeypatch.setattr("adloop.safety.preview.remove_plan", down)
+
+        result = write.confirm_and_apply(config, plan_id=plan_id, dry_run=False)
+
+        assert result["status"] == "APPLIED" and result["result"] == {"resource_name": "ok"}
+        assert "could not be written to the change log (OSError)" in result["audit_log_warning"]
+        assert "audit record lost" in caplog.text and plan_id in caplog.text
+        assert "secret-in-the-record" not in caplog.text + str(result)
+        # It cannot run a second time either way.
+        assert preview_store.get_plan(plan_id) is None
+
+    def test_a_failed_change_keeps_its_own_error_when_the_log_is_down(self, tmp_path, monkeypatch):
+        config = self._config(tmp_path, two_phase=False)
+        plan_id = self._stage_plan()
+
+        def refused(*_):
+            raise ValueError("Google said no")
+
+        def down(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(write, "_execute_plan", refused)
+        monkeypatch.setattr("adloop.safety.audit.log_mutation", down)
+        result = write.confirm_and_apply(config, plan_id=plan_id, dry_run=False)
+        assert result["error"] == "Google said no" and "audit_log_warning" in result
+
+    def test_a_dry_run_that_cannot_be_logged_still_stops(self, tmp_path, monkeypatch):
+        """Nothing has changed yet, so an unwritable log is found before the apply."""
+        def down(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(write, "_validate_with_google", lambda *_: {"validated_calls": 1, "skipped_calls": 0})
+        monkeypatch.setattr("adloop.safety.audit.log_mutation", down)
+        with pytest.raises(OSError):
+            write.confirm_and_apply(self._config(tmp_path), plan_id=self._stage_plan(), dry_run=True)
+
     def test_flag_off_keeps_direct_apply_working(self, tmp_path, monkeypatch):
         """Backward compatibility: without the flag, dry_run=false straight
         after the draft keeps working as before."""

@@ -266,6 +266,18 @@ class TestBudgetAssignment:
         assert _plan(preview).apply_only_payload == {
             "campaign_pins": [{"id": "3", "expected_budget_id": "910"}]}
 
+    def test_joining_a_budget_above_the_cap_is_refused(self, config, account):
+        """The campaign may spend the whole shared amount, whoever set it."""
+        account.budgets[0]["campaign_budget.amount_micros"] = 500_000_000
+        refused = shared.draft_shared_budget_assignment(
+            config, customer_id=CID, budget_id="900", campaign_ids=["3"])
+
+        assert "Shared budget 'Search shared'" in refused["details"][0]
+        assert "exceeds maximum 100.00" in refused["details"][0] and "plan_id" not in refused
+        # Leaving it for a budget within the cap stays possible.
+        assert "plan_id" in shared.draft_shared_budget_assignment(
+            config, customer_id=CID, budget_id="900", campaign_ids=["2"], remove=True, own_daily_budget=12)
+
     def test_everything_on_it_already(self, config, account):
         result = shared.draft_shared_budget_assignment(
             config, customer_id=CID, budget_id="900", campaign_ids=["1", "2"])

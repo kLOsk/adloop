@@ -7,6 +7,7 @@ Every write tool returns a preview/plan. Nothing executes until
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import struct
 from pathlib import Path, PurePath, PurePosixPath
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
+_logger = logging.getLogger(__name__)
 
 _VALID_IMAGE_MIME_TYPES = {
     "image/gif": "IMAGE_GIF",
@@ -2595,6 +2597,11 @@ def update_campaign(
         errors.append("target_cpa is required when bidding_strategy is TARGET_CPA")
     if bs == "TARGET_ROAS" and not target_roas:
         errors.append("target_roas is required when bidding_strategy is TARGET_ROAS")
+    if not errors:
+        bs, target_errors = _strategy_for_target(
+            config, customer_id, campaign_id, bs, target_cpa, target_roas
+        )
+        errors.extend(target_errors)
     if max_cpc < 0:
         errors.append("max_cpc cannot be negative")
 
@@ -2902,6 +2909,28 @@ def update_campaign(
         )
         requires_double_confirm = True
 
+    # Under Google's API a bid strategy change without a target clears the
+    # target the campaign has. Say so, and what it was.
+    current_targets: dict = {}
+    if bs:
+        given = {"target_cpa": target_cpa, "target_roas": target_roas}
+        current_targets = {
+            name: shared[name] for name in given if shared.get(name) and shared[name] != given[name]
+        }
+        for name, value in current_targets.items():
+            if given[name]:
+                continue
+            words = "target CPA" if name == "target_cpa" else "target ROAS"
+            if bs in _TARGET_STRATEGIES[name]:
+                requires_double_confirm = True
+                warnings.append(
+                    f"Removes the campaign's {words} (currently {value}): Google then spends the whole "
+                    "daily budget, whatever each conversion costs or returns. To keep it, pass "
+                    f"{name}={value} in the same call."
+                )
+            else:
+                warnings.append(f"The campaign's {words} (currently {value}) does not carry over to {bs}.")
+
     changes: dict = {"campaign_id": campaign_id}
     if daily_budget:
         changes["current_daily_budget"] = shared["budget_amount"]
@@ -2912,7 +2941,12 @@ def update_campaign(
     if bs or max_cpc:
         changes["bidding_strategy_resource"] = shared["bidding_strategy_resource"]
     if bs:
+        if shared.get("bidding_strategy_type"):
+            changes["current_bidding_strategy"] = shared["bidding_strategy_type"]
         changes["bidding_strategy"] = bs
+        for name, value in current_targets.items():
+            changes[f"current_{name}"] = value
+            changes[name] = ""  # cleared, unless a new value follows
     if target_cpa:
         changes["target_cpa"] = target_cpa
     if target_roas:
@@ -2963,6 +2997,10 @@ def update_campaign(
         entity_id=campaign_id,
         customer_id=customer_id,
         changes=changes,
+        # Apply refuses if a target was set or changed after the preview.
+        apply_only_payload=(
+            {"pinned_targets": {name: shared.get(name) or 0 for name in _TARGET_STRATEGIES}} if bs else {}
+        ),
         requires_double_confirm=requires_double_confirm,
     )
     store_plan(plan)
@@ -3656,17 +3694,9 @@ def confirm_and_apply(
         if isinstance(e, PartialApplyError):
             # Part of the change happened (or may have): replaying the plan
             # would repeat it. Retire it and say what was done.
-            remove_plan(plan.plan_id)
-            log_mutation(
-                config.safety.log_file,
-                operation=plan.operation,
-                customer_id=plan.customer_id,
-                entity_type=plan.entity_type,
-                entity_id=plan.entity_id,
-                changes=plan.changes,
-                dry_run=False,
-                result="unknown_status" if e.unknown else "partial_apply",
-                error=error_message,
+            _retire_plan(plan)
+            unlogged = _log_apply_outcome(
+                config, plan, "unknown_status" if e.unknown else "partial_apply", error_message
             )
             return {
                 "status": "UNKNOWN_OUTCOME" if e.unknown else "PARTIAL_APPLY",
@@ -3679,27 +3709,16 @@ def confirm_and_apply(
                     "and cannot be applied again. Read the account back, then draft only what is "
                     "still missing."
                 ),
+                **unlogged,
             }
         if not plan.operation.startswith("upload_") or nothing_written:
             store_plan(plan)
 
         if isinstance(e, PartialUploadError) and (e.sent_total or e.unknown_status):
-            log_mutation(
-                config.safety.log_file,
-                operation=plan.operation,
-                customer_id=plan.customer_id,
-                entity_type=plan.entity_type,
-                entity_id=plan.entity_id,
-                changes=plan.changes,
-                dry_run=False,
-                result=(
-                    "unknown_status"
-                    if e.unknown_status
-                    else "partial_upload"
-                ),
-                error=error_message,
+            unlogged = _log_apply_outcome(
+                config, plan, "unknown_status" if e.unknown_status else "partial_upload", error_message
             )
-            remove_plan(plan.plan_id)
+            _retire_plan(plan)
             # The message repeats what the raw error says, in the terms the
             # caller has to act on. For an unknown outcome the two must agree:
             # the uncertain batch is checked first, and the resume line points
@@ -3734,38 +3753,26 @@ def confirm_and_apply(
                 ),
                 **({"row_errors": e.row_errors} if e.row_errors else {}),
                 "message": message,
+                **unlogged,
             }
 
-        log_mutation(
-            config.safety.log_file,
-            operation=plan.operation,
-            customer_id=plan.customer_id,
-            entity_type=plan.entity_type,
-            entity_id=plan.entity_id,
-            changes=plan.changes,
-            dry_run=False,
-            result="error",
-            error=error_message,
-        )
-        return {"error": error_message, "plan_id": plan.plan_id}
+        return {
+            "error": error_message,
+            "plan_id": plan.plan_id,
+            **_log_apply_outcome(config, plan, "error", error_message),
+        }
 
-    log_mutation(
-        config.safety.log_file,
-        operation=plan.operation,
-        customer_id=plan.customer_id,
-        entity_type=plan.entity_type,
-        entity_id=plan.entity_id,
-        changes=plan.changes,
-        dry_run=False,
-        result="success",
-    )
-    remove_plan(plan.plan_id)
+    # The change is live. Nothing below may turn that into an error: the plan
+    # was claimed above, so it cannot run again even if removing it fails.
+    unlogged = _log_apply_outcome(config, plan, "success")
+    _retire_plan(plan)
 
     applied = {
         "status": "APPLIED",
         "plan_id": plan.plan_id,
         "operation": plan.operation,
         "result": result,
+        **unlogged,
     }
     # A change that moves traffic gets a ready GA4 annotation for the AI to
     # offer; writing it is a separate, approved change.
@@ -3778,6 +3785,53 @@ def confirm_and_apply(
     if suggestion:
         applied["suggested_annotation"] = suggestion
     return applied
+
+
+def _retire_plan(plan: object) -> None:
+    """Drop a plan that ran. It was claimed before, so a store that fails
+    here cannot make it run twice, and must not hide what the platform did."""
+    from adloop.safety.preview import remove_plan
+
+    try:
+        remove_plan(plan.plan_id)
+    except Exception as e:  # noqa: BLE001
+        _logger.error("plan %s ran but was not removed (%s)", plan.plan_id, type(e).__name__)
+
+
+def _log_apply_outcome(config: AdLoopConfig, plan: object, result: str, error: str = "") -> dict:
+    """Write what an apply did to the audit log; ``{}``, or a note that it is missing there.
+
+    Used once the platform has answered. A log that cannot be written must
+    not hide that answer: a live change reported as failed is drafted again.
+    (A dry run still fails when it cannot be logged, before anything changed.)
+    """
+    from adloop.safety.audit import log_mutation
+
+    try:
+        log_mutation(
+            config.safety.log_file,
+            operation=plan.operation,
+            customer_id=plan.customer_id,
+            entity_type=plan.entity_type,
+            entity_id=plan.entity_id,
+            changes=plan.changes,
+            dry_run=False,
+            result=result,
+            error=error,
+        )
+    except Exception as e:  # noqa: BLE001
+        # The type only: a database error can repeat the whole record.
+        _logger.error(
+            "audit record lost: operation=%s plan=%s result=%s (%s)",
+            plan.operation, plan.plan_id, result, type(e).__name__,
+        )
+        return {
+            "audit_log_warning": (
+                f"This outcome ({result}) could not be written to the change log "
+                f"({type(e).__name__}). The outcome itself stands; tell the user the log misses it."
+            )
+        }
+    return {}
 
 
 # ---------------------------------------------------------------------------
@@ -3850,6 +3904,51 @@ def _campaigns_using(config: AdLoopConfig, customer_id: str, field: str, resourc
             for r in rows if str(r.get("campaign.id")) != str(campaign_id)]
 
 
+# The strategies each target belongs to. Google folded Target CPA and Target
+# ROAS into the two Maximize strategies with a target.
+_TARGET_STRATEGIES = {
+    "target_cpa": ("MAXIMIZE_CONVERSIONS", "TARGET_CPA"),
+    "target_roas": ("MAXIMIZE_CONVERSION_VALUE", "TARGET_ROAS"),
+}
+_TARGET_FIELDS = (
+    "campaign.maximize_conversions.target_cpa_micros, campaign.target_cpa.target_cpa_micros, "
+    "campaign.maximize_conversion_value.target_roas, campaign.target_roas.target_roas"
+)
+
+
+def _strategy_for_target(
+    config: AdLoopConfig, customer_id: str, campaign_id: str, bs: str, target_cpa: float, target_roas: float
+) -> tuple[str, list[str]]:
+    """``(bidding_strategy, errors)`` for a target, given with or without a strategy.
+
+    A target alone changes the strategy the campaign has, so it is sent with
+    that strategy. One that no strategy in this change can use is refused:
+    the preview would show it and Google would never get it.
+    """
+    if min(target_cpa, target_roas) < 0:
+        return bs, ["target_cpa and target_roas cannot be negative"]
+    given = [name for name, value in (("target_cpa", target_cpa), ("target_roas", target_roas)) if value]
+    if not given:
+        return bs, []
+    if len(given) == 2:
+        return bs, ["Give target_cpa or target_roas, not both: a campaign bids toward one target"]
+    name = given[0]
+    fitting = _TARGET_STRATEGIES[name]
+    if bs:
+        if bs in fitting:
+            return bs, []
+        return bs, [f"{name} goes with {' or '.join(fitting)}, not with bidding_strategy {bs}"]
+    current = _campaign_bidding_strategy(config, customer_id, campaign_id)
+    if current is None:
+        return bs, ["campaign_id was not found"]
+    if current not in fitting:
+        return bs, [
+            f"{name} needs bidding_strategy {' or '.join(fitting)}; the campaign uses {current}. "
+            "Pass bidding_strategy as well to switch it."
+        ]
+    return current, []
+
+
 def _budget_and_bidding_context(
     config: AdLoopConfig, customer_id: str, campaign_id: str, *, budget: bool, portfolio: bool
 ) -> dict | None:
@@ -3858,10 +3957,12 @@ def _budget_and_bidding_context(
     None when the campaign does not exist. Read failures propagate: whether a
     budget is shared is a safety question, not a decoration.
     """
+    from adloop.ads.campaign_settings import _target_cpa, _target_roas
     from adloop.ads.gaql import execute_query
 
     rows = execute_query(config, customer_id, (
         "SELECT campaign.id, campaign.campaign_budget, campaign.bidding_strategy, "
+        f"campaign.bidding_strategy_type, {_TARGET_FIELDS}, "
         "campaign_budget.name, campaign_budget.amount_micros "
         f"FROM campaign WHERE campaign.id = {campaign_id}"))
     if not rows:
@@ -3876,6 +3977,10 @@ def _budget_and_bidding_context(
         "budget_shared_with": (
             _campaigns_using(config, customer_id, "campaign_budget", budget_rn, campaign_id) if budget else []),
         "bidding_strategy_resource": portfolio_rn,
+        "bidding_strategy_type": row.get("campaign.bidding_strategy_type") or "",
+        # The campaign's own targets; a portfolio's belong to the portfolio.
+        "target_cpa": _target_cpa(row) or 0,
+        "target_roas": _target_roas(row) or 0,
         "portfolio_name": "",
         "portfolio_shared_with": [],
     }
@@ -3895,9 +4000,11 @@ def _check_budget_and_bidding_unchanged(service, cid: str, changes: dict) -> Non
     if not (pins_budget or pins_bidding):
         return  # plans drafted before 0.35.1 carry no pins
     campaign_id = changes["campaign_id"]
+    pinned_targets = changes.get("pinned_targets")
     rows = list(service.search(customer_id=cid, query=(
-        "SELECT campaign.campaign_budget, campaign.bidding_strategy "
-        f"FROM campaign WHERE campaign.id = {campaign_id}")))
+        "SELECT campaign.campaign_budget, campaign.bidding_strategy"
+        + (f", {_TARGET_FIELDS}" if pinned_targets else "")
+        + f" FROM campaign WHERE campaign.id = {campaign_id}")))
     if not rows:
         raise ValueError(f"Campaign {campaign_id} not found")
     campaign = rows[0].campaign
@@ -3915,6 +4022,13 @@ def _check_budget_and_bidding_unchanged(service, cid: str, changes: dict) -> Non
                 moved.append("other campaigns joined or left its budget")
     if pins_bidding and campaign.bidding_strategy != changes["bidding_strategy_resource"]:
         moved.append("its portfolio bid strategy changed")
+    elif pinned_targets:
+        cpa = (campaign.target_cpa.target_cpa_micros or campaign.maximize_conversions.target_cpa_micros or 0) / 1_000_000
+        roas = campaign.target_roas.target_roas or campaign.maximize_conversion_value.target_roas or 0
+        now = {"target_cpa": round(cpa, 2), "target_roas": roas}
+        for name, before in pinned_targets.items():
+            if abs(now[name] - float(before or 0)) > 0.005:
+                moved.append(f"its {name} is {now[name] or 'unset'} now, not {before or 'unset'}")
     if moved:
         raise RuntimeError(
             f"Campaign {campaign_id} changed after this preview ({'; '.join(moved)}); "

@@ -454,6 +454,15 @@ def draft_shared_budget_assignment(
                 "message": "Every campaign named is on this budget already.",
                 "details": warnings,
             }
+        # Joining lets a campaign spend up to the whole shared amount, so the
+        # cap applies as if that amount were being set.
+        try:
+            check_budget_cap(budget["daily_budget"], config.safety)
+        except SafetyViolation as e:
+            return {
+                "error": "Validation failed",
+                "details": [f"Shared budget '{budget['name']}': {e}. A campaign on it can spend all of it."],
+            }
         warnings.insert(0, _together_warning(budget["name"], budget["daily_budget"], rows, len(users)))
         plan = ChangePlan(
             operation=ASSIGN_BUDGET, entity_type="shared_budget", entity_id=budget_id,
