@@ -208,6 +208,15 @@ def analyze_campaign_conversions(
 # ---------------------------------------------------------------------------
 
 
+def _join_path(path: str) -> str:
+    """One spelling per page: no query string, no trailing slash.
+
+    The Data API describes landingPage as a path, but Analytics Help says "page
+    path and query string", and a click ID there would split a page into many rows.
+    """
+    return path.split("?", 1)[0].rstrip("/") or "/"
+
+
 def landing_page_analysis(
     config: AdLoopConfig,
     *,
@@ -216,10 +225,12 @@ def landing_page_analysis(
     date_range_start: str = "",
     date_range_end: str = "",
 ) -> dict:
-    """Analyze landing page performance by combining ad final URLs with GA4 page data.
+    """Analyze landing page performance by combining ad final URLs with GA4 landing pages.
 
     Shows which landing pages receive ad traffic, their conversion rates, bounce
-    rates, and identifies pages that get clicks but don't convert.
+    rates, and identifies pages that get clicks but don't convert. GA4 sessions
+    and conversions belong to the page the session landed on, wherever in the
+    session the conversion happened.
     """
     from adloop.ads.read import get_ad_performance
     from adloop.ga4.reports import run_ga4_report
@@ -235,8 +246,10 @@ def landing_page_analysis(
     ga4_result = run_ga4_report(
         config,
         property_id=property_id,
-        dimensions=["pagePath", "sessionSource", "sessionMedium"],
-        metrics=["sessions", GA4_KEY_EVENTS_METRIC, "engagedSessions", "bounceRate"],
+        # Session-scoped. pagePath would put a key event on the page where it
+        # fired (/thank-you), not on the page the ad click landed on.
+        dimensions=["landingPage", "sessionSource", "sessionMedium"],
+        metrics=["sessions", GA4_KEY_EVENTS_METRIC, "engagedSessions"],
         date_range_start=start,
         date_range_end=end,
         limit=1000,
@@ -251,8 +264,7 @@ def landing_page_analysis(
         if isinstance(urls, str):
             urls = [urls]
         for url in urls:
-            path = urlparse(url).path or "/"
-            path = path.rstrip("/") or "/"
+            path = _join_path(urlparse(url).path)
             ads_by_path.setdefault(path, []).append({
                 "ad_id": str(ad.get("ad_group_ad.ad.id", "")),
                 "campaign": ad.get("campaign.name", ""),
@@ -268,15 +280,14 @@ def landing_page_analysis(
         medium = row.get("sessionMedium", "")
         if source != "google" or medium != "cpc":
             continue
-        path = row.get("pagePath", "/")
+        # "(not set)", or an empty value: the session had no page_view.
+        path = _join_path(row.get("landingPage") or "(not set)")
         bucket = ga4_by_path.setdefault(path, {
-            "sessions": 0, "conversions": 0, "engaged": 0, "bounce_rate_sum": 0.0, "count": 0,
+            "sessions": 0, "conversions": 0, "engaged": 0,
         })
         bucket["sessions"] += _safe_int(row.get("sessions", 0))
         bucket["conversions"] += _key_events(row)
         bucket["engaged"] += _safe_int(row.get("engagedSessions", 0))
-        bucket["bounce_rate_sum"] += _safe_float(row.get("bounceRate", 0))
-        bucket["count"] += 1
 
     all_paths = set(ads_by_path.keys()) | set(ga4_by_path.keys())
 
@@ -286,7 +297,7 @@ def landing_page_analysis(
 
     for path in sorted(all_paths):
         ads_list = ads_by_path.get(path, [])
-        ga4 = ga4_by_path.get(path, {"sessions": 0, "conversions": 0, "engaged": 0, "bounce_rate_sum": 0.0, "count": 0})
+        ga4 = ga4_by_path.get(path, {"sessions": 0, "conversions": 0, "engaged": 0})
 
         total_ad_clicks = sum(a["clicks"] for a in ads_list)
         total_ad_cost = sum(a["cost"] for a in ads_list)
@@ -294,7 +305,8 @@ def landing_page_analysis(
         ga4_conversions = ga4["conversions"]
 
         conv_rate = _safe_div(ga4_conversions, ga4_sessions)
-        bounce = round(ga4["bounce_rate_sum"] / ga4["count"], 4) if ga4["count"] else None
+        # GA4's bounceRate is the share of sessions that were not engaged.
+        bounce = _safe_div(ga4_sessions - ga4["engaged"], ga4_sessions)
         engagement = _safe_div(ga4["engaged"], ga4_sessions)
 
         entry = {
@@ -309,6 +321,9 @@ def landing_page_analysis(
             "engagement_rate": engagement,
         }
         landing_pages.append(entry)
+
+        if path == "(not set)":
+            continue  # not a page, so no advice about its content
 
         if ads_list and ga4_sessions == 0 and total_ad_clicks > 0:
             orphaned.append(path)
