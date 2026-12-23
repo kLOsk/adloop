@@ -58,8 +58,14 @@ def log_mutation(
     dry_run: bool = True,
     result: str = "success",
     error: str = "",
+    names: dict[str, dict[str, str]] | None = None,
 ) -> None:
-    """Record a mutation via the active audit sink."""
+    """Record a mutation via the active audit sink.
+
+    ``names`` holds the names of campaigns and ad groups that ``changes``
+    refers to only by ID (see ``approval.plan_names``). They get a key of
+    their own: ``changes`` stays exactly what was sent to the platform.
+    """
     from adloop.runtime import current_tenant
 
     record = {
@@ -73,6 +79,7 @@ def log_mutation(
         "dry_run": dry_run,
         "result": result,
         "error": error,
+        **({"names": names} if names else {}),
     }
 
     _active_sink.record(record, log_file=log_file)

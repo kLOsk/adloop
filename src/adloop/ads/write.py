@@ -3336,9 +3336,12 @@ def confirm_and_apply(
             "Plans expire when the MCP server restarts.",
         }
 
+    from adloop.safety.approval import plan_names
     from adloop.safety.guards import blocked_plan_refusal
 
-    if (refusal := blocked_plan_refusal(config, plan, dry_run=dry_run)) is not None:
+    # Read before anything runs: the audit log names what a plan holds by ID.
+    names = plan_names(config, plan)
+    if (refusal := blocked_plan_refusal(config, plan, dry_run=dry_run, names=names)) is not None:
         return refusal
 
     from adloop.safety.extensions import family_for
@@ -3457,6 +3460,7 @@ def confirm_and_apply(
                 entity_id=plan.entity_id,
                 changes=plan.changes,
                 dry_run=True,
+                names=names,
                 result="dry_run_failed",
                 error=error_message,
             )
@@ -3494,6 +3498,7 @@ def confirm_and_apply(
             entity_id=plan.entity_id,
             changes=plan.changes,
             dry_run=True,
+            names=names,
             result="dry_run_success",
         )
         if plan.dry_run_result is None:
@@ -3631,6 +3636,7 @@ def confirm_and_apply(
             entity_id=plan.entity_id,
             changes=plan.changes,
             dry_run=False,
+            names=names,
             result="refused_two_phase",
         )
         return {
@@ -3698,7 +3704,7 @@ def confirm_and_apply(
             # would repeat it. Retire it and say what was done.
             _retire_plan(plan)
             unlogged = _log_apply_outcome(
-                config, plan, "unknown_status" if e.unknown else "partial_apply", error_message
+                config, plan, "unknown_status" if e.unknown else "partial_apply", error_message, names=names
             )
             return {
                 "status": "UNKNOWN_OUTCOME" if e.unknown else "PARTIAL_APPLY",
@@ -3718,7 +3724,7 @@ def confirm_and_apply(
 
         if isinstance(e, PartialUploadError) and (e.sent_total or e.unknown_status):
             unlogged = _log_apply_outcome(
-                config, plan, "unknown_status" if e.unknown_status else "partial_upload", error_message
+                config, plan, "unknown_status" if e.unknown_status else "partial_upload", error_message, names=names
             )
             _retire_plan(plan)
             # The message repeats what the raw error says, in the terms the
@@ -3761,12 +3767,12 @@ def confirm_and_apply(
         return {
             "error": error_message,
             "plan_id": plan.plan_id,
-            **_log_apply_outcome(config, plan, "error", error_message),
+            **_log_apply_outcome(config, plan, "error", error_message, names=names),
         }
 
     # The change is live. Nothing below may turn that into an error: the plan
     # was claimed above, so it cannot run again even if removing it fails.
-    unlogged = _log_apply_outcome(config, plan, "success")
+    unlogged = _log_apply_outcome(config, plan, "success", names=names)
     _retire_plan(plan)
 
     applied = {
@@ -3800,7 +3806,9 @@ def _retire_plan(plan: object) -> None:
         _logger.error("plan %s ran but was not removed (%s)", plan.plan_id, type(e).__name__)
 
 
-def _log_apply_outcome(config: AdLoopConfig, plan: object, result: str, error: str = "") -> dict:
+def _log_apply_outcome(
+    config: AdLoopConfig, plan: object, result: str, error: str = "", *, names: dict | None = None
+) -> dict:
     """Write what an apply did to the audit log; ``{}``, or a note that it is missing there.
 
     Used once the platform has answered. A log that cannot be written must
@@ -3820,6 +3828,7 @@ def _log_apply_outcome(config: AdLoopConfig, plan: object, result: str, error: s
             dry_run=False,
             result=result,
             error=error,
+            names=names,
         )
     except Exception as e:  # noqa: BLE001
         # The type only: a database error can repeat the whole record.

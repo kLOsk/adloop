@@ -463,7 +463,7 @@ AdLoop manages real ad spend, so safety is not optional.
 - **Dry-run by default.** Even `confirm_and_apply` defaults to `dry_run=true`. Real changes require explicit `dry_run=false`.
 - **Two-phase apply (optional).** With `safety.two_phase_apply: true`, `confirm_and_apply` refuses `dry_run=false` until the plan has completed one dry-run pass — preview-then-apply becomes server-enforced instead of a convention.
 - **Budget caps.** Configurable maximum daily budget — the server rejects anything above the cap.
-- **Audit log.** Every operation (including dry runs) is logged to `~/.adloop/audit.log`.
+- **Audit log.** Every operation (including dry runs) is logged to `~/.adloop/audit.log`, with the names of the Google Ads campaigns and ad groups it touches.
 - **New campaigns and ads are PAUSED.** Nothing goes live without manual enablement.
 - **Destructive ops are flagged for double confirmation.** Removing entities or large budget increases come back with extra warnings, and the AI is instructed to confirm twice.
 - **Broad Match without Smart Bidding caught.** The #1 cause of wasted ad spend: `draft_campaign` refuses BROAD keywords unless the campaign uses Smart Bidding, and `draft_keywords` / `draft_ad_group` mark them as dangerous in the preview, so the AI has to raise it before anything is applied.

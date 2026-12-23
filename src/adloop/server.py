@@ -8038,7 +8038,7 @@ def approve_change(
             plan that needs double confirmation.
     """
     from adloop.ads.write import confirm_and_apply as _impl
-    from adloop.safety.approval import card_click, code_matches
+    from adloop.safety.approval import card_click, code_matches, plan_names
     from adloop.safety.audit import log_mutation
     from adloop.safety.preview import get_plan, remove_plan
 
@@ -8064,6 +8064,7 @@ def approve_change(
             changes=plan.changes,
             dry_run=True,
             result="discarded",
+            names=plan_names(config, plan),
         )
         return {"status": "DISCARDED", "plan_id": plan_id, "operation": plan.operation}
     if action == "apply" and plan.requires_double_confirm and not acknowledged:

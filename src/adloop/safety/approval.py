@@ -233,6 +233,89 @@ _CONSTANT_QUERIES = {
 }
 
 
+# At most this many campaigns or ad groups of one change are looked up.
+_MAX_LOOKUP_IDS = 20
+
+
+def _account_names(
+    config: AdLoopConfig, customer_id: str, groups: list[str], campaigns: list[str]
+) -> tuple[dict[tuple[str, str], str], str]:
+    """``({(kind, id): name}, currency)`` for campaigns and ad groups of an account.
+
+    One query for the ad groups, which also names their campaigns, and one
+    for the campaigns that leaves out.
+    """
+    from adloop.ads.gaql import execute_query
+
+    names: dict[tuple[str, str], str] = {}
+    currency = ""
+
+    def read(fields: str, resource: str, ids: list[str]) -> None:
+        nonlocal currency
+        rows = execute_query(
+            config, customer_id,
+            f"SELECT customer.currency_code, {fields} FROM {resource} "
+            f"WHERE {resource}.id IN ({', '.join(ids)}) LIMIT 50",
+        )
+        for row in rows:
+            for kind in ("campaign", "ad_group"):
+                entity_id, name = row.get(f"{kind}.id"), row.get(f"{kind}.name")
+                if entity_id and name:
+                    names[(kind, str(entity_id))] = str(name)
+            currency = str(row.get("customer.currency_code") or currency)
+
+    if groups:
+        read("campaign.id, campaign.name, ad_group.id, ad_group.name", "ad_group", groups[:_MAX_LOOKUP_IDS])
+    if rest := [i for i in campaigns[:_MAX_LOOKUP_IDS] if ("campaign", i) not in names]:
+        read("campaign.id, campaign.name", "campaign", rest)
+    return names, currency
+
+
+# What an ID starts with where the plan does not name the campaign or ad group
+# separately: "123" for the entity itself, "123~456" for something inside it.
+_ID_OWNERS = {
+    "campaign": "campaign", "campaign_asset": "campaign", "campaign_criterion": "campaign",
+    "negative_keyword": "campaign",
+    "ad_group": "ad_group", "ad_group_asset": "ad_group", "ad_group_criterion": "ad_group",
+    "ad": "ad_group", "keyword": "ad_group",
+}
+
+
+def plan_names(config: AdLoopConfig, plan: ChangePlan) -> dict[str, dict[str, str]]:
+    """Names of the campaigns and ad groups a plan holds only by ID, for the audit log.
+
+    ``{"campaign": {"123": "Brand"}, "ad_group": {"9": "Shoes"}}``, without
+    the kinds nothing was found for. Read before the change runs, so a
+    renamed ad group is logged under the name it had. Google Ads only: plans
+    of the other platforms carry their names. Never raises: a change must not
+    fail because its names could not be read.
+    """
+    if (plan.platform or "google") != "google" or not plan.customer_id:
+        return {}
+    try:
+        from adloop.safety.card_view import lookup_ids
+
+        changes = plan.changes or {}
+        ids = lookup_ids(changes)
+        groups, campaigns = ids["ad_group"], ids["campaign"]
+        if not groups and not campaigns and not changes.get("campaign_name"):
+            # "ad_group_name" alone can be the new name of a renamed ad group.
+            owner, sep, _ = str(plan.entity_id or "").partition("~")
+            kind = _ID_OWNERS.get(plan.entity_type)
+            itself = kind == plan.entity_type
+            if owner.isdigit() and (sep or itself) and not (kind == "campaign" and changes.get("entity_name")):
+                (groups if kind == "ad_group" else campaigns).append(owner)
+        if not groups and not campaigns:
+            return {}
+        names, _currency = _account_names(config, plan.customer_id, groups, campaigns)
+    except Exception:  # noqa: BLE001
+        return {}
+    found: dict[str, dict[str, str]] = {}
+    for (kind, entity_id), name in names.items():
+        found.setdefault(kind, {})[entity_id] = name
+    return found
+
+
 class _AccountLookup:
     """Names and the currency a Google Ads preview leaves out, for the card.
 
@@ -259,29 +342,11 @@ class _AccountLookup:
         if not self._google():
             return
         ids = lookup_ids(self._plan.changes)
-        groups, campaigns = ids["ad_group"][:20], ids["campaign"][:20]
-        if groups:
-            query = (
-                "SELECT customer.currency_code, campaign.id, campaign.name, ad_group.id, ad_group.name "
-                f"FROM ad_group WHERE ad_group.id IN ({', '.join(groups)}) LIMIT 50"
-            )
-        elif campaigns:
-            query = (
-                "SELECT customer.currency_code, campaign.id, campaign.name "
-                f"FROM campaign WHERE campaign.id IN ({', '.join(campaigns)}) LIMIT 50"
-            )
-        else:
-            return
-        from adloop.ads.gaql import execute_query
         from adloop.runtime import current_config
 
-        for row in execute_query(current_config(), self._plan.customer_id, query):
-            for kind in ("campaign", "ad_group"):
-                entity_id, name = row.get(f"{kind}.id"), row.get(f"{kind}.name")
-                if entity_id and name:
-                    self._names[(kind, str(entity_id))] = str(name)
-            if row.get("customer.currency_code"):
-                self._currency = str(row["customer.currency_code"])
+        self._names, currency = _account_names(
+            current_config(), self._plan.customer_id, ids["ad_group"], ids["campaign"])
+        self._currency = currency or self._currency
 
     def _load_constants(self, kind: str) -> None:
         from adloop.safety.card_view import lookup_ids

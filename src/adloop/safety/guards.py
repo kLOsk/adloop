@@ -82,7 +82,9 @@ def store_draft(plan: ChangePlan, *, warnings: list[str] | None = None) -> dict:
     return preview
 
 
-def blocked_plan_refusal(config: AdLoopConfig, plan: ChangePlan, *, dry_run: bool) -> dict | None:
+def blocked_plan_refusal(
+    config: AdLoopConfig, plan: ChangePlan, *, dry_run: bool, names: dict | None = None
+) -> dict | None:
     """confirm_and_apply's refusal for a plan whose operation is blocked now.
 
     The blocklist can grow after a plan was drafted, so it is checked again
@@ -114,6 +116,7 @@ def blocked_plan_refusal(config: AdLoopConfig, plan: ChangePlan, *, dry_run: boo
         dry_run=dry_run,
         result="blocked",
         error=error["error"],
+        names=names,
     )
     return {
         "status": "BLOCKED",
