@@ -31,6 +31,10 @@ DEFAULT_METRICS = ("allConversionsByConversionDate", "totalRevenueByConversionDa
                    "returnOnAdSpendByConversionDate")
 MODELS = ("DATA_DRIVEN", "LAST_CLICK", "COMPARE")
 _CONVERSION_METRICS = ("allConversionsByConversionDate", "allConversionsByInteractionDate")
+# Rows read per model for COMPARE, whatever limit the caller asked for: GA4's own
+# default. Shares need every row, and without order_bys GA4 does not document
+# which rows a smaller limit would return.
+_COMPARE_ROWS = 10_000
 
 
 def _api_error(exc: Exception) -> dict:
@@ -151,12 +155,14 @@ def run_ga4_attribution(
             result.update({"attribution_model": model, "rows": rows, "row_count": len(rows)})
             insights = response_insights(response)
         else:
-            data_driven, response = _run(config, pid, model="DATA_DRIVEN", **kwargs)
-            last_click, _ = _run(config, pid, model="LAST_CLICK", **kwargs)
+            kwargs["limit"] = max(limit, _COMPARE_ROWS)
+            data_driven = _run(config, pid, model="DATA_DRIVEN", **kwargs)
+            last_click = _run(config, pid, model="LAST_CLICK", **kwargs)
             result = _base(pid, dimensions, metrics, date_range_start, date_range_end, conversions)
             result["attribution_model"] = "COMPARE"
-            result.update(_compare(dimensions, metrics, data_driven, last_click))
-            insights = result.pop("insights", []) + response_insights(response)
+            result.update(_compare(dimensions, metrics, data_driven, last_click, limit))
+            notes = response_insights(data_driven[1]) + response_insights(last_click[1])
+            insights = result.pop("insights", []) + list(dict.fromkeys(notes))
     except Exception as e:  # noqa: BLE001 - v1alpha and a gradual rollout: explain instead of raising
         return _api_error(e)
 
@@ -180,41 +186,96 @@ def _base(pid, dimensions, metrics, start, end, conversions) -> dict:
     }
 
 
-def _compare(dimensions, metrics, data_driven: list[dict], last_click: list[dict]) -> dict:
-    """Join both models per dimension value and show how credit moves."""
+def _all_read(rows: list[dict], response) -> bool:
+    return (getattr(response, "row_count", 0) or 0) <= len(rows)
+
+
+def _missing(rows: list[dict], response) -> int | None:
+    """What a row that GA4 did not return stands for: 0, or None when that is not known.
+
+    GA4 leaves out rows whose metrics are all 0. A row can also be missing
+    because it was not read, went into "(other)" or was withheld.
+    """
+    meta = getattr(response, "metadata", None)
+    hidden = getattr(meta, "data_loss_from_other_row", False) or getattr(meta, "subject_to_thresholding", False)
+    return 0 if _all_read(rows, response) and not hidden else None
+
+
+def _compare(dimensions, metrics, data_driven: tuple, last_click: tuple, limit: int) -> dict:
+    """Join both models per dimension value and show how credit moves.
+
+    Each model is what _run returned: (rows, response). Shares are taken over
+    every row; only then is the list cut to ``limit``.
+    """
     key_metric = next((m for m in _CONVERSION_METRICS if m in metrics), metrics[0])
     key = lambda row: tuple(row.get(d, "") for d in dimensions)  # noqa: E731
-    dd = {key(r): r for r in data_driven}
-    lc = {key(r): r for r in last_click}
-    total_dd = sum(r.get(key_metric, 0) or 0 for r in data_driven) or 0
-    total_lc = sum(r.get(key_metric, 0) or 0 for r in last_click) or 0
+    dd = {key(r): r for r in data_driven[0]}
+    lc = {key(r): r for r in last_click[0]}
+    missing_dd, missing_lc = _missing(*data_driven), _missing(*last_click)
+    all_read = _all_read(*data_driven) and _all_read(*last_click)
+    total_dd = sum(r.get(key_metric, 0) or 0 for r in data_driven[0])
+    total_lc = sum(r.get(key_metric, 0) or 0 for r in last_click[0])
+
+    def share(value, total):
+        return value / total if all_read and total and value is not None else None
 
     rows = []
     for k in list(dd) + [k for k in lc if k not in dd]:
         a, b = dd.get(k, {}), lc.get(k, {})
         row = {d: k[i] for i, d in enumerate(dimensions)}
         for m in metrics:
-            row[f"{m}_data_driven"] = a.get(m, 0)
-            row[f"{m}_last_click"] = b.get(m, 0)
-        share_dd = (a.get(key_metric, 0) or 0) / total_dd if total_dd else 0
-        share_lc = (b.get(key_metric, 0) or 0) / total_lc if total_lc else 0
-        row["credit_share_data_driven"] = round(share_dd, 4)
-        row["credit_share_last_click"] = round(share_lc, 4)
-        row["credit_shift_points"] = round((share_dd - share_lc) * 100, 1)
+            row[f"{m}_data_driven"] = a.get(m, missing_dd)
+            row[f"{m}_last_click"] = b.get(m, missing_lc)
+        share_dd = share(row[f"{key_metric}_data_driven"], total_dd)
+        share_lc = share(row[f"{key_metric}_last_click"], total_lc)
+        known = share_dd is not None and share_lc is not None
+        row["credit_share_data_driven"] = None if share_dd is None else round(share_dd, 4)
+        row["credit_share_last_click"] = None if share_lc is None else round(share_lc, 4)
+        row["credit_shift_points"] = round((share_dd - share_lc) * 100, 1) if known else None
         rows.append(row)
-    rows.sort(key=lambda r: abs(r["credit_shift_points"]), reverse=True)
+
+    def rank(row):
+        """Largest shift first, unknown shifts last, then by size and name, never by GA4's row order."""
+        shift = row["credit_shift_points"]
+        size = max(row[f"{key_metric}_data_driven"] or 0, row[f"{key_metric}_last_click"] or 0)
+        return shift is None, -abs(shift or 0), -size, tuple(row[d] for d in dimensions)
+
+    rows.sort(key=rank)
 
     insights = []
     label = lambda r: " / ".join(str(r[d]) for d in dimensions)  # noqa: E731
     for row in rows[:3]:
         shift = row["credit_shift_points"]
-        if abs(shift) >= 1:
+        if shift is not None and abs(shift) >= 1:
             direction = "more" if shift > 0 else "less"
             insights.append(
                 f"{label(row)} gets {abs(shift):.1f} points {direction} of the credit under data-driven "
                 f"attribution ({row['credit_share_data_driven']:.0%}) than under last click "
                 f"({row['credit_share_last_click']:.0%})."
             )
-    if not insights and rows:
+    if not insights and rows and all(r["credit_shift_points"] is not None for r in rows):
         insights.append("Both models give every row about the same share of the credit (within one point).")
-    return {"compared_on": key_metric, "rows": rows, "row_count": len(rows), "insights": insights}
+    if rows and all_read:
+        for name, total, missing in (("data-driven", total_dd, missing_dd), ("last click", total_lc, missing_lc)):
+            if not total:
+                insights.append(f"{key_metric} adds up to 0 under {name}, so there is no credit to share out there.")
+            if missing is None:
+                insights.append(
+                    f"GA4 grouped or withheld some rows under {name}: null means it returned no row there, "
+                    "which is not the same as 0."
+                )
+
+    result = {"compared_on": key_metric, "rows": rows[:limit], "row_count": len(rows[:limit]),
+              # How many rows there are is not known when GA4 holds more than were read.
+              "total_row_count": len(rows) if all_read else None, "insights": insights}
+    if not all_read:
+        result.update(truncated=True, truncated_note=(
+            f"GA4 has more rows than were read ({max(limit, _COMPARE_ROWS):,} per model), so credit shares are "
+            "null, and so is a value whose row was not read. Fewer dimensions or a shorter date range give fewer rows."
+        ))
+    elif len(rows) > limit:
+        result.update(truncated=True, truncated_note=(
+            f"These are the {limit} rows whose share of the credit differs most, out of {len(rows)}. Shares and "
+            "insights cover all of them. For the others, raise limit."
+        ))
+    return result

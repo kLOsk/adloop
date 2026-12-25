@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+from fractions import Fraction
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -237,3 +239,164 @@ def test_attribution_without_rows_says_so(config):
     with patch("adloop.ga4.client.get_data_alpha_client", return_value=client):
         result = attribution.run_ga4_attribution(config, property_id="123456", metrics=["allConversionsByConversionDate"])
     assert "attributed no conversions" in result["insights"][0]
+
+
+CONVERSIONS, REVENUE = "allConversionsByConversionDate", "totalRevenueByConversionDate"
+ORDERS = {
+    "largest first": lambda rows: sorted(rows, key=lambda r: -r[1]),
+    "smallest first": lambda rows: sorted(rows, key=lambda r: r[1]),
+    "by name": lambda rows: sorted(rows),
+}
+
+
+def _compare(config, data_driven, last_click, *, mets=(CONVERSIONS,), order="largest first", meta=None, **kwargs):
+    """Run COMPARE against a stand-in that answers the way Google documents runReport.
+
+    At most ``limit`` rows come back, rowCount counts all of them, and rows
+    whose metrics are all 0 are left out. Which rows a limit keeps is not
+    documented when the request sets no order, so ``order`` picks one.
+    """
+    full = {"DATA_DRIVEN": data_driven, "LAST_CLICK": last_click}
+
+    def run_report(request):
+        model = request.conversion_spec.attribution_model.name
+        rows = [r for r in ORDERS[order](full[model]) if any(r[1:])]
+        response = _report(["source"], list(mets), rows[:request.limit])
+        response.row_count = len(rows)
+        response.metadata = SimpleNamespace(**{"sampling_metadatas": [], **(meta or {}).get(model, {})})
+        return response
+
+    client = MagicMock()
+    client.run_report.side_effect = run_report
+    with patch("adloop.ga4.client.get_data_alpha_client", return_value=client):
+        result = attribution.run_ga4_attribution(
+            config, property_id="123456", dimensions=["source"], metrics=list(mets), attribution_model="COMPARE", **kwargs,
+        )
+    assert "error" not in result, result
+    assert client.run_report.call_count == 2
+    return result
+
+
+def _by_source(result):
+    return {r["source"]: r for r in result["rows"]}
+
+
+class TestCompareWithMoreRowsThanTheLimit:
+    DATA_DRIVEN = [["paid", 35], ["organic", 30], ["direct", 25], ["email", 10]]
+    LAST_CLICK = [["paid", 40], ["organic", 15], ["direct", 25], ["email", 20]]
+
+    @pytest.mark.parametrize("order", ORDERS)
+    def test_shares_come_from_every_row(self, config, order):
+        result = _compare(config, self.DATA_DRIVEN, self.LAST_CLICK, order=order, limit=3)
+        assert [(r["source"], r["credit_shift_points"]) for r in result["rows"]] == [
+            ("organic", 15.0), ("email", -10.0), ("paid", -5.0)]
+        organic = result["rows"][0]
+        assert (organic[f"{CONVERSIONS}_data_driven"], organic[f"{CONVERSIONS}_last_click"]) == (30, 15)
+        assert (organic["credit_share_data_driven"], organic["credit_share_last_click"]) == (0.3, 0.15)
+        assert result["insights"][0].startswith("organic gets 15.0 points more of the credit")
+        assert (result["row_count"], result["total_row_count"], result["truncated"]) == (3, 4, True)
+        assert "3 rows" in result["truncated_note"] and "out of 4" in result["truncated_note"]
+
+    def test_insights_cover_rows_the_limit_leaves_out(self, config):
+        result = _compare(config, self.DATA_DRIVEN, self.LAST_CLICK, limit=1)
+        assert result["row_count"] == 1
+        assert [i.split()[0] for i in result["insights"]] == ["organic", "email", "paid"]
+
+    def test_nothing_is_called_truncated_when_every_row_fits(self, config):
+        result = _compare(config, self.DATA_DRIVEN, self.LAST_CLICK, limit=4)
+        assert (result["row_count"], result["total_row_count"]) == (4, 4)
+        assert "truncated" not in result and "truncated_note" not in result
+
+    @pytest.mark.parametrize("order", ORDERS)
+    def test_equal_shifts_are_cut_by_size_then_name(self, config, order):
+        rows = [["d", 10], ["c", 10], ["b", 10], ["big", 70]]
+        result = _compare(config, rows, rows, order=order, limit=2)
+        assert [r["source"] for r in result["rows"]] == ["big", "b"]
+        assert "about the same share" in result["insights"][0]
+
+    def test_a_channel_one_model_gives_nothing_is_a_real_zero(self, config):
+        email = _by_source(_compare(config, [["paid", 60], ["email", 40]], [["paid", 100], ["email", 0]]))["email"]
+        assert email[f"{CONVERSIONS}_last_click"] == 0
+        assert (email["credit_share_last_click"], email["credit_shift_points"]) == (0, 40.0)
+
+    @pytest.mark.parametrize("flag", ["data_loss_from_other_row", "subject_to_thresholding"])
+    @pytest.mark.parametrize("model, column", [("LAST_CLICK", "last_click"), ("DATA_DRIVEN", "data_driven")])
+    def test_a_row_ga4_grouped_or_withheld_is_unknown_not_zero(self, config, flag, model, column):
+        more, fewer = [["paid", 60], ["email", 40]], [["paid", 60], ["(other)", 40]]
+        reports = (more, fewer) if model == "LAST_CLICK" else (fewer, more)
+        result = _compare(config, *reports, meta={model: {flag: True}})
+        rows = _by_source(result)
+        assert rows["email"][f"{CONVERSIONS}_{column}"] is None
+        assert rows["email"][f"credit_share_{column}"] is None and rows["email"]["credit_shift_points"] is None
+        assert rows["paid"]["credit_shift_points"] == 0
+        # The other model's report is complete, so a row missing there is 0.
+        other = "data_driven" if column == "last_click" else "last_click"
+        assert rows["(other)"][f"{CONVERSIONS}_{other}"] == 0
+        text = " ".join(result["insights"])
+        assert "null means it returned no row there" in text and "about the same share" not in text
+
+    def test_a_model_without_rows_has_no_shares(self, config):
+        result = _compare(config, [["paid", 60], ["email", 40]], [])
+        paid = _by_source(result)["paid"]
+        assert paid[f"{CONVERSIONS}_last_click"] == 0
+        assert (paid["credit_share_data_driven"], paid["credit_share_last_click"]) == (0.6, None)
+        assert paid["credit_shift_points"] is None
+        assert result["insights"] == [
+            f"{CONVERSIONS} adds up to 0 under last click, so there is no credit to share out there."]
+
+    def test_two_empty_reports(self, config):
+        result = _compare(config, [], [])
+        assert (result["rows"], result["row_count"], result["total_row_count"]) == ([], 0, 0)
+        assert len(result["insights"]) == 1 and "attributed no conversions" in result["insights"][0]
+
+    def test_more_rows_than_are_read_gives_no_shares(self, config):
+        many = [[f"s{i:05}", 1] for i in range(10_001)]
+        result = _compare(config, many, [["s00000", 5], ["s10000", 5]], order="by name", limit=5)
+        assert result["row_count"] == 5 and result["total_row_count"] is None and result["truncated"] is True
+        assert "credit shares are null" in result["truncated_note"] and "10,000 per model" in result["truncated_note"]
+        assert {r["credit_shift_points"] for r in result["rows"]} == {None}
+        unread = _by_source(result)["s10000"]
+        assert unread[f"{CONVERSIONS}_data_driven"] is None and unread[f"{CONVERSIONS}_last_click"] == 5
+        # A caller who asks for more rows than that gets them read.
+        assert _compare(config, many, many, order="by name", limit=10_001)["total_row_count"] == 10_001
+
+    def test_conversions_and_revenue_together(self, config):
+        dd = [["paid", 100, 35], ["organic", 900, 30], ["direct", 50, 25], ["email", 0, 10]]
+        lc = [["paid", 200, 40], ["organic", 700, 15], ["direct", 50, 25], ["email", 100, 20]]
+        result = _compare(config, dd, lc, mets=(REVENUE, CONVERSIONS), order="smallest first", limit=3)
+        assert result["compared_on"] == CONVERSIONS
+        organic = result["rows"][0]
+        assert (organic["source"], organic["credit_shift_points"]) == ("organic", 15.0)
+        assert (organic[f"{REVENUE}_data_driven"], organic[f"{REVENUE}_last_click"]) == (900, 700)
+
+        # Revenue alone: 900 of 1,050 against 700 of 1,050.
+        result = _compare(config, [r[:2] for r in dd], [r[:2] for r in lc], mets=(REVENUE,), limit=1)
+        assert (result["compared_on"], result["rows"][0]["credit_shift_points"]) == (REVENUE, 19.0)
+
+    def test_notes_about_the_last_click_report_are_kept(self, config):
+        sampled = [SimpleNamespace(samples_read_count=10, sampling_space_size=100)]
+        result = _compare(config, self.DATA_DRIVEN, self.LAST_CLICK, meta={"LAST_CLICK": {"sampling_metadatas": sampled}})
+        assert "GA4 sampled this report" in " ".join(result["insights"])
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_matches_shares_worked_out_from_the_full_data(self, config, seed):
+        rng = random.Random(seed)
+        for _ in range(20):
+            names = [f"s{i}" for i in range(rng.randint(2, 40))]
+            dd, lc = ({n: Fraction(rng.choice([0, rng.randint(1, 9999)]), 10) for n in names} for _ in range(2))
+            dd["s0"] += 1  # both models give some credit
+            lc["s0"] += 1
+            limit = rng.randint(1, len(names))
+            result = _compare(config, *([[n, float(v)] for n, v in credit.items()] for credit in (dd, lc)),
+                              order=rng.choice(list(ORDERS)), limit=limit)
+
+            shift = {n: 100 * (dd[n] / sum(dd.values()) - lc[n] / sum(lc.values())) for n in names if dd[n] or lc[n]}
+            shown = _by_source(result)
+            for n, row in shown.items():
+                assert row[f"{CONVERSIONS}_data_driven"] == pytest.approx(float(dd[n]))
+                assert row[f"{CONVERSIONS}_last_click"] == pytest.approx(float(lc[n]))
+                assert row["credit_shift_points"] == pytest.approx(float(shift[n]), abs=0.0501)
+            left_out = [abs(v) for n, v in shift.items() if n not in shown]
+            assert min(abs(shift[n]) for n in shown) >= max(left_out, default=0) - Fraction(1, 10)
+            assert result["row_count"] == len(shown) == min(limit, len(shift))
+            assert result["total_row_count"] == len(shift)
