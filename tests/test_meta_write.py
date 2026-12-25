@@ -301,8 +301,11 @@ def test_a_budget_changed_at_meta_since_the_draft_stops_the_apply(meta, config):
 
 
 def test_a_spending_limit_is_set_and_removed(meta, config):  # noqa: F811
+    meta.on("act_100", account(min_campaign_group_spend_cap="10000"))
     meta.put(campaign(daily_budget="0"))  # Works without a budget of its own.
     meta.on("10/insights", spend(120))
+    assert "lowest spending limit Meta takes in this account is 100.00 EUR" in W.draft_meta_campaign_update(
+        config, campaign_id="10", spending_limit=99)["error"]
     assert "stop the campaign at once" in W.draft_meta_campaign_update(config, campaign_id="10", spending_limit=120)["error"]
     assert "no spending limit" in W.draft_meta_campaign_update(config, campaign_id="10", remove_spending_limit=True)["error"]
     _apply(config, W.draft_meta_campaign_update(config, campaign_id="10", spending_limit=500))
@@ -310,6 +313,38 @@ def test_a_spending_limit_is_set_and_removed(meta, config):  # noqa: F811
     assert removal["requires_double_confirm"] is True
     assert "confirmed" in _apply(config, removal)
     assert meta.sent() == [("10", {"spend_cap": "50000"}), ("10", {"spend_cap": "922337203685478"})]
+
+
+def test_a_lifetime_budget_leaves_no_room_for_a_spending_limit(meta, config):  # noqa: F811
+    meta.put(campaign(daily_budget="0", lifetime_budget="50000"))
+    assert "lifetime budget" in W.draft_meta_campaign_update(config, campaign_id="10", spending_limit=500)["error"]
+    # Ad sets that share their lifetime budgets count the same; ones that don't share leave it to Meta.
+    meta.on("10/adsets", {"data": [{"id": "20", "lifetime_budget": "1600"}]})
+    meta.on("10/insights", spend(0))
+    meta.put(campaign(daily_budget="0", is_adset_budget_sharing_enabled=True))
+    assert "lifetime budget" in W.draft_meta_campaign_update(config, campaign_id="10", spending_limit=500)["error"]
+    meta.put(campaign(daily_budget="0", is_adset_budget_sharing_enabled=False))
+    assert "plan_id" in W.draft_meta_campaign_update(config, campaign_id="10", spending_limit=500)
+
+
+def test_metas_rate_limit_never_leaves_a_change_in_doubt(meta, config):  # noqa: F811
+    meta.put(campaign())
+    draft = W.draft_meta_status(config, action="pause", entity_type="campaign", entity_id="10")
+    plan, limited = get_plan(draft["plan_id"]), graph_error(17, "User request limit reached")
+    meta.on("10", limited, "POST")
+    with pytest.raises(Exception, match="rate limit"):
+        W.apply_plan(config, plan)
+    # Only the look afterwards runs into it: the change is done, and the answer says it was not read back.
+    meta.on("10", {"success": True}, "POST")
+    meta.on("10", [campaign(), limited])
+    result = W.apply_plan(config, plan)
+    assert result["status"] == "PAUSED" and "not confirmed by a second look" in result["note"]
+
+
+def test_a_change_meta_is_still_processing_says_so(meta, config):  # noqa: F811
+    meta.put(ad_set(effective_status="IN_PROCESS"))
+    result = _apply(config, W.draft_meta_ad_set_update(config, ad_set_id="20", daily_budget=25))
+    assert "confirmed" in result and "still processing" in result["note"]
 
 
 @pytest.mark.parametrize(("strategy", "text"), [

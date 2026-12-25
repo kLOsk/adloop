@@ -10650,7 +10650,7 @@ def update_meta_campaign(
         lifetime_budget: New lifetime budget in the account currency, at
             least 10 % above what is spent already.
         spending_limit: Most the campaign may spend in all, in the account
-            currency. Works with any budget.
+            currency. Not for lifetime budgets: they already are that limit.
         remove_spending_limit: Remove that limit (double confirmation).
     """
     from adloop.meta_ads.write import draft_meta_campaign_update as _impl

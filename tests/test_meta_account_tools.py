@@ -58,6 +58,9 @@ def test_history_names_objects_in_todays_words_and_the_accounts_time(graph, conf
 @pytest.mark.parametrize(("extra", "old", "new"), [
     (money(1000, 2000, "JPY"), "1000 JPY", "2000 JPY"),
     ({"old_value": "Active", "new_value": "Paused", "type": "run_status"}, "Active", "Paused"),
+    ({"old_value": {"time_start": "Dec 27, 2026, 10:21 AM", "time_stop": "Dec 30, 2026, 10:21 AM"},
+      "new_value": {"time_start": "Dec 27, 2026, 10:21 AM", "time_stop": None}, "type": "duration"},
+     "Dec 27, 2026, 10:21 AM to Dec 30, 2026, 10:21 AM", "Dec 27, 2026, 10:21 AM to no end date"),
     ({"old_value": None, "new_value": True}, None, "on"),
     ({"new_value": {"type": "payment_amount", "currency": "EUR", "new_value": 1500,
                     "additional_value": "Lifetime budget"}}, None, "15.00 EUR (Lifetime budget)"),

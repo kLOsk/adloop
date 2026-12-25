@@ -308,6 +308,35 @@ def _learning_warning(ad_set: dict) -> list[str]:
     return ["A larger budget or bid change can put the ad set back into the learning phase."]
 
 
+def _limit_refusal(config: AdLoopConfig, account: str, campaign: dict, limit: float, currency: str) -> str | None:
+    """Why Meta would refuse this spending limit, known before anybody approves it.
+
+    A lifetime budget takes the limit's place. That holds for a campaign with
+    one, and also (undocumented, seen live) when ad sets with lifetime
+    budgets share them.
+    """
+    taken = _budget(campaign.get("lifetime_budget"), currency) is not None
+    if not taken:
+        try:
+            shared = meta_get(config, str(campaign["id"]), {"fields": "is_adset_budget_sharing_enabled"})
+        except MetaAdsApiError as exc:
+            if exc.kind == "rate_limited":
+                raise
+            shared = {}
+        taken = bool(shared.get("is_adset_budget_sharing_enabled")) and any(
+            _budget(a.get("lifetime_budget"), currency)
+            for a in read_rows(config, f"{campaign['id']}/adsets", {}, fields=("id", "lifetime_budget")).rows
+        )
+    if taken:
+        return ("Meta takes no spending limit for a campaign that runs on a lifetime budget: that budget already is "
+                "the most it can spend. Change the lifetime budget instead.")
+    lowest = _budget(meta_get(config, f"act_{account}", {"fields": "min_campaign_group_spend_cap"})
+                     .get("min_campaign_group_spend_cap"), currency)
+    if lowest and limit < lowest:
+        return f"The lowest spending limit Meta takes in this account is {lowest:.2f} {currency}."
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Drafts
 # ---------------------------------------------------------------------------
@@ -541,6 +570,8 @@ def draft_meta_campaign_update(
 
     current_limit = _budget(campaign.get("spend_cap"), currency)
     if limit is not None:
+        if refusal := _limit_refusal(config, account, campaign, limit, currency):
+            return {"error": refusal}
         spent = spent_so_far(config, campaign_id)
         if limit <= spent:
             return {"error": f"{spent:.2f} {currency} are spent already, so a limit of {limit:.2f} would stop the "
@@ -829,6 +860,8 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
         result["note"] = "Meta accepted the change; reading it back failed, so it is not confirmed by a second look."
     else:
         result["confirmed"] = "Read back from Meta after the change."
+        if entity.get("effective_status") == "IN_PROCESS":
+            result["note"] = "Meta is still processing the change; that usually takes a few minutes."
     return result
 
 
