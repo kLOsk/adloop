@@ -69,7 +69,10 @@ _AD_SET_FIELDS = (
     "bid_strategy", "bid_amount", "daily_budget", "lifetime_budget", "budget_remaining",
     "start_time", "end_time", "targeting",
 )
-_AD_SET_OPTIONAL = ("destination_type", "promoted_object", "attribution_spec", "learning_stage_info", "issues_info")
+_AD_SET_OPTIONAL = (
+    "destination_type", "promoted_object", "attribution_spec", "learning_stage_info", "issues_info",
+    "campaign{is_adset_budget_sharing_enabled}",
+)
 _AD_FIELDS = ("id", "name", "campaign_id", "adset_id", "status", "effective_status", "created_time", "updated_time")
 _AD_OPTIONAL = ("ad_review_feedback", "issues_info")
 _CREATIVE_FIELDS = (
@@ -362,6 +365,7 @@ def _status_filter(include_archived: bool, statuses: list[str]) -> dict:
 def _campaign_row(c: dict, currency: str | None) -> dict:
     daily, lifetime = _budget(c.get("daily_budget"), currency), _budget(c.get("lifetime_budget"), currency)
     own_budget = bool(daily or lifetime)
+    shared = bool(c.get("is_adset_budget_sharing_enabled"))
     row = {
         "campaign_id": str(c.get("id") or ""),
         "name": c.get("name"),
@@ -373,14 +377,14 @@ def _campaign_row(c: dict, currency: str | None) -> dict:
         "budget_level": "campaign" if own_budget else "ad_set",
         "daily_budget": daily,
         "lifetime_budget": lifetime,
-        "budget_remaining": from_minor(c.get("budget_remaining"), currency) if own_budget else None,
+        "budget_remaining": from_minor(c.get("budget_remaining"), currency) if own_budget or shared else None,
         "spending_limit": _budget(c.get("spend_cap"), currency),
         "start": _day(c.get("start_time")),
         "end": _day(c.get("stop_time")),
         "special_ad_categories": [x for x in c.get("special_ad_categories") or [] if x != "NONE"],
         "issues": _issues(c),
     }
-    if c.get("is_adset_budget_sharing_enabled"):
+    if shared:
         row["ad_sets_share_budget"] = True
     return row
 
@@ -524,6 +528,8 @@ def _attribution(spec: Any) -> str | None:
 def _ad_set_row(s: dict, currency: str | None, *, include_targeting: bool) -> dict:
     daily, lifetime = _budget(s.get("daily_budget"), currency), _budget(s.get("lifetime_budget"), currency)
     own_budget = bool(daily or lifetime)
+    # Ad sets that share their budget report 0 left; the rest is on the campaign.
+    shared = bool(_dict(s.get("campaign")).get("is_adset_budget_sharing_enabled"))
     learning = _dict(s.get("learning_stage_info"))
     row = {
         "ad_set_id": str(s.get("id") or ""),
@@ -539,7 +545,7 @@ def _ad_set_row(s: dict, currency: str | None, *, include_targeting: bool) -> di
         "budget_level": "ad_set" if own_budget else "campaign",
         "daily_budget": daily,
         "lifetime_budget": lifetime,
-        "budget_remaining": from_minor(s.get("budget_remaining"), currency) if own_budget else None,
+        "budget_remaining": from_minor(s.get("budget_remaining"), currency) if own_budget and not shared else None,
         "start": _day(s.get("start_time")),
         "end": _day(s.get("end_time")),
         "destination": s.get("destination_type"),
@@ -549,6 +555,8 @@ def _ad_set_row(s: dict, currency: str | None, *, include_targeting: bool) -> di
         "advantage_audience": _advantage_audience(s.get("targeting")),
         "issues": _issues(s),
     }
+    if shared:
+        row["shares_budget"] = "with the campaign's other ad sets; get_meta_campaigns shows what is left"
     if include_targeting:
         row["targeting"] = s.get("targeting")
     return row

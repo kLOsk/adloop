@@ -579,6 +579,19 @@ def ad_set(**kw):
     }
 
 
+def test_ad_sets_that_share_their_budget_do_not_look_used_up(graph, config):
+    """Meta reports 0 left for each of them and keeps the rest on the campaign."""
+    sharing = {"is_adset_budget_sharing_enabled": True}
+    graph.on("act_100/adsets", {"data": [
+        ad_set(budget_remaining="0", campaign=sharing), ad_set(id="12", name="Alone", budget_remaining="0")]})
+    graph.on("act_100/campaigns", {"data": [campaign(daily_budget="0", budget_remaining="1600", **sharing)]})
+    shared, alone = meta_read.get_meta_ad_sets(config)["ad_sets"]
+    assert shared["budget_remaining"] is None and "get_meta_campaigns" in shared["shares_budget"]
+    assert alone["budget_remaining"] == 0.0 and "shares_budget" not in alone
+    (row,) = meta_read.get_meta_campaigns(config)["campaigns"]
+    assert row["budget_remaining"] == 16.0 and row["ad_sets_share_budget"] is True
+
+
 def test_ad_sets_in_words(graph, config):
     graph.on("act_100/adsets", {"data": [ad_set(), ad_set(id="12", name="No budget", daily_budget="0",
                                                           learning_stage_info={"status": "FAIL"}, targeting=None)]})
