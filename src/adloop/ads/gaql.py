@@ -59,7 +59,7 @@ def run_gaql(
     try:
         rows, complete = _take(iter_query(config, customer_id, query))
     except Exception as e:
-        return {"error": _parse_gaql_error(e), "query": query}
+        return {"error": _parse_gaql_error(e, query), "query": query}
 
     if format == "table":
         result = _format_table(rows, query)
@@ -100,6 +100,11 @@ def _length(value: object) -> int:
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+_CHANGE_EVENT_HINT = (
+    "change_event needs both ends of a period within the last 30 days, change_event.change_date_time "
+    "BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD', and a LIMIT of at most 10000."
+)
+
 _GAQL_ERROR_HINTS = {
     "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION": (
         "The Google Cloud project that owns your OAuth client only has Test "
@@ -121,28 +126,184 @@ _GAQL_ERROR_HINTS = {
         "access is granted to the Google Cloud project that owns your OAuth client."
     ),
     "EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE": (
-        "Fields used in ORDER BY or HAVING must also appear in the SELECT clause. "
-        "Add the missing field to your SELECT."
+        "A field used in WHERE or ORDER BY must also be in SELECT; add the one named here. "
+        "Only segments.date and its week, month, quarter and year may filter without it. "
+        "A segment in SELECT returns one row per value."
     ),
-    "UNRECOGNIZED_FIELD": "Check the field name — it may be misspelled or not available on this resource.",
+    "EXPECTED_FILTERS_ON_DATE_RANGE": (
+        "Give both ends of the period: segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'."
+    ),
+    "INVALID_VALUE_WITH_DURING_OPERATOR": (
+        "DURING knows TODAY, YESTERDAY, LAST_7_DAYS, LAST_14_DAYS, LAST_30_DAYS, THIS_MONTH, "
+        "LAST_MONTH, LAST_BUSINESS_WEEK and the THIS_WEEK_/LAST_WEEK_ literals. For any other "
+        "period use segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'."
+    ),
+    "UNRECOGNIZED_FIELD": "Check the field name: it may be misspelled or not available on this resource.",
+    "BAD_FIELD_NAME": (
+        "Name every field in full, like campaign.name, separated by commas; GAQL has no SELECT *."
+    ),
+    "BAD_RESOURCE_TYPE_IN_FROM_CLAUSE": "The resource name in FROM is wrong. Resource names are singular.",
+    "BAD_ENUM_CONSTANT": "The value does not exist for this field.",
+    "UNEXPECTED_INPUT": (
+        "GAQL has only SELECT, FROM, WHERE, ORDER BY, LIMIT and PARAMETERS. There is no OR (use "
+        "IN ('A', 'B')), GROUP BY, JOIN, subquery, alias or function such as SUM(): metrics are "
+        "already added up for the selected fields. Leave out a semicolon at the end."
+    ),
     "INVALID_RESOURCE_NAME": "The resource name in FROM is invalid. Check GAQL resource names.",
+    "PROHIBITED_RESOURCE_TYPE_IN": (
+        "The resource in FROM decides which others can be read with it. Use the most detailed one: "
+        "FROM ad_group, ad_group_ad or keyword_view can also select campaign fields, FROM campaign "
+        "cannot select theirs. The keyword behind a search term is segments.keyword.info.text."
+    ),
+    "PROHIBITED_SEGMENT_WITH_METRIC_IN": (
+        "Leave out the metrics named here, or read them in a second query without the segment. "
+        "Conversion action segments go only with conversion metrics."
+    ),
     "PROHIBITED_FIELD_COMBINATION": (
         "Some fields can't be selected together. Metrics and certain resource fields "
         "may conflict. Try splitting into separate queries."
+    ),
+    "CHANGE_DATE_RANGE_INFINITE": _CHANGE_EVENT_HINT,
+    "START_DATE_TOO_OLD": _CHANGE_EVENT_HINT,
+    "LIMIT_NOT_SPECIFIED": _CHANGE_EVENT_HINT,
+    "EXPECTED_FILTER_ON_A_SINGLE_DAY": (
+        "click_view reads one day per query: segments.date = 'YYYY-MM-DD', at most 90 days ago."
     ),
     "QUERY_NOT_ALLOWED": "This query type is not supported for this resource or access level.",
     "INVALID_ARGUMENT": "Check your WHERE clause values — date formats, status strings, and IDs must be valid.",
 }
 
+# Names people expect that no spelling comparison leads to.
+_FIELD_INSTEAD = {
+    "metrics.roas": "metrics.conversions_value divided by metrics.cost_micros / 1,000,000",
+    "metrics.cpa": "metrics.cost_per_conversion",
+    "metrics.cpc": "metrics.average_cpc",
+    "metrics.cpm": "metrics.average_cpm",
+    "metrics.conversion_rate": "metrics.conversions_from_interactions_rate",
+    "metrics.quality_score": "ad_group_criterion.quality_info.quality_score",
+    "ad_group_criterion.quality_score": "ad_group_criterion.quality_info.quality_score",
+    "campaign.budget": "campaign_budget.amount_micros",
+    "campaign.budget_amount_micros": "campaign_budget.amount_micros",
+    "campaign.type": "campaign.advertising_channel_type",
+    "campaign.channel_type": "campaign.advertising_channel_type",
+    "ad_group_ad.ad.headlines": "ad_group_ad.ad.responsive_search_ad.headlines",
+    "ad_group_ad.ad.descriptions": "ad_group_ad.ad.responsive_search_ad.descriptions",
+    "customer.name": "customer.descriptive_name",
+    "search_term_view.query": "search_term_view.search_term",
+    "segments.day": "segments.date",
+    "keyword.text": "ad_group_criterion.keyword.text",
+    "keyword_view.text": "ad_group_criterion.keyword.text",
+    "keyword_view.keyword": "ad_group_criterion.keyword.text",
+}
 
-def _parse_gaql_error(exc: Exception) -> str:
+
+def _row_type() -> type:
+    """The library's own list of what a query can select, for our API version."""
+    from importlib import import_module
+
+    from adloop.ads.client import GOOGLE_ADS_API_VERSION
+
+    return import_module(
+        f"google.ads.googleads.{GOOGLE_ADS_API_VERSION}.services.types.google_ads_service"
+    ).GoogleAdsRow
+
+
+def _field(path: list[str]):
+    """The definition behind a dotted path, or None when a part does not exist."""
+    message, found = _row_type(), None
+    for part in path:
+        fields = message.meta.fields if message is not None else {}
+        found = fields.get(part) or fields.get(f"{part}_")
+        if found is None:
+            return None
+        message = found.message
+    return found
+
+
+def _similar(name: str, names: Iterable[str], limit: int = 3) -> list[str]:
+    """Existing names that are close to a wrong one, the closest first."""
+    from difflib import get_close_matches
+
+    # Every resource has a resource_name; nobody who asks for a name means it.
+    known = [n.rstrip("_") for n in names if n != "resource_name"]
+    typo = get_close_matches(name, known, n=1, cutoff=0.9)
+    contains = sorted((n for n in known if n.startswith(f"{name}_") or n.endswith(f"_{name}")), key=len)
+    close = get_close_matches(name, known, n=limit, cutoff=0.7)
+    return typo or list(dict.fromkeys([*contains, *close]))[:limit]
+
+
+def _instead_of(field: str) -> str:
+    """'metrics.cost' -> 'metrics.cost_micros or ...', or '' when nothing is close."""
+    if field in _FIELD_INSTEAD:
+        return _FIELD_INSTEAD[field]
+    *parents, name = field.split(".")
+    if not parents:
+        return ""
+    itself, parent = _field([*parents, name]), _field(parents)
+    if itself is not None and itself.message is not None:
+        # It exists but holds fields of its own, like campaign.target_cpa.
+        found = [f"{field}.{sub.rstrip('_')}" for sub in list(itself.message.meta.fields)[:4]]
+    elif parent is None and len(parents) == 1:
+        resources = _similar(parents[0], _row_type().meta.fields)
+        found = [f"{resource}.{name}" for resource in resources if _field([resource, name]) is not None]
+    elif parent is None or parent.message is None:
+        found = []
+    else:
+        found = [".".join([*parents, match]) for match in _similar(name, parent.message.meta.fields)]
+    return " or ".join(found)
+
+
+def _specific_hint(code: str, message: str, query: str) -> str:
+    """What to write instead, when the error and the query tell enough."""
+    from datetime import date, timedelta
+
+    quoted = re.findall(r"'([^']+)'", message)
+    if code == "UNRECOGNIZED_FIELD":
+        pairs = [(field, _instead_of(field)) for field in quoted]
+        return "; ".join(f"instead of {field} use {found}" for field, found in pairs if found)
+    if code == "BAD_RESOURCE_TYPE_IN_FROM_CLAUSE":
+        match = re.search(r"\bFROM\s+(\w+)", query, re.IGNORECASE)
+        found = _similar(match.group(1), _row_type().meta.fields) if match else []
+        return f"did you mean FROM {' or '.join(found)}?" if found else ""
+    if code == "BAD_ENUM_CONSTANT" and quoted:
+        value = re.escape(quoted[0])
+        match = re.search(rf"([\w.]+)\s*(?:!?=|(?:NOT\s+)?IN\s*\([^)]*?)\s*[\"']?{value}\b", query, re.IGNORECASE)
+        definition = _field(match.group(1).split(".")) if match else None
+        if definition is not None and definition.enum is not None:
+            names = [item.name for item in definition.enum if item.name not in ("UNSPECIFIED", "UNKNOWN")]
+            return f"{match.group(1)} takes {', '.join(names[:30])}"
+    if code == "INVALID_VALUE_WITH_DURING_OPERATOR":
+        match = re.search(r"LAST_(\d{1,4})_DAYS", message)
+        if match:
+            today = date.today()
+            start = today - timedelta(days=int(match.group(1)))
+            return f"for this period: BETWEEN '{start}' AND '{today - timedelta(days=1)}'"
+    return ""
+
+
+def _hint(detail: str, query: str = "") -> str:
+    """The general rule behind an error, led by the exact replacement if known."""
+    for code, rule in _GAQL_ERROR_HINTS.items():
+        if code in detail:
+            try:
+                specific = _specific_hint(code, detail, query)
+            except Exception:  # a hint must never hide Google's own message
+                specific = ""
+            if specific and code in ("UNRECOGNIZED_FIELD", "BAD_RESOURCE_TYPE_IN_FROM_CLAUSE", "BAD_ENUM_CONSTANT"):
+                return specific
+            return f"{specific}. {rule}" if specific else rule
+    return ""
+
+
+def _parse_gaql_error(exc: Exception, query: str = "") -> str:
     """Extract a human-readable message from Google Ads gRPC errors.
 
     Prefers the structured ``failure.errors[]`` a GoogleAdsException
     carries — Google's own message names the exact field/clause at
     fault (e.g. PROHIBITED_FIELD_IN_SELECT_CLAUSE with the field name),
     which is far more actionable than a generic hint. Known error codes
-    still get the hint appended as a suffix.
+    still get the hint appended as a suffix; with the ``query`` it can name
+    the field or value to use instead.
     """
     failure = getattr(exc, "failure", None)
     errors = getattr(failure, "errors", None) if failure is not None else None
@@ -154,10 +315,8 @@ def _parse_gaql_error(exc: Exception) -> str:
             parts.append(" — ".join(p for p in (code, message) if p))
         detail = " | ".join(p for p in parts if p)
         if detail:
-            for known, hint in _GAQL_ERROR_HINTS.items():
-                if known in detail:
-                    return f"{detail} (hint: {hint})"
-            return detail
+            hint = _hint(detail, query)
+            return f"{detail} (hint: {hint})" if hint else detail
 
     raw = str(exc)
     for code, hint in _GAQL_ERROR_HINTS.items():
