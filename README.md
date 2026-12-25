@@ -718,7 +718,7 @@ Most MCP clients (claude.ai, ChatGPT, Cursor, …) load **every tool schema into
 | `reddit` | Reddit Ads reads, writes, and planning |
 | `microsoft_ads` | Microsoft Advertising reads and campaign management |
 | `linkedin_ads` | LinkedIn Ads reads, analytics and campaign management |
-| `meta_ads` | Meta Ads (Facebook and Instagram) reads, insights, campaign creation and changes |
+| `meta_ads` | Meta Ads (Facebook and Instagram) reads, insights, campaign creation, copies, audiences, tests and changes |
 
 Google Ads can be narrowed further. Use one of these instead of `ads`:
 

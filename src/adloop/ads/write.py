@@ -3565,6 +3565,7 @@ def confirm_and_apply(
             response["note"] = (
                 f"{platform_label} has no validate-only mode"
                 + (" for dismissing recommendations" if is_ads_reread else "")
+                + (" for this change" if plan.operation.startswith("meta_") else "")
                 + ": the dry run "
                 "re-read the target and re-checked the safety gates; nothing "
                 "was changed live."

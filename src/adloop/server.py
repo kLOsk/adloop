@@ -50,7 +50,7 @@ TOOLSETS: dict[str, str] = {
     "reddit": "Reddit Ads reads, writes, and planning",
     "microsoft_ads": "Microsoft Advertising (Bing) reads and campaign management",
     "linkedin_ads": "LinkedIn Ads reads and analytics",
-    "meta_ads": "Meta Ads (Facebook and Instagram) reads, insights, campaign creation and changes",
+    "meta_ads": "Meta Ads (Facebook and Instagram) reads, insights, campaign creation, copies, audiences, tests and changes",
 }
 
 # Finer selections inside "ads" (issue #56): every ads tool also carries
