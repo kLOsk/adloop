@@ -29,7 +29,7 @@ APP_SECRET = "0123456789abcdef-app-secret"
 WRITING = {"pause_meta_entity", "enable_meta_entity", "update_meta_campaign", "update_meta_ad_set",
            "draft_meta_campaign", "draft_meta_ad_set", "draft_meta_ad", "update_meta_ad_set_audience", "update_meta_ad",
            "copy_meta_entity", "draft_meta_budget_increase", "draft_meta_audience", "draft_meta_custom_conversion",
-           "draft_meta_ab_test", "end_meta_ab_test"}
+           "draft_meta_ab_test", "end_meta_ab_test", "end_meta_budget_increase"}
 WINDOW = {"date_range_start": "2026-11-01", "date_range_end": "2026-11-30"}
 
 

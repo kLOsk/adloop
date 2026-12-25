@@ -446,11 +446,11 @@ Meta Ads (Facebook and Instagram) through the Marketing API. Toolset `meta_ads`;
 | `update_meta_ad` | Draft new texts, link, button, picture or name for an existing ad with one picture or video | `ad_id`, `message`, `headline`, `description`, `link`, `call_to_action`, `image`, `url_tags`, `name` |
 | `copy_meta_entity` | Draft a copy of a campaign, ad set or ad with everything in it, created paused | `entity_type`, `entity_id`, `name_suffix`, `campaign_id` or `ad_set_id` (another place for it), `start_date`, `end_date` |
 | `get_meta_automation` | "Why did the budget change by itself?": automated rules (what they do, when) and scheduled budget increases | (none) |
-| `draft_meta_budget_increase` | Draft a higher daily budget for a sale or an event, which ends by itself | `entity_type` (campaign/ad_set), `entity_id`, `extra_per_day`, `start`, `end` |
+| `draft_meta_budget_increase` / `end_meta_budget_increase` | Draft a higher daily budget for a sale or an event, which ends by itself, or take one back | `entity_type` (campaign/ad_set), `entity_id`, `extra_per_day`, `start`, `end`; `schedule_id` |
 | `draft_meta_audience` | Draft an audience of website visitors, page or Instagram contacts, or a lookalike | `source` (website/page/instagram/lookalike), `days`, `visited_urls`, `event`, `activity`, `source_audience_id`, `percent` |
 | `draft_meta_custom_conversion` | Draft a conversion counted by a page address or a pixel event | `name`, `visited_urls`, `event`, `category`, `value` |
 | `get_meta_ab_tests` | A/B tests with versions, dates and status; the figures of each version for one test | `ab_test_id` |
-| `draft_meta_ab_test` / `end_meta_ab_test` | Draft a test between 2 to 5 existing campaigns or ad sets, or end a running one early | `entity_type`, `entity_ids`, `start_date`, `end_date`; `ab_test_id` |
+| `draft_meta_ab_test` / `end_meta_ab_test` | Draft a test between 2 to 5 existing campaigns or ad sets, or end one early | `entity_type`, `entity_ids`, `start_date`, `end_date`; `ab_test_id` |
 | `list_meta_pages` | Facebook pages and Instagram accounts the ad account may advertise with; every ad names one | (none) |
 | `draft_meta_campaign` | Draft a new campaign, created paused | `name`, `objective` (awareness/traffic/engagement/leads/sales), `daily_budget`, `bid_strategy`, `spending_limit`, `special_ad_categories` |
 | `draft_meta_ad_set` | Draft a new ad set: goal, audience, budget and dates, created paused | `campaign_id`, `goal`, `daily_budget` or `lifetime_budget`, the targeting of `estimate_meta_audience`, `platforms`, `pixel_id` and `conversion_event` or `custom_conversion_id`, `beneficiary`, `payer` |

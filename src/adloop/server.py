@@ -10894,8 +10894,8 @@ def draft_meta_budget_increase(
     by itself. Only for a campaign or ad set with a daily budget of its own.
     Budget and increase together are capped by max_daily_budget and by eight
     times the daily budget. Planned increases are listed by
-    get_meta_automation and removed in Ads Manager. Needs a token with the
-    ads_management permission.
+    get_meta_automation; end_meta_budget_increase takes one back. Needs a
+    token with the ads_management permission.
 
     Args:
         ad_account_id: Meta ad account id. Empty uses the config default.
@@ -10910,6 +10910,31 @@ def draft_meta_budget_increase(
 
     return _impl(current_config(), ad_account_id=ad_account_id, entity_type=entity_type, entity_id=entity_id,
                  extra_per_day=extra_per_day, start=start, end=end)
+
+
+@_tool(title="Draft taking back a Meta budget increase", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def end_meta_budget_increase(
+    ad_account_id: str = "",
+    entity_type: str = "",
+    entity_id: str = "",
+    schedule_id: str = "",
+) -> dict:
+    """Draft taking back a planned or running Meta budget increase (preview only).
+
+    The daily budget itself stays as it is. Needs a token with the
+    ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        entity_type: "campaign" or "ad_set", whichever has the increase.
+        entity_id: Its numeric id.
+        schedule_id: The increase's id (get_meta_automation).
+    """
+    from adloop.meta_ads.automation import draft_meta_end_budget_increase as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, entity_type=entity_type, entity_id=entity_id,
+                 schedule_id=schedule_id)
 
 
 @_tool(title="Draft a Meta audience", annotations=_WRITE, tags={"meta_ads"})
@@ -11065,7 +11090,7 @@ def draft_meta_ab_test(
 @_tool(title="Draft ending a Meta A/B test", annotations=_WRITE, tags={"meta_ads"})
 @_safe
 def end_meta_ab_test(ad_account_id: str = "", ab_test_id: str = "") -> dict:
-    """Draft the early end of a running Meta A/B test (preview only).
+    """Draft the early end of a running Meta A/B test, or delete one that hasn't started (preview only).
 
     The campaigns or ad sets in it stay as they are. It can't be started
     again. Needs a token with the ads_management permission.

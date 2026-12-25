@@ -363,11 +363,11 @@ Meta Ads (Facebook and Instagram) through the Marketing API, self-hosted only fo
 | `update_meta_ad` | Draft new texts, link, button, picture or name for an existing ad |
 | `copy_meta_entity` | Draft a copy of a campaign, ad set or ad with everything in it, created paused |
 | `get_meta_automation` | Automated rules and scheduled budget increases: what changes the account by itself, and when |
-| `draft_meta_budget_increase` | Draft a higher daily budget for a sale or an event that ends by itself |
+| `draft_meta_budget_increase` / `end_meta_budget_increase` | Draft a higher daily budget for a sale or an event that ends by itself, or take one back |
 | `draft_meta_audience` | Draft an audience of website visitors, page or Instagram contacts, or a lookalike; no customer lists |
 | `draft_meta_custom_conversion` | Draft a conversion counted by a page address or a pixel event |
 | `get_meta_ab_tests` | A/B tests with versions, dates and status, and the figures of each version |
-| `draft_meta_ab_test` / `end_meta_ab_test` | Draft a test between existing campaigns or ad sets, or end a running one early |
+| `draft_meta_ab_test` / `end_meta_ab_test` | Draft a test between existing campaigns or ad sets, or end one early |
 | `list_meta_pages` | Facebook pages and Instagram accounts the ad account may advertise with |
 | `draft_meta_campaign` | Draft a new campaign with objective, optional budget and spending limit, and the declaration for housing, employment and financial ads |
 | `draft_meta_ad_set` | Draft a new ad set: goal, audience shown in Meta's own words, placements, budget, dates, conversion event, and who pays for the ads in the EU |

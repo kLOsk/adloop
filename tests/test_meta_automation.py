@@ -111,9 +111,45 @@ def test_the_switch_also_starts_what_is_stored_already(budget, config):  # noqa:
     stored = {"id": "4", "budget_value": 500, "budget_value_type": "ABSOLUTE", "time_start": seconds("2027-01-05T08:00:00+01:00"),
               "time_end": seconds("2027-01-06T08:00:00+01:00")}
     budget.on("10/budget_schedules", {"data": [stored]})
-    assert any("takes effect too: 2027-01-05 08:00 to 2027-01-06 08:00 (+5.00 EUR)" in w for w in increase(config)["warnings"])
+    assert any("takes effect too: 2027-01-05 08:00 to 2027-01-06 08:00 (+5.00 EUR per day)" in w for w in increase(config)["warnings"])
     budget.on("10/budget_schedules", {"data": [{**stored, "budget_value": 9000}]})
     assert "would start working too" in increase(config)["error"]
+
+
+def _stored(budget, start="2027-01-05T08:00:00+01:00"):  # noqa: F811
+    budget.on("10/budget_schedules", {"data": [{"id": "4", "budget_value": 500, "budget_value_type": "ABSOLUTE",
+                                                "time_start": seconds(start), "time_end": seconds("2027-01-06T08:00:00+01:00")}]})
+
+
+@pytest.mark.parametrize(("start", "text"), [
+    ("2027-01-05T08:00:00+01:00", "The daily budget stays at 20.00 EUR."),
+    ("2026-12-24T08:00:00+01:00", "running right now. The daily budget goes back to 20.00 EUR."),
+])
+def test_taking_an_increase_back(budget, config, start, text):  # noqa: F811
+    _stored(budget, start)
+    budget.on("4", {"success": True}, "POST")
+    draft = M.draft_meta_end_budget_increase(config, entity_type="campaign", entity_id="10", schedule_id="4")
+    assert draft["changes"]["removed_increase"] == "+5.00 EUR per day" and text in draft["warnings"][0]
+    assert _apply(config, draft)["status"] == "REMOVED"
+    assert budget.sent() == [("4", {"method": "delete"})]
+    assert "no planned or running" in M.draft_meta_end_budget_increase(
+        config, entity_type="campaign", entity_id="10", schedule_id="9")["error"]
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_taking_an_increase_back_without_an_answer(budget, config, gone):  # noqa: F811
+    _stored(budget)
+    draft = M.draft_meta_end_budget_increase(config, entity_type="campaign", entity_id="10", schedule_id="4")
+
+    def silent(_params):
+        if gone:
+            budget.on("10/budget_schedules", {"data": []})
+        raise requests.Timeout
+
+    budget.on("4", silent, "POST")
+    done = confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=False)
+    assert done["status"] == ("APPLIED" if gone else "UNKNOWN_OUTCOME"), done
+    assert len(budget.sent()) == 1
 
 
 def test_an_increase_planned_in_the_meantime_stops_the_apply(budget, config):  # noqa: F811
@@ -278,6 +314,20 @@ def test_ending_a_running_test(pair, config):  # noqa: F811
     assert result["status"] == "ending now" and "warning" not in result
     assert pair.sent() == [("80", {"end_time": str(int(NOW.timestamp()) + 60)})]
     test["end_time"] = "2026-12-21T00:00:00+0100"
-    assert "is ended" in T.draft_meta_end_ab_test(config, ab_test_id="80")["error"]
+    assert "is ended already" in T.draft_meta_end_ab_test(config, ab_test_id="80")["error"]
     assert "has no A/B test" in T.draft_meta_end_ab_test(config, ab_test_id="99")["error"]
     assert NOW.tzinfo == timezone.utc
+
+
+def test_a_planned_test_is_deleted(pair, config):  # noqa: F811
+    planned = study(start_time="2026-12-28T00:00:00+0100")
+    pair.on("80", planned)
+    pair.on("80", {"success": True}, "POST")
+    draft = T.draft_meta_end_ab_test(config, ab_test_id="80")
+    assert "new_end_date" not in draft["changes"] and "so it is deleted" in draft["warnings"][0]
+    assert _apply(config, draft)["status"] == "REMOVED"
+    assert pair.sent() == [("80", {"method": "delete"})]
+    again = T.draft_meta_end_ab_test(config, ab_test_id="80")
+    pair.on("80", study())  # it started in the meantime
+    with pytest.raises(ValueError, match="since the draft"):
+        W.apply_plan(config, get_plan(again["plan_id"]))

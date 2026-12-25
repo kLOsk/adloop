@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
     from adloop.safety.preview import ChangePlan
 
-OPERATIONS = ("meta_schedule_budget_increase",)
+OPERATIONS = ("meta_schedule_budget_increase", "meta_end_budget_increase")
 
 _ACTIONS = {
     "PAUSE": "pauses it", "UNPAUSE": "switches it on", "CHANGE_BUDGET": "changes the ad set's budget",
@@ -252,19 +252,18 @@ def draft_meta_budget_increase(
         "currency": currency,
     }
     warnings = [f"After {ends:%Y-%m-%d %H:%M} ({zone}) the daily budget goes back to {daily:.2f} {currency} by itself.",
-                "Ending it earlier is done in Meta's Ads Manager."]
+                "end_meta_budget_increase takes it back earlier."]
     if planned and entity.get("is_budget_schedule_enabled") is False:
         for r in planned:
             try:
                 check_budget_cap(round(daily + (r["extra_per_day"] or 0), 2), config.safety)
             except SafetyViolation as e:
                 return {"error": f"Budget scheduling is switched off for it, and an increase stored there ({r['start']} to "
-                                 f"{r['end']}) would start working too: {e}. Remove that one in Ads Manager first."}
+                                 f"{r['end']}) would start working too: {e}. Take that one back with end_meta_budget_increase first."}
         warnings.append(
             "Budget scheduling is switched off for it right now. This switches it on, so what is already stored there takes "
             "effect too: " + ", ".join(
-                f"{r['start']} to {r['end']} (" + (f"+{r['extra_per_day']:.2f} {currency}" if r["extra_per_day"] is not None
-                                                   else f"{r['percent']} %") + ")" for r in planned) + ".")
+                f"{r['start']} to {r['end']} ({_extra(r, currency)})" for r in planned) + ".")
     payload = {
         "zone": zone,
         "send": {"budget_value": W.to_minor(extra, currency), "budget_value_type": "ABSOLUTE",
@@ -275,10 +274,93 @@ def draft_meta_budget_increase(
     return W._store(operation, entity_type, entity_id, account, changes, payload, warnings=warnings, double=double)
 
 
+def _extra(row: dict, currency: str) -> str:
+    return f"+{row['extra_per_day']:.2f} {currency} per day" if row["extra_per_day"] is not None else f"{row['percent']} %"
+
+
+def draft_meta_end_budget_increase(
+    config: AdLoopConfig, *, ad_account_id: str = "", entity_type: str = "", entity_id: str = "", schedule_id: str = "",
+) -> dict:
+    """Draft taking back a planned or running budget increase."""
+    operation = "meta_end_budget_increase"
+    if blocked := W._blocked(operation, config):
+        return blocked
+    errors: list[str] = []
+    entity_type = (entity_type or "").strip().lower().replace("adset", "ad_set")
+    if entity_type not in _EDGES:
+        errors.append(f"entity_type must be one of {list(_EDGES)}, got '{entity_type}'.")
+    entity_id = W._id(entity_id, "entity_id", errors)
+    schedule_id = W._id(schedule_id, "schedule_id", errors)
+    if errors:
+        return W._validation_error(errors)
+    if refusal := W.may_not_change(config):
+        return refusal
+    meta = account_meta(config, ad_account_id)
+    account, currency = meta["ad_account_id"], str(meta.get("currency") or "")
+    _day, zone = W._today(meta.get("time_zone"))
+    entity = W.fetch(config, account, entity_type, entity_id)
+    if entity is None:
+        return {"error": W._missing(entity_type, entity_id, account)}
+    row = next((r for r in _planned(config, entity_id, currency, zone) if r["schedule_id"] == schedule_id), None)
+    if row is None:
+        return {"error": f"The {W._WORDS[entity_type]} '{entity.get('name')}' has no planned or running budget increase with the id "
+                         f"{schedule_id}. Take the id from get_meta_automation."}
+    running = str(row["start"]) <= W._now().astimezone(_zone(zone)).strftime("%Y-%m-%d %H:%M")
+    daily = _budget(entity.get("daily_budget"), currency)
+    changes = {
+        "entity_name": entity.get("name"),
+        "campaign_name": _dict(entity.get("campaign")).get("name"),
+        "ad_account": W._account_label(meta),
+        f"{entity_type}_status": entity.get("status"),
+        "removed_increase": _extra(row, currency),
+        "increase_starts": row["start"],
+        "increase_ends": row["end"],
+        "currency": currency,
+    }
+    stays = f"The daily budget {'goes back to' if running else 'stays at'} {daily:.2f} {currency}." if daily is not None else ""
+    warnings = [f"{'It is running right now. ' if running else ''}{stays}".strip() or "The increase no longer applies."]
+    return W._store(operation, entity_type, entity_id, account, changes, {"zone": zone, "row": row}, warnings=warnings)
+
+
+def _zone(name: str) -> Any:
+    from zoneinfo import ZoneInfo
+
+    return ZoneInfo(name)
+
+
+def _still_there(config: AdLoopConfig, plan: ChangePlan) -> bool:
+    data = plan.apply_payload()
+    rows = _planned(config, plan.entity_id, str(data.get("currency") or ""), data["zone"])
+    return any(r["schedule_id"] == data["row"]["schedule_id"] for r in rows)
+
+
+def _take_back(config: AdLoopConfig, plan: ChangePlan) -> dict:
+    from adloop.safety.outcomes import PartialApplyError
+
+    row = plan.apply_payload()["row"]
+    try:
+        meta_post(config, row["schedule_id"], {"method": "delete"})
+    except MetaAdsApiError as exc:
+        if exc.kind not in ("timeout", "temporary"):
+            raise C._explained(exc) from None
+        try:
+            gone = not _still_there(config, plan)
+        except Exception:  # noqa: BLE001 - only the look afterwards failed
+            gone = False
+        if not gone:
+            raise PartialApplyError(f"Meta did not confirm that the increase is gone ({exc}). Check it with get_meta_automation "
+                                    "before drafting it again.", unknown=True) from None
+    return {"schedule_id": row["schedule_id"], "entity_type": plan.entity_type, "entity_id": plan.entity_id, "status": "REMOVED"}
+
+
 def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     from adloop.safety.guards import check_budget_cap
 
     data = plan.apply_payload()
+    if plan.operation == "meta_end_budget_increase":
+        if not _still_there(config, plan):
+            raise ValueError("The increase is over or gone since the draft; nothing to take back.")
+        return {"ad_account_id": plan.customer_id, "entity": data.get("entity_name"), "unchanged_since_draft": True}
     entity = W._target(config, plan)
     if entity.get("daily_budget") != data["fingerprint"]["daily_budget"]:
         raise ValueError("The daily budget changed in Meta since the draft; draft again.")
@@ -295,6 +377,8 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     from adloop.safety.outcomes import PartialApplyError
 
     preflight(config, plan)
+    if plan.operation == "meta_end_budget_increase":
+        return _take_back(config, plan)
     data = plan.apply_payload()
     send = data["send"]
 
@@ -329,4 +413,4 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
             "end": data["increase_ends"]}
 
 
-__all__ = ["OPERATIONS", "apply_plan", "draft_meta_budget_increase", "get_meta_automation", "preflight"]
+__all__ = ["OPERATIONS", "apply_plan", "draft_meta_budget_increase", "draft_meta_end_budget_increase", "get_meta_automation", "preflight"]

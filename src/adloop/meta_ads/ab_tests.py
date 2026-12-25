@@ -5,7 +5,8 @@
 - **Campaigns or ad sets that exist** are compared; the test creates none and
   switches none on or off.
 - **Fixed once it runs**: after the start neither the start nor the shares can
-  be changed. Ending it early is a change of its end time.
+  be changed. Ending it early is a change of its end time; one that hasn't
+  started yet is deleted.
 - **No check-only mode** is documented, so the dry run reads the versions
   again and sends nothing.
 """
@@ -328,18 +329,19 @@ def draft_meta_end_ab_test(config: AdLoopConfig, *, ad_account_id: str = "", ab_
     study = _own_test(config, account, ab_test_id)
     if study is None:
         return {"error": f"Ad account {account} has no A/B test with the id {ab_test_id}. Take the id from get_meta_ab_tests."}
-    if (state := _state(study)) != "running":
-        return {"error": f"The A/B test is {state}, not running" + (
-            ". A planned test is removed in Ads Manager under Experiments." if state == "planned" else ".")}
+    if (state := _state(study)) not in ("running", "planned"):
+        return {"error": f"The A/B test is {state} already."}
     row = _row(study, zone)
     changes = {
         "entity_name": row["name"], "ad_account": W._account_label(meta),
         "versions": [f"{v['version']}: " + ", ".join(str(c["name"]) for c in v["contains"]) for v in row["versions"]],
-        "current_end_date": row["end"], "new_end_date": str(today),
+        **({"current_end_date": row["end"], "new_end_date": str(today)} if state == "running"
+           else {"start_date": row["start"], "end_date": row["end"]}),
     }
-    warnings = ["It ends right away and can't be started again. The versions keep running or stay off as they are, and people "
+    warnings = ["It hasn't started yet, so it is deleted. The versions stay as they are." if state == "planned" else
+                "It ends right away and can't be started again. The versions keep running or stay off as they are, and people "
                 "can see several of them again."]
-    return W._store(operation, "ab_test", ab_test_id, account, changes, {"end_before": study.get("end_time")}, warnings=warnings)
+    return W._store(operation, "ab_test", ab_test_id, account, changes, {"end_before": study.get("end_time"), "state": state}, warnings=warnings)
 
 
 # ---------------------------------------------------------------------------
@@ -351,8 +353,8 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     data, account = plan.apply_payload(), plan.customer_id
     if plan.operation == "meta_end_ab_test":
         study = _own_test(config, account, plan.entity_id)
-        if study is None or _state(study) != "running":
-            raise ValueError("The A/B test isn't running any more; nothing to end.")
+        if study is None or _state(study) != data["state"]:
+            raise ValueError("The A/B test started, ended or was deleted since the draft; draft again if it is still running.")
         return {"ad_account_id": account, "entity": study.get("name"), "unchanged_since_draft": True}
     body = data["body"]
     if body["start_time"] <= W._now().timestamp():
@@ -387,6 +389,20 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
                 "next_step": "Follow it with get_meta_ab_tests and this ab_test_id."}
 
     lost: MetaAdsApiError | None = None
+    if data["state"] == "planned":
+        try:
+            meta_post(config, plan.entity_id, {"method": "delete"})
+        except MetaAdsApiError as exc:
+            if exc.kind not in ("timeout", "temporary"):
+                raise _why(exc) from None
+            try:
+                gone = _own_test(config, plan.customer_id, plan.entity_id) is None
+            except Exception:  # noqa: BLE001 - only the look afterwards failed
+                gone = False
+            if not gone:
+                raise PartialApplyError(f"Meta did not confirm that the A/B test is gone ({exc}). Check it with get_meta_ab_tests "
+                                        "before drafting it again.", unknown=True) from None
+        return {"ab_test_id": plan.entity_id, "name": data.get("entity_name"), "status": "REMOVED"}
     try:
         meta_post(config, plan.entity_id, {"end_time": int(W._now().timestamp()) + 60})
     except MetaAdsApiError as exc:
