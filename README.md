@@ -332,6 +332,7 @@ LinkedIn Ads through the Marketing API, read-only for now. Every tool takes `ad_
 | `get_linkedin_performance` | Spend, reach, frequency, clicks, CTR, CPC, CPM, website conversions, CPA, lead form leads and cost per lead per account/campaign group/campaign/creative, by day, device, placement or carousel card, compact mode with insights |
 | `get_linkedin_targeting` | Who each campaign targets, as a sentence with names: locations, job functions, seniorities, titles, skills, industries, company sizes, companies, matched audiences and exclusions |
 | `get_linkedin_conversion_setup` | Conversion tracking audit: Insight Tag and where it was last seen, every conversion with its rule, windows, last event and campaigns, and spending campaigns without one |
+| `get_linkedin_audiences` | The account's own audiences (uploaded lists, retargeting, predictive) with member count, status and the campaigns using them |
 | `search_linkedin_targeting` | Find targeting values by name (places, titles, skills, companies, industries, functions, seniorities, company sizes) |
 | `estimate_linkedin_audience` | Audience size, LinkedIn's suggested bids and budget limits, and impressions and clicks per day for a budget, for new targeting or a what-if on a campaign |
 | `get_linkedin_demographics` | Who saw the ads: impressions, share, clicks and spend by job function, seniority, industry, company size, company, job title, country, region or county, with readable names and how much of the totals LinkedIn attributes |
@@ -349,6 +350,12 @@ Meta Ads (Facebook and Instagram) through the Marketing API, read-only and self-
 | `get_meta_ad_sets` | Optimization goal, conversion event, budget, bid, attribution setting, learning stage and the targeting as a sentence, raw targeting on request |
 | `get_meta_ads` | Ads with delivery status, review feedback and issues, texts and links on request |
 | `get_meta_performance` | Spend, reach, frequency, link clicks, CPM, results and cost per result, purchases, ROAS, leads and cost per lead per account/campaign/ad set/ad, by day, age, gender, country, region, placement or device, compact mode with insights |
+| `get_meta_change_history` | Who changed what and when: budgets, bids, targeting, statuses and ads with old and new value, person and tool, for the account, a campaign or an ad set |
+| `get_meta_conversion_setup` | Conversion tracking audit: pixels and the last event Meta received, custom conversions with their rule, the events ad sets optimize for, and website events credited to the ads |
+| `get_meta_audiences` | Custom, lookalike and saved audiences with size, whether ads can use them, and the ad sets that include or exclude them |
+| `search_meta_targeting` | Find targeting values by name (interests, behaviors, job titles, employers, industries, places, languages) or related to known ones |
+| `estimate_meta_audience` | How many people a targeting reaches, for a new one or an existing ad set, and what a daily budget buys at the account's own prices |
+| `get_meta_recommendations` | Meta's own recommendations and opportunity score, with what each applies to |
 
 > **Setup for Meta Ads tools**: run `adloop meta-login` and paste an access token with the `ads_read` permission into the hidden prompt. Best is a **system user token**, which does not expire: in [Meta's business settings](https://business.facebook.com/settings/system-users), create a system user, assign your ad accounts to it (view performance is enough) and generate a token with your Meta app. A user token from the [Graph API Explorer](https://developers.facebook.com/tools/explorer) works too; with `app_id` and `app_secret` under `meta_ads` in `~/.adloop/config.yaml` it is exchanged for one of about 60 days, otherwise it lasts an hour or two. The token is stored at `~/.adloop/meta_token.json`, readable only by you. Then set `meta_ads.ad_account_id`. Reading your own ad accounts needs no App Review; an app without full access to the Marketing API has a low rate limit.
 

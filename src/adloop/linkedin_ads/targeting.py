@@ -261,8 +261,8 @@ def get_linkedin_targeting(
     matched = [r for r in live if r["_facets"] & {"audienceMatchingSegments", "dynamicSegments"}]
     if matched:
         insights.append(
-            f"{len(matched)} campaign(s) use matched or predictive audiences; their size and match rate are in "
-            "Campaign Manager under Audiences."
+            f"{len(matched)} campaign(s) use matched or predictive audiences; get_linkedin_audiences shows "
+            "their size and status."
         )
     for r in rows:
         del r["_signature"], r["_facets"]

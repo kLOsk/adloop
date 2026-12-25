@@ -961,7 +961,9 @@ def served(graph, config):
 def test_every_meta_tool_is_read_only():
     names = {name for name, tags in server._TOOL_TAGS.items() if "meta_ads" in tags}
     assert names == {"list_meta_ad_accounts", "get_meta_campaigns", "get_meta_ad_sets", "get_meta_ads",
-                     "get_meta_performance"}
+                     "get_meta_performance", "get_meta_change_history", "get_meta_conversion_setup",
+                     "get_meta_audiences", "search_meta_targeting", "estimate_meta_audience",
+                     "get_meta_recommendations"}
 
 
 @pytest.mark.asyncio
