@@ -27,7 +27,9 @@ from adloop.meta_ads.auth import MetaAdsApiError, MetaAdsAuthError, MetaCredenti
 TOKEN = "EAAtest0token1secret2value3"
 APP_SECRET = "0123456789abcdef-app-secret"
 WRITING = {"pause_meta_entity", "enable_meta_entity", "update_meta_campaign", "update_meta_ad_set",
-           "draft_meta_campaign", "draft_meta_ad_set", "draft_meta_ad"}
+           "draft_meta_campaign", "draft_meta_ad_set", "draft_meta_ad", "update_meta_ad_set_audience", "update_meta_ad",
+           "copy_meta_entity", "draft_meta_budget_increase", "draft_meta_audience", "draft_meta_custom_conversion",
+           "draft_meta_ab_test", "end_meta_ab_test"}
 WINDOW = {"date_range_start": "2026-11-01", "date_range_end": "2026-11-30"}
 
 
@@ -978,7 +980,7 @@ def test_the_meta_tools():
     assert names == {"list_meta_ad_accounts", "get_meta_campaigns", "get_meta_ad_sets", "get_meta_ads",
                      "get_meta_performance", "get_meta_change_history", "get_meta_conversion_setup",
                      "get_meta_audiences", "search_meta_targeting", "estimate_meta_audience",
-                     "get_meta_recommendations", "list_meta_pages", *WRITING}
+                     "get_meta_recommendations", "list_meta_pages", "get_meta_automation", "get_meta_ab_tests", *WRITING}
 
 
 @pytest.mark.asyncio

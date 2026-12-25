@@ -144,7 +144,6 @@ _MIN_IMAGE_WIDTH = 600
 _SHOWN = {"message": 125, "headline": 40, "description": 30}
 _VIDEO_SECONDS = 90
 _VIDEO_WAIT = 5
-_NAME_MAX = 400
 _POST_ID = re.compile(r"\d+_\d+")
 
 # Meta's refusals that need more than its own words.
@@ -165,8 +164,8 @@ def _name(value: Any, errors: list[str]) -> str:
     text = " ".join(str(value or "").split())
     if not text:
         errors.append("name is required.")
-    elif len(text) > _NAME_MAX:
-        errors.append(f"name is {len(text)} characters; Meta takes {_NAME_MAX}.")
+    elif len(text) > W.NAME_MAX:
+        errors.append(f"name is {len(text)} characters; Meta takes {W.NAME_MAX}.")
     return text
 
 
@@ -389,6 +388,22 @@ def _pixel(config: AdLoopConfig, account: str, pixel_id: str) -> tuple[dict | No
     return None, f"pixel_id is required, because the ad account has several pixels: {known}."
 
 
+def _custom_conversion(config: AdLoopConfig, account: str, conversion_id: str) -> tuple[dict | None, str | None]:
+    """A custom conversion of the account, with the pixel it counts on."""
+    rows = read_rows(config, f"act_{account}/customconversions", {}, fields=("id", "name", "custom_event_type"),
+                     optional=("event_source_id", "pixel{id}", "is_archived"), limit=100).rows
+    found = next((c for c in rows if str(c.get("id")) == conversion_id), None)
+    if found is None:
+        return None, (f"Ad account {account} has no custom conversion {conversion_id}. Take the id from "
+                      "get_meta_conversion_setup.")
+    if found.get("is_archived"):
+        return None, f"The custom conversion '{found.get('name')}' is archived. Choose another one."
+    pixel = str(found.get("event_source_id") or _dict(found.get("pixel")).get("id") or "")
+    if not pixel:
+        return None, f"Meta doesn't say which pixel the custom conversion '{found.get('name')}' counts on. Use Ads Manager."
+    return {**found, "pixel_id": pixel}, None
+
+
 def _pixel_warning(pixel: dict) -> list[str]:
     from adloop.meta_ads.conversions import _moment as seen
 
@@ -460,6 +475,7 @@ def draft_meta_ad_set(
     bid: float | None = None,
     pixel_id: str = "",
     conversion_event: str = "",
+    custom_conversion_id: str = "",
     attribution: str = "",
     page_id: str = "",
     advantage_audience: bool = False,
@@ -492,6 +508,10 @@ def draft_meta_ad_set(
         attribution = _choice("attribution", attribution, ATTRIBUTION, errors)
     pixel_id = W._id(pixel_id, "pixel_id", errors) if pixel_id else ""
     page_id = W._id(page_id, "page_id", errors) if page_id else ""
+    if custom_conversion_id:
+        custom_conversion_id = W._id(custom_conversion_id, "custom_conversion_id", errors)
+        if pixel_id or conversion_event:
+            errors.append("A custom conversion brings its own pixel and event: leave pixel_id and conversion_event out.")
     if problem := _platform_problem(choices.get("platforms")):
         errors.append(problem)
     low, high = int(choices.get("age_min") or 18), int(choices.get("age_max") or 65)
@@ -597,19 +617,30 @@ def draft_meta_ad_set(
     }
 
     if wanted.needs == "pixel":
-        if not conversion_event:
-            return W._validation_error([f"This goal needs conversion_event, one of {list(EVENTS)}."])
+        custom = None
+        if custom_conversion_id:
+            custom, refusal = _custom_conversion(config, account, custom_conversion_id)
+            if custom is None:
+                return {"error": refusal}
+            pixel_id = custom["pixel_id"]
+        elif not conversion_event:
+            return W._validation_error([f"This goal needs conversion_event, one of {list(EVENTS)}, or custom_conversion_id."])
         if wanted.api == "VALUE" and conversion_event != "purchase":
             return W._validation_error(["The value goal works with conversion_event purchase."])
         pixel, refusal = _pixel(config, account, pixel_id)
         if pixel is None:
             return {"error": refusal}
-        body["promoted_object"] = {"pixel_id": str(pixel["id"]), "custom_event_type": EVENTS[conversion_event]}
-        changes |= {"pixel": f"{pixel.get('name')} ({pixel['id']})",
-                    "conversion_event": conversion_event.replace("_", " ").capitalize()}
+        event = str(custom.get("custom_event_type") or "OTHER") if custom else EVENTS[conversion_event]
+        body["promoted_object"] = {"pixel_id": str(pixel["id"]), "custom_event_type": event}
+        changes["pixel"] = f"{pixel.get('name')} ({pixel['id']})"
+        if custom:
+            body["promoted_object"]["custom_conversion_id"] = custom_conversion_id
+            changes["custom_conversion"] = f"{custom.get('name')} ({custom_conversion_id})"
+        else:
+            changes["conversion_event"] = conversion_event.replace("_", " ").capitalize()
         warnings += _pixel_warning(pixel)
-    elif pixel_id or conversion_event:
-        return W._validation_error([f"The goal {goal} takes no pixel and no conversion_event."])
+    elif pixel_id or conversion_event or custom_conversion_id:
+        return W._validation_error([f"The goal {goal} takes no pixel, conversion_event or custom conversion."])
     if wanted.needs == "page":
         if not page_id:
             return W._validation_error(["This goal needs page_id, the page the ads are for (list_meta_pages)."])
@@ -723,6 +754,24 @@ def _instagram(ad_set: dict, page: dict | None, chosen: str) -> tuple[str, str, 
                               "(list_meta_pages shows the ones the ad account may use), or link one to the page in Meta's "
                               "business settings.")
     return "", "", f"{missing}, so the ad may not run on Instagram. Give instagram_account_id to include it.", None
+
+
+def _threads(config: AdLoopConfig, ad_set: dict, instagram_id: str, chosen: str) -> tuple[str, str | None]:
+    """(Threads account id, warning) for an ad set that names Threads as a place."""
+    if chosen or "threads" not in (_dict(ad_set.get("targeting")).get("publisher_platforms") or []):
+        return chosen, None
+    if instagram_id:
+        try:
+            answer = meta_get(config, f"{instagram_id}/connected_threads_user", {"fields": "threads_user_id"})
+        except MetaAdsApiError as exc:
+            if exc.kind == "rate_limited":
+                raise
+            answer = {}
+        row = next(iter(_dicts(answer.get("data"))), answer)
+        if found := str(row.get("threads_user_id") or ""):
+            return found, None
+    return "", ("AdLoop found no Threads account behind the Instagram account, so the ad may not run on Threads. Give "
+                "threads_account_id to include it.")
 
 
 def _conversion_domain(link: str) -> str:
@@ -857,8 +906,9 @@ def creative_body(parts: dict, *, hashes: list[str] | None = None, video_id: str
 
         link = parts["link"]
         story: dict[str, Any] = {"page_id": parts["page_id"]}
-        if parts.get("instagram_user_id"):
-            story["instagram_user_id"] = parts["instagram_user_id"]
+        for key in ("instagram_user_id", "threads_user_id"):
+            if parts.get(key):
+                story[key] = parts[key]
         if parts["format"] == "video":
             # Meta refuses a video without a cover picture.
             cover = (picture(0) if parts["images"] else {}) or ({"image_url": thumbnail} if thumbnail else {})
@@ -905,6 +955,7 @@ def draft_meta_ad(
     name: str = "",
     page_id: str = "",
     instagram_account_id: str = "",
+    threads_account_id: str = "",
     message: str = "",
     headline: str = "",
     description: str = "",
@@ -936,6 +987,10 @@ def draft_meta_ad(
         errors.append("url_tags takes key=value pairs joined by &, for example utm_source=meta&utm_medium=paid_social.")
     if instagram_account_id:
         instagram_account_id = W._id(instagram_account_id, "instagram_account_id", errors)
+    if threads_account_id:
+        threads_account_id = W._id(threads_account_id, "threads_account_id", errors)
+        if existing_post:
+            errors.append("An existing page post can't run on Threads: leave threads_account_id out.")
     if video_id:
         video_id = W._id(video_id, "video_id", errors)
 
@@ -1007,9 +1062,15 @@ def draft_meta_ad(
         return {"error": refusal}
     if note:
         warnings.append(note)
+    threads_id, note = ("", None) if existing_post else _threads(config, ad_set, instagram_id, threads_account_id)
+    if threads_id and not instagram_id:
+        return {"error": "Meta takes a Threads account only together with its Instagram account: give instagram_account_id too."}
+    if note:
+        warnings.append(note)
 
     parts = {
-        "format": kind, "page_id": page_id, "instagram_user_id": instagram_id, "message": message,
+        "format": kind, "page_id": page_id, "instagram_user_id": instagram_id, "threads_user_id": threads_id,
+        "message": message,
         "headline": headline, "description": description, "link": link, "call_to_action": button, "images": images,
         "cards": [{k: v for k, v in c.items() if k != "image"} for c in cards], "video_url": video,
         "video_id": video_id, "existing_post": existing_post, "url_tags": url_tags, "enhancements": bool(meta_enhancements),
@@ -1044,6 +1105,7 @@ def draft_meta_ad(
                       "existing_post": "Existing page post"}[kind],
         "page": _page_text(page, page_id),
         "instagram_account": instagram_text or None,
+        "threads_account": threads_id or None,
         "post": existing_post or None,
         "message": message or None,
         "headline": headline or None,
@@ -1117,10 +1179,24 @@ def _image_bytes(payload: dict) -> bytes:
     return data
 
 
-def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
-    """The dry run: re-read the parent, then let Meta check the exact request."""
+def checked(config: AdLoopConfig, plan: ChangePlan, path: str, body: dict) -> dict:
+    """Let Meta check a creation without carrying it out."""
     from adloop.safety.outcomes import PartialApplyError
 
+    try:
+        answer = meta_post(config, path, body)
+    except MetaAdsApiError as exc:
+        raise _explained(exc) from None
+    if answer.get("id"):  # Not what Meta documents; never leave it unsaid.
+        raise PartialApplyError(
+            f"Meta created the {W._WORDS.get(plan.entity_type, plan.entity_type)} {answer['id']} (paused) instead of only "
+            "checking it. Remove it in Ads Manager if it isn't wanted.", created={"id": str(answer["id"])},
+        )
+    return {"checked_by_meta": True}
+
+
+def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
+    """The dry run: re-read the parent, then let Meta check the exact request."""
     checks = _recheck(config, plan)
     data = plan.apply_payload()
     body = dict(data["body"])
@@ -1134,17 +1210,8 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
             return checks | {"checked_by_meta": False}
         cover = _thumbnail(config, parts["video_id"]) if parts["video_id"] else ""
         body["creative"] = creative_body(parts, thumbnail=cover)
-    try:
-        answer = meta_post(config, f"act_{plan.customer_id}/{_EDGES[plan.operation]}",
-                           body | {"execution_options": ["validate_only"]})
-    except MetaAdsApiError as exc:
-        raise _explained(exc) from None
-    if answer.get("id"):  # Not what Meta documents; never leave it unsaid.
-        raise PartialApplyError(
-            f"Meta created the {W._WORDS[plan.entity_type]} {answer['id']} (paused) instead of only checking it. Remove it in "
-            "Ads Manager if it isn't wanted.", created={"id": str(answer["id"])},
-        )
-    return checks | {"checked_by_meta": True}
+    return checks | checked(config, plan, f"act_{plan.customer_id}/{_EDGES[plan.operation]}",
+                            body | {"execution_options": ["validate_only"]})
 
 
 def _upload_image(config: AdLoopConfig, account: str, payload: dict) -> str:
@@ -1193,20 +1260,8 @@ def _thumbnail(config: AdLoopConfig, video_id: str) -> str:
     return str(best.get("uri") or "")
 
 
-def _look_up(config: AdLoopConfig, plan: ChangePlan, since: datetime) -> str:
-    """The id of an object created just now under the plan's name, if Meta has one."""
-    data = plan.apply_payload()
-    parent = data.get("ad_set_id") or data.get("campaign_id") or f"act_{plan.customer_id}"
-    rows = read_rows(config, f"{parent}/{_EDGES[plan.operation]}", {}, fields=("id", "name", "created_time")).rows
-    for row in rows:
-        created = W._moment(row.get("created_time"))
-        if row.get("name") == data["body"]["name"] and created and created >= since - timedelta(minutes=1):
-            return str(row.get("id") or "")
-    return ""
-
-
 def _read_back(config: AdLoopConfig, entity_id: str, *, ad: bool) -> dict:
-    fields = "id,status,effective_status"
+    fields = "id,name,status,effective_status"
     try:
         return meta_get(config, entity_id, {"fields": fields + (",preview_shareable_link" if ad else "")})
     except Exception:  # noqa: BLE001 - it exists; only the look afterwards failed
@@ -1215,8 +1270,6 @@ def _read_back(config: AdLoopConfig, entity_id: str, *, ad: bool) -> dict:
 
 def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     """Create the object, paused, and return its id."""
-    from adloop.safety.outcomes import PartialApplyError
-
     _recheck(config, plan)
     data = plan.apply_payload()
     account, what = plan.customer_id, W._WORDS[plan.entity_type]
@@ -1234,26 +1287,12 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     except MetaAdsApiError as exc:
         raise _explained(exc) from None
 
-    started = W._now()
-    lost: MetaAdsApiError | None = None
-    new_id = ""
-    try:
-        new_id = str(meta_post(config, f"act_{account}/{_EDGES[plan.operation]}", body).get("id") or "")
-    except MetaAdsApiError as exc:
-        if exc.kind not in ("timeout", "temporary"):
-            raise _explained(exc) from None
-        lost = exc
-    if not new_id:
-        try:
-            new_id = _look_up(config, plan, started)
-        except Exception:  # noqa: BLE001 - reported below as unknown
-            new_id = ""
-    if not new_id:
-        raise PartialApplyError(
-            f"Meta did not confirm the new {what}" + (f" ({lost})" if lost else "") + f". It may or may not exist: check "
-            f"with get_meta_{plan.entity_type}s for '{body['name']}' before drafting it again. It would be paused.",
-            unknown=True,
-        ) from None
+    started, edge = W._now(), _EDGES[plan.operation]
+    parent = data.get("ad_set_id") or data.get("campaign_id") or f"act_{account}"
+    new_id = W.create_or_look(
+        config, f"act_{account}/{edge}", body, explain=_explained, what=f"the new {what} '{body['name']}' (paused)",
+        check_with=f"get_meta_{plan.entity_type}s for '{body['name']}'", find=lambda: W.find_new(config, f"{parent}/{edge}", body["name"], started),
+    )
 
     stored = _read_back(config, new_id, ad=plan.operation == "meta_create_ad")
     result: dict[str, Any] = {

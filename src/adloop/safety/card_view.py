@@ -63,7 +63,7 @@ _ACRONYMS = {
     "id": "ID", "ids": "IDs", "url": "URL", "urls": "URLs", "cpc": "CPC", "cpa": "CPA",
     "cpm": "CPM", "cpv": "CPV", "roas": "ROAS", "rsa": "RSA", "ai": "AI", "ga4": "GA4",
     "gtm": "GTM", "gsc": "GSC", "utm": "UTM", "pmax": "PMax", "kb": "KB", "html": "HTML", "mime": "MIME",
-    "os": "OS",
+    "os": "OS", "ab": "A/B",
 }
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 # The field that heads an item shown as a block, when it has one.
@@ -78,6 +78,7 @@ _LOOKUP_ID_LISTS = {
 # Fields whose API name says less than what they hold.
 _LABELS = {
     "automatic_changes_by_meta": "Automatic changes by Meta", "advantage_audience": "Advantage+ audience",
+    "ad_sets_daily_budget": "Daily budget of its ad sets", "ad_sets_lifetime_budget": "Lifetime budget of its ad sets",
     "geo_target_ids": "Locations", "geo_exclude_ids": "Excluded locations",
     "preserved_negative_geo_target_ids": "Excluded locations kept", "language_ids": "Languages",
 }
@@ -277,6 +278,22 @@ _EFFECTS: dict[str, tuple[str, str]] = {
     "meta_create_ad": (
         "The ad is created paused. It runs once you enable it and Meta has approved it.",
         "Die Anzeige wird pausiert angelegt. Sie läuft, sobald du sie aktivierst und Meta sie freigegeben hat.",
+    ),
+    "meta_copy_entity": (
+        "The copy is created paused. Nothing in it runs until you enable it.",
+        "Die Kopie wird pausiert angelegt. Nichts darin läuft, bis du sie aktivierst.",
+    ),
+    "meta_create_audience": (
+        "The audience is only created. It reaches no one until an ad set uses it.",
+        "Die Zielgruppe wird nur angelegt. Sie erreicht niemanden, bis eine Anzeigengruppe sie nutzt.",
+    ),
+    "meta_create_custom_conversion": (
+        "The conversion is only created. Ads work toward it once an ad set names it.",
+        "Die Conversion wird nur angelegt. Anzeigen arbeiten erst darauf hin, wenn eine Anzeigengruppe sie nennt.",
+    ),
+    "meta_create_ab_test": (
+        "The test starts by itself on the start date. It switches no campaign or ad set on or off.",
+        "Der Test startet am Starttag von selbst. Er schaltet keine Kampagne oder Anzeigengruppe ein oder aus.",
     ),
     "add_keywords": _KEYWORDS_ENABLED,
     "add_to_negative_keyword_list": _LIST_BLOCKS,

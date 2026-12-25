@@ -341,7 +341,7 @@ LinkedIn Ads through the Marketing API, read-only for now. Every tool takes `ad_
 
 ### Meta Ads Tools
 
-Meta Ads (Facebook and Instagram) through the Marketing API, self-hosted only for now. AdLoop reads everything below, creates campaigns, ad sets and ads (always paused), and changes statuses, budgets, bids and end dates. An ad set shows its ads on Facebook, Instagram or both. Every tool takes `ad_account_id` to pick an account other than the configured default. Meta's developer policies ask that its data is not mixed with campaigns on other platforms, so AdLoop reports Meta on its own.
+Meta Ads (Facebook and Instagram) through the Marketing API, self-hosted only for now. AdLoop reads everything below, creates and copies campaigns, ad sets and ads (always paused), changes budgets, bids, audiences and ad texts, builds audiences and runs A/B tests. An ad set shows its ads on Facebook, Instagram or both. Every tool takes `ad_account_id` to pick an account other than the configured default. Meta's developer policies ask that its data is not mixed with campaigns on other platforms, so AdLoop reports Meta on its own.
 
 | Tool | What It Does |
 |------|-------------|
@@ -357,8 +357,17 @@ Meta Ads (Facebook and Instagram) through the Marketing API, self-hosted only fo
 | `estimate_meta_audience` | How many people a targeting reaches, for a new one or an existing ad set, and what a daily budget buys at the account's own prices |
 | `get_meta_recommendations` | Meta's own recommendations and opportunity score, with what each applies to |
 | `pause_meta_entity` / `enable_meta_entity` | Draft pausing or enabling a campaign, ad set or ad; the preview names the budget that starts to spend and what would still hold delivery back |
-| `update_meta_campaign` | Draft a new campaign budget or spending limit |
-| `update_meta_ad_set` | Draft a new ad set budget, cost or bid cap, or end date |
+| `update_meta_campaign` | Draft a new campaign budget, spending limit or name |
+| `update_meta_ad_set` | Draft a new ad set budget, cost or bid cap, end date or name |
+| `update_meta_ad_set_audience` | Draft a new audience or new platforms for an existing ad set, shown before and after in Meta's own words; what you don't name stays as it is |
+| `update_meta_ad` | Draft new texts, link, button, picture or name for an existing ad |
+| `copy_meta_entity` | Draft a copy of a campaign, ad set or ad with everything in it, created paused |
+| `get_meta_automation` | Automated rules and scheduled budget increases: what changes the account by itself, and when |
+| `draft_meta_budget_increase` | Draft a higher daily budget for a sale or an event that ends by itself |
+| `draft_meta_audience` | Draft an audience of website visitors, page or Instagram contacts, or a lookalike; no customer lists |
+| `draft_meta_custom_conversion` | Draft a conversion counted by a page address or a pixel event |
+| `get_meta_ab_tests` | A/B tests with versions, dates and status, and the figures of each version |
+| `draft_meta_ab_test` / `end_meta_ab_test` | Draft a test between existing campaigns or ad sets, or end a running one early |
 | `list_meta_pages` | Facebook pages and Instagram accounts the ad account may advertise with |
 | `draft_meta_campaign` | Draft a new campaign with objective, optional budget and spending limit, and the declaration for housing, employment and financial ads |
 | `draft_meta_ad_set` | Draft a new ad set: goal, audience shown in Meta's own words, placements, budget, dates, conversion event, and who pays for the ads in the EU |
@@ -768,6 +777,11 @@ src/adloop/
 │   ├── read.py        # Accounts, campaigns, ad sets, ads, insights
 │   ├── pages.py       # Facebook pages and Instagram accounts the ads can speak for
 │   ├── create.py      # New campaigns, ad sets and ads, always paused; Meta checks the dry run
+│   ├── copies.py      # Copies of campaigns, ad sets and ads
+│   ├── edit.py        # New audience for an ad set, new content for an ad
+│   ├── audience_write.py # Website, page, Instagram and lookalike audiences, custom conversions
+│   ├── automation.py  # Automated rules (read only), scheduled budget increases
+│   ├── ab_tests.py    # A/B tests between campaigns or ad sets
 │   └── write.py       # Status, budget, bid and end date changes: drafts, dry run, apply
 ├── oauth_redirect.py  # Localhost listener for sign-in redirects (free port, waits for its state)
 └── safety/

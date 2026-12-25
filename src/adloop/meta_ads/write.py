@@ -25,6 +25,8 @@ Changes need the ``ads_management`` permission, which reading does not.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from contextlib import suppress
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
@@ -81,6 +83,7 @@ _BID_LABEL = {
     "LOWEST_COST_WITH_BID_CAP": "highest bid per auction",
     "TARGET_COST": "target cost per result",
 }
+NAME_MAX = 400
 _LIFETIME_HEADROOM = 1.1  # A lifetime budget has to stay 10 % above what is spent.
 
 
@@ -134,6 +137,13 @@ def _id(value: Any, name: str, errors: list[str]) -> str:
     text = str(value or "").strip()
     if not (text.isascii() and text.isdigit()):
         errors.append(f"{name} must be the numeric id from the read tools, got {value!r}.")
+    return text
+
+
+def _new_name(value: Any, errors: list[str]) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) > NAME_MAX:
+        errors.append(f"name is {len(text)} characters; Meta takes {NAME_MAX}.")
     return text
 
 
@@ -235,6 +245,47 @@ def _store(operation: str, entity_type: str, entity_id: str, account: str, chang
         apply_only_payload={"ad_account_id": account, **payload},
     )
     return store_draft(plan, warnings=warnings)
+
+
+def find_new(config: AdLoopConfig, edge: str, name: str, since: datetime, *, stamp: str = "created_time") -> str:
+    """The id of an object that appeared under this name since ``since``, or an empty string."""
+    for row in read_rows(config, edge, {}, fields=("id", "name", stamp)).rows:
+        made = row.get(stamp)
+        created = (datetime.fromtimestamp(float(made), tz=timezone.utc) if str(made or "").isdigit() else _moment(made))
+        if row.get("name") == name and created and created >= since - timedelta(minutes=1):
+            return str(row.get("id") or "")
+    return ""
+
+
+def create_or_look(
+    config: AdLoopConfig, path: str, body: dict, *, find: Callable[[], str], what: str, check_with: str,
+    id_key: str = "id", explain: Callable[[MetaAdsApiError], Exception] | None = None,
+) -> str:
+    """Send one creation and return the new id.
+
+    A lost answer is looked up with ``find``. When that settles nothing, the
+    outcome is reported as unknown, which retires the plan: sending it again
+    could create everything twice.
+    """
+    from adloop.safety.outcomes import PartialApplyError
+
+    lost: MetaAdsApiError | None = None
+    new_id = ""
+    try:
+        new_id = str(meta_post(config, path, body).get(id_key) or "")
+    except MetaAdsApiError as exc:
+        if exc.kind not in ("timeout", "temporary"):
+            raise (explain(exc) if explain else exc) from None
+        lost = exc
+    if not new_id:
+        with suppress(Exception):  # reported below as unknown
+            new_id = find()
+    if not new_id:
+        raise PartialApplyError(
+            f"Meta did not confirm {what}" + (f" ({lost})" if lost else "")
+            + f". It may or may not exist: check with {check_with} before drafting it again.", unknown=True,
+        ) from None
+    return new_id
 
 
 # ---------------------------------------------------------------------------
@@ -516,8 +567,9 @@ def draft_meta_campaign_update(
     lifetime_budget: float | None = None,
     spending_limit: float | None = None,
     remove_spending_limit: bool = False,
+    name: str = "",
 ) -> dict:
-    """Draft a new budget or spending limit for one campaign."""
+    """Draft a new budget, spending limit or name for one campaign."""
     operation = "meta_update_campaign"
     if blocked := _blocked(operation, config):
         return blocked
@@ -530,8 +582,10 @@ def draft_meta_campaign_update(
         errors.append("Give daily_budget or lifetime_budget, not both.")
     if limit is not None and remove_spending_limit:
         errors.append("Give spending_limit or remove_spending_limit, not both.")
-    if not errors and daily is None and lifetime is None and limit is None and not remove_spending_limit:
-        errors.append("Nothing to change: give daily_budget, lifetime_budget, spending_limit or remove_spending_limit.")
+    name = _new_name(name, errors)
+    if not errors and daily is None and lifetime is None and limit is None and not remove_spending_limit and not name:
+        errors.append("Nothing to change: give daily_budget, lifetime_budget, spending_limit, remove_spending_limit "
+                      "or name.")
     if errors:
         return _validation_error(errors)
     if refusal := may_not_change(config):
@@ -600,6 +654,11 @@ def draft_meta_campaign_update(
         fields.append("spend_cap")
         double = True
 
+    if name:
+        changes.update(current_name=campaign.get("name"), new_name=name)
+        send["name"] = name
+        fields.append("name")
+
     return _store(operation, "campaign", campaign_id, account, changes,
                   {"send": send, "fingerprint": _fingerprint(campaign, fields), **payload},
                   warnings=warnings, double=double)
@@ -615,8 +674,9 @@ def draft_meta_ad_set_update(
     bid: float | None = None,
     end_date: str = "",
     remove_end_date: bool = False,
+    name: str = "",
 ) -> dict:
-    """Draft a new budget, bid or end date for one ad set."""
+    """Draft a new budget, bid, end date or name for one ad set."""
     from adloop.safety.guards import SafetyViolation, check_bid_increase
 
     operation = "meta_update_ad_set"
@@ -637,8 +697,9 @@ def draft_meta_ad_set_update(
         errors.append("Give daily_budget or lifetime_budget, not both.")
     if end_date and remove_end_date:
         errors.append("Give end_date or remove_end_date, not both.")
-    if not errors and not any((daily, lifetime, new_bid, end_day, remove_end_date)):
-        errors.append("Nothing to change: give daily_budget, lifetime_budget, bid, end_date or remove_end_date.")
+    name = _new_name(name, errors)
+    if not errors and not any((daily, lifetime, new_bid, end_day, remove_end_date, name)):
+        errors.append("Nothing to change: give daily_budget, lifetime_budget, bid, end_date, remove_end_date or name.")
     if errors:
         return _validation_error(errors)
     if refusal := may_not_change(config):
@@ -753,6 +814,10 @@ def draft_meta_ad_set_update(
 
     if send.keys() - {"end_time"}:
         warnings += _learning_warning(ad_set)
+    if name:
+        changes.update(current_name=ad_set.get("name"), new_name=name)
+        send["name"] = name
+        fields.append("name")
     return _store(operation, "ad_set", ad_set_id, account, changes,
                   {"send": send, "fingerprint": _fingerprint(ad_set, fields), **payload},
                   warnings=warnings, double=double)
@@ -770,13 +835,19 @@ def _target(config: AdLoopConfig, plan: ChangePlan) -> dict:
     return entity
 
 
+def _elsewhere(operation: str) -> Any:
+    """The module that carries out this operation, when it isn't this one."""
+    from adloop.meta_ads import ab_tests, audience_write, automation, copies, create, edit
+
+    return next((m for m in (create, copies, edit, audience_write, automation, ab_tests) if operation in m.OPERATIONS), None)
+
+
 def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     """Read the target again and re-check the gates; sends nothing."""
-    from adloop.meta_ads import create
     from adloop.safety.guards import check_bid_increase, check_budget_cap
 
-    if plan.operation in create.OPERATIONS:
-        return create.preflight(config, plan)
+    if module := _elsewhere(plan.operation):
+        return module.preflight(config, plan)
     if plan.operation not in OPERATIONS:
         raise ValueError(f"Unknown Meta operation: {plan.operation}")
     data = plan.apply_payload()
@@ -825,11 +896,10 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     Runs :func:`preflight` again first: a dry run can be hours old, and the
     plan must still describe the live object when it is applied.
     """
-    from adloop.meta_ads import create
     from adloop.safety.outcomes import PartialApplyError
 
-    if plan.operation in create.OPERATIONS:
-        return create.apply_plan(config, plan)
+    if module := _elsewhere(plan.operation):
+        return module.apply_plan(config, plan)
     preflight(config, plan)
     data = plan.apply_payload()
     send: dict[str, Any] = data["send"]

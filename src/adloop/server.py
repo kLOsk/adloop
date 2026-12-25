@@ -10636,10 +10636,11 @@ def update_meta_campaign(
     lifetime_budget: float | None = None,
     spending_limit: float | None = None,
     remove_spending_limit: bool = False,
+    name: str = "",
 ) -> dict:
-    """Draft a new budget or spending limit for a Meta campaign (preview only).
+    """Draft a new budget, spending limit or name for a Meta campaign (preview only).
 
-    Only for a campaign that holds its own budget (budget_level "campaign"
+    A budget only for a campaign that holds its own budget (budget_level "campaign"
     in get_meta_campaigns); otherwise use update_meta_ad_set. Daily stays
     daily and lifetime stays lifetime. The daily budget is capped by
     max_daily_budget, and so is what is left of a lifetime budget per day
@@ -10655,12 +10656,13 @@ def update_meta_campaign(
         spending_limit: Most the campaign may spend in all, in the account
             currency. Not for lifetime budgets: they already are that limit.
         remove_spending_limit: Remove that limit (double confirmation).
+        name: New campaign name.
     """
     from adloop.meta_ads.write import draft_meta_campaign_update as _impl
 
     return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
                  daily_budget=daily_budget, lifetime_budget=lifetime_budget, spending_limit=spending_limit,
-                 remove_spending_limit=remove_spending_limit)
+                 remove_spending_limit=remove_spending_limit, name=name)
 
 
 @_tool(title="Draft Meta ad set changes", annotations=_WRITE, tags={"meta_ads"})
@@ -10673,8 +10675,9 @@ def update_meta_ad_set(
     bid: float | None = None,
     end_date: str = "",
     remove_end_date: bool = False,
+    name: str = "",
 ) -> dict:
-    """Draft a new budget, bid or end date for a Meta ad set (preview only).
+    """Draft a new budget, bid, end date or name for a Meta ad set (preview only).
 
     Only the fields given change. A budget only for an ad set that holds its
     own (budget_level "ad_set" in get_meta_ad_sets); otherwise use
@@ -10682,7 +10685,8 @@ def update_meta_ad_set(
     cap or bid cap), raised by at most max_bid_increase_pct. Larger changes
     can put the ad set back into the learning phase. confirm_and_apply
     refuses if these fields changed at Meta since the preview. Needs a token
-    with the ads_management permission.
+    with the ads_management permission. The audience is changed with
+    update_meta_ad_set_audience.
 
     Args:
         ad_account_id: Meta ad account id. Empty uses the config default.
@@ -10696,11 +10700,383 @@ def update_meta_ad_set(
         end_date: New last day, YYYY-MM-DD, in the account's time zone.
         remove_end_date: Run until paused (double confirmation; not with a
             lifetime budget).
+        name: New ad set name.
     """
     from adloop.meta_ads.write import draft_meta_ad_set_update as _impl
 
     return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, daily_budget=daily_budget,
-                 lifetime_budget=lifetime_budget, bid=bid, end_date=end_date, remove_end_date=remove_end_date)
+                 lifetime_budget=lifetime_budget, bid=bid, end_date=end_date, remove_end_date=remove_end_date, name=name)
+
+
+@_tool(title="Draft a new audience for a Meta ad set", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def update_meta_ad_set_audience(
+    ad_account_id: str = "",
+    ad_set_id: str = "",
+    countries: list[str] | None = None,
+    locations: list[dict[str, Any]] | None = None,
+    exclude_locations: list[dict[str, Any]] | None = None,
+    age_min: int | None = None,
+    age_max: int | None = None,
+    gender: str = "",
+    languages: list[int] | None = None,
+    detailed: list[dict[str, str]] | None = None,
+    also_match: list[dict[str, str]] | None = None,
+    exclude_detailed: list[dict[str, str]] | None = None,
+    custom_audiences: list[str] | None = None,
+    exclude_custom_audiences: list[str] | None = None,
+    advantage_audience: bool | None = None,
+    platforms: list[str] | None = None,
+    beneficiary: str = "",
+    payer: str = "",
+) -> dict:
+    """Draft a new audience or new platforms for an existing Meta ad set (preview only).
+
+    Only the parts given change; each one replaces what is there, and an
+    empty list clears it. countries and locations are one part, detailed and
+    also_match another. The preview shows the audience before and after in
+    Meta's own words. The change puts the ad set back into the learning
+    phase; a copy (copy_meta_entity) keeps the old audience running next to
+    it. confirm_and_apply refuses if the audience changed at Meta since the
+    preview. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ad_set_id: The ad set's id (get_meta_ad_sets).
+        countries: Two-letter codes, e.g. ["DE", "AT"].
+        locations: Smaller places from search_meta_targeting, e.g.
+            [{"type": "city", "key": "576134", "radius_km": 25}].
+        exclude_locations: Places to leave out, in the same form.
+        age_min: 13 to 65.
+        age_max: 13 to 65, where 65 means 65 and older.
+        gender: "men", "women" or "all".
+        languages: Keys from search_meta_targeting with kind "languages".
+        detailed: Interests, behaviors and demographics, e.g.
+            [{"type": "interests", "id": "6003526234370"}].
+        also_match: A second list: people must match one of these as well.
+        exclude_detailed: People matching any of these are left out.
+        custom_audiences: Audience ids from get_meta_audiences.
+        exclude_custom_audiences: Audience ids to leave out.
+        advantage_audience: Whether Meta may also reach people outside the
+            chosen age, gender and interests.
+        platforms: facebook, instagram, messenger, audience_network or
+            threads; an empty list leaves the placements to Meta.
+        beneficiary: Who the ads are for, required for people in the EU:
+            only needed when the ad set doesn't name one yet.
+        payer: Who pays for the ads; same rule.
+    """
+    from adloop.meta_ads.edit import draft_meta_targeting_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, beneficiary=beneficiary, payer=payer,
+                 countries=countries, locations=locations, exclude_locations=exclude_locations, age_min=age_min,
+                 age_max=age_max, gender=gender, languages=languages, detailed=detailed, also_match=also_match,
+                 exclude_detailed=exclude_detailed, custom_audiences=custom_audiences,
+                 exclude_custom_audiences=exclude_custom_audiences, advantage_audience=advantage_audience,
+                 platforms=platforms)
+
+
+@_tool(title="Draft changes to a Meta ad", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def update_meta_ad(
+    ad_account_id: str = "",
+    ad_id: str = "",
+    message: str = "",
+    headline: str = "",
+    description: str = "",
+    link: str = "",
+    call_to_action: str = "",
+    image: str = "",
+    url_tags: str = "",
+    name: str = "",
+) -> dict:
+    """Draft new texts, link, button, picture or name for an existing Meta ad (preview only).
+
+    Only the fields given change. Meta doesn't edit an ad's content: the
+    apply gives the ad a new version, which Meta reviews again, and likes
+    and comments stay with the old one. Works for ads with one picture or
+    video; in a carousel only message and url_tags. Existing posts, catalog
+    ads and ads with several text variants need a new ad (draft_meta_ad). The
+    dry run lets Meta check the new content. Needs a token with the
+    ads_management, pages_show_list and pages_read_engagement permissions.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ad_id: The ad's id (get_meta_ads).
+        message: New primary text, about 125 characters before Meta cuts it
+            off.
+        headline: About 40 characters.
+        description: About 30 characters; not shown everywhere.
+        link: New landing page.
+        call_to_action: Button, as in draft_meta_ad.
+        image: Public image URL or "upload:<upload_id>" from upload_images.
+            For a video ad: its new cover.
+        url_tags: Tags added to every link, replacing the current ones.
+        name: New ad name, shown in Ads Manager only.
+    """
+    from adloop.meta_ads.edit import draft_meta_ad_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ad_id=ad_id, name=name, message=message, headline=headline,
+                 description=description, link=link, call_to_action=call_to_action, image=image, url_tags=url_tags)
+
+
+@_tool(title="Draft a copy of a Meta campaign, ad set or ad", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def copy_meta_entity(
+    ad_account_id: str = "",
+    entity_type: str = "",
+    entity_id: str = "",
+    name_suffix: str = "(copy)",
+    campaign_id: str = "",
+    ad_set_id: str = "",
+    start_date: str = "",
+    end_date: str = "",
+) -> dict:
+    """Draft a copy of a Meta campaign, ad set or ad with everything in it (preview only). The copy is created paused.
+
+    A campaign is copied with its ad sets and ads, an ad set with its ads, up
+    to 25 objects in one go. Budgets, audience and texts come along; results
+    and learning don't. What is inside the copy keeps its on/off status, so
+    enabling the copy starts what is on in the original. The plan is refused
+    when the original changed since the preview. Needs a token with the
+    ads_management permission, for ads also access to their page.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        entity_type: "campaign", "ad_set" or "ad".
+        entity_id: The numeric id from the read tools.
+        name_suffix: Added to the name of the copy.
+        campaign_id: For an ad set: another campaign to copy it into, with
+            the same objective. Empty stays in its own.
+        ad_set_id: For an ad: another ad set to copy it into. Empty stays in
+            its own.
+        start_date: For a campaign or ad set: first day of the ad sets in the
+            copy, YYYY-MM-DD, in the account's time zone.
+        end_date: Their last day. Empty keeps the original's dates.
+    """
+    from adloop.meta_ads.copies import draft_meta_copy as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, entity_type=entity_type, entity_id=entity_id,
+                 name_suffix=name_suffix, campaign_id=campaign_id, ad_set_id=ad_set_id, start_date=start_date,
+                 end_date=end_date)
+
+
+@_tool(title="Meta automated rules and scheduled budgets", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_automation(ad_account_id: str = "") -> dict:
+    """What changes a Meta ad account by itself: automated rules and scheduled budget increases.
+
+    Each rule shows what it does (pause, enable, change a budget or bid,
+    notify), under which conditions and how often it is checked. Insights
+    name the active rules that change budgets, bids or statuses without
+    approval. Rules are created and changed in Meta's Ads Manager only.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+    """
+    from adloop.meta_ads.automation import get_meta_automation as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id)
+
+
+@_tool(title="Draft a scheduled Meta budget increase", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_budget_increase(
+    ad_account_id: str = "",
+    entity_type: str = "",
+    entity_id: str = "",
+    extra_per_day: float | None = None,
+    start: str = "",
+    end: str = "",
+) -> dict:
+    """Draft a higher daily budget for a limited time, for a sale or an event (preview only).
+
+    Meta adds the amount to the daily budget from start to end and goes back
+    by itself. Only for a campaign or ad set with a daily budget of its own.
+    Budget and increase together are capped by max_daily_budget and by eight
+    times the daily budget. Planned increases are listed by
+    get_meta_automation and removed in Ads Manager. Needs a token with the
+    ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        entity_type: "campaign" or "ad_set", whichever holds the budget.
+        entity_id: The numeric id from the read tools.
+        extra_per_day: Amount on top of the daily budget, in the account
+            currency.
+        start: YYYY-MM-DD HH:MM in the account's time zone.
+        end: In the same form, at least three hours later.
+    """
+    from adloop.meta_ads.automation import draft_meta_budget_increase as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, entity_type=entity_type, entity_id=entity_id,
+                 extra_per_day=extra_per_day, start=start, end=end)
+
+
+@_tool(title="Draft a Meta audience", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_audience(
+    ad_account_id: str = "",
+    name: str = "",
+    source: str = "",
+    description: str = "",
+    days: int | None = None,
+    pixel_id: str = "",
+    visited_urls: list[str] | None = None,
+    event: str = "",
+    page_id: str = "",
+    instagram_account_id: str = "",
+    activity: str = "",
+    source_audience_id: str = "",
+    percent: int | None = None,
+    from_percent: int | None = None,
+) -> dict:
+    """Draft a Meta audience of website visitors, page or Instagram contacts, or a lookalike (preview only).
+
+    Customer lists with personal data are not supported. Meta's Custom
+    Audience Terms have to be accepted once in Ads Manager by a person with
+    access to the ad account. A lookalike names no country: the ad set's
+    locations decide. An audience reaches nobody until an ad set uses it.
+    Needs a token with the ads_management permission, for a page also
+    pages_show_list and pages_read_engagement.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        name: Audience name.
+        source: website, page, instagram or lookalike.
+        description: Optional note, shown in Ads Manager.
+        days: How far back people count: up to 180 for website (default 30),
+            up to 730 for page and instagram (default 365).
+        pixel_id: website: the pixel; may be left out when there is one
+            (get_meta_conversion_setup).
+        visited_urls: website: parts of addresses, e.g. ["/pricing"]; one
+            match is enough. Empty means every visitor.
+        event: website: only people with this event, e.g. purchase,
+            add_to_cart or lead.
+        page_id: page: the Facebook page (list_meta_pages).
+        instagram_account_id: instagram: the professional account.
+        activity: page and instagram: any (default), visited, post_or_ad,
+            messaged or saved; for a page also clicked_button and follows.
+        source_audience_id: lookalike: the audience to resemble, with at
+            least 100 people (get_meta_audiences).
+        percent: lookalike: share of the country's people, 1 (closest,
+            default) to 20.
+        from_percent: lookalike: leave out the closest part, e.g. 1 with
+            percent 3 for the people from 1 to 3 percent.
+    """
+    from adloop.meta_ads.audience_write import draft_meta_audience as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, source=source, description=description, days=days,
+                 pixel_id=pixel_id, visited_urls=visited_urls, event=event, page_id=page_id,
+                 instagram_account_id=instagram_account_id, activity=activity, source_audience_id=source_audience_id,
+                 percent=percent, from_percent=from_percent)
+
+
+@_tool(title="Draft a Meta custom conversion", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_custom_conversion(
+    ad_account_id: str = "",
+    name: str = "",
+    pixel_id: str = "",
+    visited_urls: list[str] | None = None,
+    event: str = "",
+    category: str = "",
+    value: float | None = None,
+    description: str = "",
+) -> dict:
+    """Draft a Meta conversion defined by a page address or an event of the pixel (preview only).
+
+    For a website whose pixel sends page views but no event for the goal: a
+    visit of the thank-you page then counts as the conversion. It counts
+    from its creation on, and pixel and rule can't be changed later. An ad
+    set can work toward it (custom_conversion_id in draft_meta_ad_set).
+    Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        name: Name of the conversion, unique in the account.
+        pixel_id: The pixel; may be left out when the account has one.
+        visited_urls: Parts of addresses, e.g. ["/thank-you"]; one match is
+            enough.
+        event: Only this event counts, e.g. lead. Empty counts page views.
+        category: What it stands for: purchase, lead,
+            complete_registration, contact, other and so on. Empty takes the
+            event, or other.
+        value: Default value of one conversion in the account currency.
+        description: Optional note.
+    """
+    from adloop.meta_ads.audience_write import draft_meta_custom_conversion as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, pixel_id=pixel_id, visited_urls=visited_urls,
+                 event=event, category=category, value=value, description=description)
+
+
+@_tool(title="Meta A/B tests", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_ab_tests(ad_account_id: str = "", ab_test_id: str = "") -> dict:
+    """A/B tests of a Meta ad account: versions, shares, dates and status, and the figures of one test.
+
+    With ab_test_id every version shows its figures for the test's own
+    period, and insights compare the cost per result. Meta's own verdict on
+    the winner is shown in Ads Manager only.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ab_test_id: One test, with figures. Empty lists all of them.
+    """
+    from adloop.meta_ads.ab_tests import get_meta_ab_tests as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ab_test_id=ab_test_id)
+
+
+@_tool(title="Draft a Meta A/B test", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_ab_test(
+    ad_account_id: str = "",
+    name: str = "",
+    entity_type: str = "ad_set",
+    entity_ids: list[str] | None = None,
+    start_date: str = "",
+    end_date: str = "",
+) -> dict:
+    """Draft an A/B test between 2 to 5 existing Meta campaigns or ad sets (preview only).
+
+    Meta splits the audience into equal parts, so nobody sees two versions.
+    The usual way: copy an ad set (copy_meta_entity), change one thing in the
+    copy, then test both. The test switches nothing on or off. Start and
+    shares are fixed once it runs. Needs a token with the ads_management
+    permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        name: Name of the test.
+        entity_type: "ad_set" (default) or "campaign".
+        entity_ids: The ids to compare, one per version.
+        start_date: First day, YYYY-MM-DD, in the account's time zone;
+            tomorrow or later. Empty means tomorrow.
+        end_date: Last day, at most 30 days in all. A week or more covers
+            every weekday.
+    """
+    from adloop.meta_ads.ab_tests import draft_meta_ab_test as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, entity_type=entity_type, entity_ids=entity_ids,
+                 start_date=start_date, end_date=end_date)
+
+
+@_tool(title="Draft ending a Meta A/B test", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def end_meta_ab_test(ad_account_id: str = "", ab_test_id: str = "") -> dict:
+    """Draft the early end of a running Meta A/B test (preview only).
+
+    The campaigns or ad sets in it stay as they are. It can't be started
+    again. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ab_test_id: The test's id (get_meta_ab_tests).
+    """
+    from adloop.meta_ads.ab_tests import draft_meta_end_ab_test as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ab_test_id=ab_test_id)
 
 
 @_tool(title="Meta pages", annotations=_READONLY, tags={"meta_ads"})
@@ -10787,6 +11163,7 @@ def draft_meta_ad_set(
     platforms: list[str] | None = None,
     pixel_id: str = "",
     conversion_event: str = "",
+    custom_conversion_id: str = "",
     attribution: str = "",
     page_id: str = "",
     bid_strategy: str = "",
@@ -10842,6 +11219,8 @@ def draft_meta_ad_set(
         conversion_event: For those goals: purchase, lead,
             complete_registration, add_to_cart, initiate_checkout,
             start_trial, subscribe, contact, schedule and others.
+        custom_conversion_id: Instead of pixel_id and conversion_event: a
+            custom conversion (get_meta_conversion_setup).
         attribution: For the goals conversions and value: 1d_click,
             7d_click, 1d_click_1d_view or 7d_click_1d_view.
         page_id: For awareness goals: the page the ads are for
@@ -10862,7 +11241,8 @@ def draft_meta_ad_set(
                  age_max=age_max, gender=gender, languages=languages, detailed=detailed, also_match=also_match,
                  exclude_detailed=exclude_detailed, custom_audiences=custom_audiences,
                  exclude_custom_audiences=exclude_custom_audiences, advantage_audience=advantage_audience,
-                 platforms=platforms, pixel_id=pixel_id, conversion_event=conversion_event, attribution=attribution,
+                 platforms=platforms, pixel_id=pixel_id, conversion_event=conversion_event,
+                 custom_conversion_id=custom_conversion_id, attribution=attribution,
                  page_id=page_id, bid_strategy=bid_strategy, bid=bid, beneficiary=beneficiary, payer=payer)
 
 
@@ -10874,6 +11254,7 @@ def draft_meta_ad(
     name: str = "",
     page_id: str = "",
     instagram_account_id: str = "",
+    threads_account_id: str = "",
     message: str = "",
     headline: str = "",
     description: str = "",
@@ -10901,6 +11282,8 @@ def draft_meta_ad(
         page_id: The Facebook page the ad speaks for (list_meta_pages).
         instagram_account_id: The Instagram account the ad runs under there.
             Empty uses the one linked to the page; the preview names it.
+        threads_account_id: The Threads account behind that Instagram
+            account, for ad sets that name Threads. Empty looks it up.
         message: Primary text, about 125 characters before Meta cuts it off.
         headline: About 40 characters.
         description: About 30 characters; not shown everywhere.
@@ -10926,7 +11309,8 @@ def draft_meta_ad(
     from adloop.meta_ads.create import draft_meta_ad as _impl
 
     return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, name=name, page_id=page_id,
-                 instagram_account_id=instagram_account_id, message=message, headline=headline,
+                 instagram_account_id=instagram_account_id, threads_account_id=threads_account_id,
+                 message=message, headline=headline,
                  description=description, link=link, call_to_action=call_to_action, image=image, video=video,
                  video_id=video_id, carousel_cards=carousel_cards, existing_post=existing_post, url_tags=url_tags,
                  meta_enhancements=meta_enhancements)
