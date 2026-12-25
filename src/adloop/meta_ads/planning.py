@@ -342,6 +342,9 @@ def estimate_meta_audience(
     people = _range(estimate, "users_lower_bound", "users_upper_bound")
     ready = estimate.get("estimate_ready")
     understood = _lines(meta_get(config, f"act_{account}/targetingsentencelines", {"targeting_spec": spec}))
+    if not spec.get("publisher_platforms"):
+        # Meta's sentence then names old default placements, without Instagram, though it uses all of them.
+        understood = [line for line in understood if not line.startswith("Placements")]
 
     if people is None or ready is False:
         insights.append("Meta has no size for this audience at the moment (this happens with new or inactive custom "

@@ -43,7 +43,8 @@ def ads(meta, monkeypatch):  # noqa: F811
         {"id": "700", "name": "Shop", "is_published": True, "connected_instagram_account": {"id": "900", "username": "shop"}},
         {"id": "701", "name": "Old", "is_published": False}]})
     meta.on("act_100/adspixels", {"data": [{"id": "800", "name": "Website", "last_fired_time": "2026-12-25T08:00:00+0000"}]})
-    meta.on("act_100/targetingsentencelines", {"targetingsentencelines": [{"content": "Location:", "children": ["Germany"]}]})
+    meta.on("act_100/targetingsentencelines", {"targetingsentencelines": [
+        {"content": "Location:", "children": ["Germany"]}, {"content": "Placements:", "children": ["on pages: Feed"]}]})
     for path, new_id in (("campaigns", "11"), ("adsets", "21"), ("ads", "31")):
         method, route, answer = created(f"act_100/{path}", new_id)
         meta.on(route, answer, method)

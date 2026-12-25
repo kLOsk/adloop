@@ -373,6 +373,16 @@ def test_estimate_sends_the_targeting_meta_expects(graph, config):  # noqa: F811
     assert all(c["method"] == "GET" for c in graph.calls)
 
 
+def test_estimate_leaves_out_placements_nobody_chose(graph, config):  # noqa: F811
+    """Meta's sentence then names old defaults without Instagram."""
+    _size(graph)
+    graph.on("act_100/targetingsentencelines", {"targetingsentencelines": [
+        {"content": "Age:", "children": ["18 - 65+"]}, {"content": "Placements:", "children": ["on pages: Feed"]}]})
+    chosen = planning.estimate_meta_audience(config, countries=["DE"], platforms=["facebook"])
+    assert chosen["targeting_as_meta_reads_it"] == ["Age: 18 - 65+", "Placements: on pages: Feed"]
+    assert planning.estimate_meta_audience(config, countries=["DE"])["targeting_as_meta_reads_it"] == ["Age: 18 - 65+"]
+
+
 def test_estimate_refuses_values_meta_no_longer_offers(graph, config):  # noqa: F811
     _size(graph)
     graph.on("act_100/targetingvalidation", rows(INTEREST | {"valid": False, "name": "Gone"}))

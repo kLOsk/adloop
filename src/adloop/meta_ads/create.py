@@ -434,6 +434,9 @@ def _in_words(config: AdLoopConfig, account: str, spec: dict) -> str:
         if exc.kind == "rate_limited":
             raise
         lines = []
+    # Without chosen platforms Meta's sentence names old default placements and
+    # leaves Instagram out; the preview has a line of its own for them.
+    lines = [line for line in lines if not line.startswith("Placements")]
     return "; ".join(lines) or str(targeting_summary(spec) or "")
 
 
