@@ -537,6 +537,15 @@ def test_ad_sets_in_words(graph, config):
     assert "learning phase: Women DACH" in text and "learning limited" in text and "Advantage+" in text
 
 
+def test_every_kind_of_place_is_named():
+    summary = meta_read.targeting_summary({"geo_locations": {
+        "location_types": ["home"],
+        "medium_geo_areas": [{"key": "2790125", "name": "Westchester County", "country": "US"}],
+        "custom_locations": [{"address_string": "Marienplatz, Munich", "radius": 10}],
+    }})
+    assert summary == "Locations: Westchester County; Marienplatz, Munich. Placements: chosen by Meta."
+
+
 def test_a_campaign_of_another_account_is_refused(graph, config):
     graph.on("77", {"id": "77", "account_id": "999"})
     for call in (
@@ -725,6 +734,34 @@ def test_no_conversions_at_all_points_at_tracking(graph, config):
 
 def test_no_delivery(graph, config):
     _serve(graph, [])
+    result = meta_read.get_meta_performance(config, **WINDOW)
+    assert result["rows"] == [] and result["insights"] == ["No delivery in this window."]
+    assert result["totals"]["spend"] == 0.0
+
+
+def idle(**kw):
+    """What Meta sends for a campaign or ad that did nothing in the window."""
+    return insight(**{**dict(impressions="0", reach="0", clicks="0", inline_link_clicks="0", spend="0", actions=[],
+                             action_values=[], results=results(value="0"), cost_per_result=[],
+                             attribution_setting="na"), **kw})
+
+
+def test_rows_without_delivery_are_left_out(graph, config):
+    _serve(graph, [insight(), idle(campaign_id="2", campaign_name="Ended in 2019")])
+    result = meta_read.get_meta_performance(config, **WINDOW)
+    assert [r["campaign_name"] for r in result["rows"]] == ["Sale"] and result["total_rows"] == 1
+    assert any("1 row(s) without any delivery" in n for n in result["notes"])
+    assert result["attribution_settings"] == ["7d_click_1d_view"]
+    assert "attribution" not in " ".join(result["insights"])
+
+
+def test_a_late_conversion_without_spend_stays(graph, config):
+    _serve(graph, [idle(results=results(value="2"))])
+    assert meta_read.get_meta_performance(config, **WINDOW)["rows"][0]["results"] == 2
+
+
+def test_only_idle_rows_mean_no_delivery(graph, config):
+    _serve(graph, [idle()])
     result = meta_read.get_meta_performance(config, **WINDOW)
     assert result["rows"] == [] and result["insights"] == ["No delivery in this window."]
     assert result["totals"]["spend"] == 0.0

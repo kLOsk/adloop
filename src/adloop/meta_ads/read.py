@@ -442,7 +442,7 @@ _GENDERS = {1: "men", 2: "women"}
 
 
 def _names(items: Any, limit: int = 10) -> str:
-    names = [str(i.get("name") or i.get("key") or i.get("id") or "") for i in _dicts(items)]
+    names = [str(i.get("name") or i.get("address_string") or i.get("key") or i.get("id") or "") for i in _dicts(items)]
     names = [n for n in names if n]
     return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
@@ -456,8 +456,10 @@ def _places(geo: Any) -> str:
     for key in ("country_groups",):
         if geo.get(key):
             parts.append(", ".join(str(g) for g in geo[key]))
-    for key in ("regions", "cities", "zips", "geo_markets", "places", "custom_locations"):
-        names = _names(geo.get(key))
+    # Every kind of place Meta sends, from regions to neighborhoods: a kind left
+    # out here would read as "no location set".
+    for value in geo.values():
+        names = _names(value) if isinstance(value, list) else ""
         if names:
             parts.append(names)
     return "; ".join(parts)
@@ -992,12 +994,16 @@ def get_meta_performance(
         if statuses.get(str(raw.get("campaign_id"))):
             row["campaign_status"] = statuses[str(raw.get("campaign_id"))]
         row.update(_metrics(raw, used, off_meta=off_meta))
-        if raw.get("attribution_setting"):
+        if raw.get("attribution_setting"):  # "na" where nothing is attributed
             row["attribution_setting"] = raw["attribution_setting"]
         for name in _RANKINGS:
             if raw.get(name) and raw[name] != "UNKNOWN":
                 row[name] = raw[name]
         rows.append(row)
+    # Meta also lists campaigns and ads that did nothing in the window.
+    read = len(rows)
+    rows = [r for r in rows if r["spend"] or r["impressions"] or r["clicks_all"] or _converted(r)]
+    idle = read - len(rows)
     by_spend = all(a["spend"] >= b["spend"] for a, b in zip(rows, rows[1:]))
     rows.sort(key=(lambda r: (r["date"] or "", -r["spend"])) if breakdown == "date" else lambda r: -r["spend"])
 
@@ -1007,6 +1013,8 @@ def get_meta_performance(
     notes = []
     if found.refused_fields:
         notes.append(_refused_note(found.refused_fields))
+    if idle and level != "account":
+        notes.append(f"{idle} row(s) without any delivery in this window are left out.")
     if not off_meta:
         notes.append("Meta reports no website or app events per region: an empty conversion figure is unknown, not zero.")
     if breakdown == "date":
@@ -1018,7 +1026,7 @@ def get_meta_performance(
     mixed_types = [name for name, types in used.items() if len(types) > 1]
     if mixed_types:
         notes.append("Rows count different action types for: " + ", ".join(mixed_types) + " (see action_types).")
-    attribution = sorted({str(r["attribution_setting"]) for r in rows if r.get("attribution_setting")})
+    attribution = sorted({str(r["attribution_setting"]) for r in rows if r.get("attribution_setting")} - {"na"})
 
     result: dict[str, Any] = {
         "ad_account_id": account,
@@ -1049,8 +1057,8 @@ def get_meta_performance(
         result.update(
             truncated=True,
             truncated_note=(
-                (f"These are the {MAX_REPORT_ROWS} rows with the most spend" if by_spend
-                 else f"These are the first {MAX_REPORT_ROWS} rows Meta returned")
+                (f"These are the {len(rows)} rows with the most spend" if by_spend
+                 else f"These are the first {len(rows)} rows Meta returned")
                 + "; there are more. Totals cover all of them, insights these only. For the others, pass "
                 "campaign_id or ad_set_id, a shorter date range or a higher level, or drop the breakdown."
             ),
