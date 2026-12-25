@@ -72,7 +72,9 @@ class Goal:
 
 
 # From Meta's table of objectives, goals and promoted objects; the first goal
-# of an objective is the default.
+# of an objective is the default. The table wants a pixel for every goal of
+# leads and sales, but Meta takes clicks and landing page views without one
+# (tried 25 Dec 2026).
 GOALS: dict[str, dict[str, Goal]] = {
     "awareness": {
         "reach": Goal("REACH", "Reach", "page"),
@@ -93,12 +95,14 @@ GOALS: dict[str, dict[str, Goal]] = {
     },
     "leads": {
         "conversions": Goal("OFFSITE_CONVERSIONS", "Conversions on the website", "pixel"),
-        "landing_page_views": Goal("LANDING_PAGE_VIEWS", "Landing page views", "pixel"),
-        "link_clicks": Goal("LINK_CLICKS", "Link clicks", "pixel"),
+        "landing_page_views": Goal("LANDING_PAGE_VIEWS", "Landing page views"),
+        "link_clicks": Goal("LINK_CLICKS", "Link clicks"),
     },
     "sales": {
         "conversions": Goal("OFFSITE_CONVERSIONS", "Conversions on the website", "pixel"),
         "value": Goal("VALUE", "Conversion value", "pixel"),
+        "landing_page_views": Goal("LANDING_PAGE_VIEWS", "Landing page views"),
+        "link_clicks": Goal("LINK_CLICKS", "Link clicks"),
     },
 }
 _EVENT_GOALS = ("OFFSITE_CONVERSIONS", "VALUE")
@@ -380,7 +384,8 @@ def _pixel(config: AdLoopConfig, account: str, pixel_id: str) -> tuple[dict | No
         return rows[0], None
     if not rows:
         return None, ("This goal counts events from a Meta pixel, and the ad account has none. Set one up in Meta's "
-                      "Events Manager, or choose another goal.")
+                      "Events Manager. Without one, the goals landing_page_views and link_clicks still work, but "
+                      "Meta then can't look for people who convert.")
     return None, f"pixel_id is required, because the ad account has several pixels: {known}."
 
 

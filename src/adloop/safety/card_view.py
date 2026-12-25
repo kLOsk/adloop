@@ -77,6 +77,7 @@ _LOOKUP_ID_LISTS = {
 }
 # Fields whose API name says less than what they hold.
 _LABELS = {
+    "automatic_changes_by_meta": "Automatic changes by Meta", "advantage_audience": "Advantage+ audience",
     "geo_target_ids": "Locations", "geo_exclude_ids": "Excluded locations",
     "preserved_negative_geo_target_ids": "Excluded locations kept", "language_ids": "Languages",
 }

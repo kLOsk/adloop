@@ -17,7 +17,7 @@ from adloop.ads.write import confirm_and_apply
 from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.pages import list_meta_pages
-from adloop.safety.card_view import _effect
+from adloop.safety.card_view import _effect, card_view
 from adloop.safety.outcomes import PartialApplyError
 from adloop.safety.preview import get_plan
 from tests.test_meta_ads import account, config, graph, graph_error  # noqa: F401 - fixtures
@@ -205,6 +205,11 @@ def test_conversion_goals_name_the_pixel_and_the_event(ads, config):  # noqa: F8
     assert "purchase" in ad_set(config, goal="value", conversion_event="lead")["details"][0]
     ads.on("act_100/adspixels", {"data": [{"id": "1", "name": "A", "last_fired_time": None}, {"id": "2", "name": "B"}]})
     assert "several pixels" in ad_set(config, conversion_event="purchase")["error"]
+    ads.on("act_100/adspixels", {"data": []})
+    assert "link_clicks still work" in ad_set(config, conversion_event="purchase")["error"]
+    clicks = ad_set(config, goal="landing_page_views")
+    assert "promoted_object" not in get_plan(clicks["plan_id"]).apply_payload()["body"]
+    ads.on("act_100/adspixels", {"data": [{"id": "1", "name": "A", "last_fired_time": None}, {"id": "2", "name": "B"}]})
     silent = ad_set(config, conversion_event="purchase", pixel_id="1")
     assert any("never received" in w for w in silent["warnings"])
 
@@ -512,3 +517,10 @@ def test_pages_name_their_instagram_account(ads, config):  # noqa: F811
 def test_the_card_says_that_nothing_runs_yet(operation):
     english, german = _effect(operation, "", {})
     assert "created paused" in english and "pausiert angelegt" in german
+
+
+def test_the_card_names_metas_own_switches(ads, config):  # noqa: F811
+    labels = {r["label"]: r.get("text") for r in card_view(ad(config)["changes"], operation="meta_create_ad")["rows"]}
+    assert labels["Automatic changes by Meta"] == "No" and labels["Page"] == "Shop (700)" and labels["Headline"] == "Shop"
+    labels = {r["label"] for r in card_view(ad_set(config)["changes"], operation="meta_create_ad_set")["rows"]}
+    assert {"Advantage+ audience", "Targeting", "Daily budget"} <= labels

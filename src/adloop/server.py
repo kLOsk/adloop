@@ -10810,7 +10810,8 @@ def draft_meta_ad_set(
             video_views. traffic: landing_page_views, link_clicks, reach,
             impressions. engagement: post_engagement, video_views,
             conversions. leads: conversions, landing_page_views, link_clicks.
-            sales: conversions, value.
+            sales: conversions, value, landing_page_views, link_clicks. Only
+            conversions and value need a pixel.
         daily_budget: In the account currency, capped by max_daily_budget.
             Leave both budgets out when the campaign holds the budget.
         lifetime_budget: For the whole run; needs end_date, and its share per
