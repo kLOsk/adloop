@@ -2950,10 +2950,11 @@ def landing_page_analysis(
 ) -> dict:
     """Analyze which landing pages convert and which don't.
 
-    Combines ad final URLs with GA4 page-level data. Returns paid traffic
+    Combines ad final URLs with GA4 landing page data. Returns paid traffic
     sessions, conversion rates, bounce rates, and engagement per landing page,
     and identifies pages that get ad clicks but zero conversions and orphaned
-    URLs.
+    URLs. A conversion counts for the page the visit started on, wherever on
+    the site it happened.
 
     Args:
         date_range_start: Start date as "YYYY-MM-DD". Both dates must be set

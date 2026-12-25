@@ -178,7 +178,7 @@ These tools call both APIs internally and return unified results with auto-gener
 | Tool | What It Does |
 |------|-------------|
 | `analyze_campaign_conversions` | Maps Ads clicks → GA4 sessions → conversions per campaign. Detects GDPR consent gaps, computes real CPA, compares paid vs organic channels. |
-| `landing_page_analysis` | Joins ad final URLs with GA4 page data. Shows conversion rate, bounce rate, and engagement per landing page. Flags pages with paid traffic but zero conversions. |
+| `landing_page_analysis` | Joins ad final URLs with GA4 landing page data. Shows conversion rate, bounce rate, and engagement per landing page; a conversion counts for the page the visit started on. Flags pages with paid traffic but zero conversions. |
 | `attribution_check` | Compares Ads-reported conversions vs GA4 events. Diagnoses whether discrepancies are from GDPR consent, attribution windows, or broken tracking. |
 
 ### Tracking Tools
