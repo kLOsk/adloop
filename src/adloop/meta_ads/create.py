@@ -372,8 +372,11 @@ def _parent_campaign(config: AdLoopConfig, account: str, campaign_id: str) -> tu
 
 def _pixel(config: AdLoopConfig, account: str, pixel_id: str) -> tuple[dict | None, str | None]:
     """The chosen pixel, or the only one there is."""
-    rows = read_rows(config, f"act_{account}/adspixels", {}, fields=("id", "name"), optional=("last_fired_time",),
-                     limit=100).rows
+    found = read_rows(config, f"act_{account}/adspixels", {}, fields=("id", "name"), optional=("last_fired_time",),
+                      limit=100)
+    rows = found.rows
+    if "last_fired_time" not in found.refused_fields:  # Meta leaves it out for a pixel without any event
+        rows = [{"last_fired_time": None, **p} for p in rows]
     known = ", ".join(f"{p.get('name')} ({p.get('id')})" for p in rows[:5])
     if pixel_id:
         found = next((p for p in rows if str(p.get("id")) == pixel_id), None)
@@ -630,13 +633,13 @@ def draft_meta_ad_set(
         pixel, refusal = _pixel(config, account, pixel_id)
         if pixel is None:
             return {"error": refusal}
-        event = str(custom.get("custom_event_type") or "OTHER") if custom else EVENTS[conversion_event]
-        body["promoted_object"] = {"pixel_id": str(pixel["id"]), "custom_event_type": event}
         changes["pixel"] = f"{pixel.get('name')} ({pixel['id']})"
         if custom:
-            body["promoted_object"]["custom_conversion_id"] = custom_conversion_id
+            # Alone: Meta refuses it next to pixel_id or custom_event_type (checked 25 Dec 2026).
+            body["promoted_object"] = {"custom_conversion_id": custom_conversion_id}
             changes["custom_conversion"] = f"{custom.get('name')} ({custom_conversion_id})"
         else:
+            body["promoted_object"] = {"pixel_id": str(pixel["id"]), "custom_event_type": EVENTS[conversion_event]}
             changes["conversion_event"] = conversion_event.replace("_", " ").capitalize()
         warnings += _pixel_warning(pixel)
     elif pixel_id or conversion_event or custom_conversion_id:

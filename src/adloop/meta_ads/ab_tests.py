@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.auth import MetaAdsApiError
-from adloop.meta_ads.client import meta_get, meta_post, read_rows
+from adloop.meta_ads.client import Rows, meta_get, meta_post, read_rows
 from adloop.meta_ads.read import _dict, _dicts, _list_cut, _metrics, _num, _numeric_id, _today, account_meta
 
 if TYPE_CHECKING:
@@ -83,11 +83,31 @@ def _row(study: dict, zone: str) -> dict:
     }
 
 
-def _studies(config: AdLoopConfig, account: str) -> Any:
-    """Split tests of the account. Lift and brand studies are something else."""
+def _split(rows: Any) -> list[dict]:
+    """Lift and brand studies are something else."""
+    return [s for s in _dicts(rows) if s.get("type") in (None, "SPLIT_TEST", "SPLIT_TEST_V2")]
+
+
+def _studies(config: AdLoopConfig, account: str) -> Rows:
+    """The A/B tests of the account.
+
+    Its own list leaves out the tests that were planned through Meta's
+    interface (seen 25 Dec 2026), so the campaigns and ad sets name theirs.
+    """
     found = read_rows(config, f"act_{account}/ad_studies", {}, fields=(_FIELDS,), limit=50)
-    found.rows[:] = [s for s in found.rows if s.get("type") in (None, "SPLIT_TEST", "SPLIT_TEST_V2")]
-    return found
+    tests, cut = {str(s.get("id")): s for s in _split(found.rows)}, found.truncated
+    for edge in _LEVELS.values():
+        holders = read_rows(config, f"act_{account}/{edge}", {}, fields=("id",), optional=(f"ad_studies{{{_FIELDS}}}",), limit=100)
+        cut = cut or holders.truncated
+        for holder in holders.rows:
+            for study in _split(_dict(holder.get("ad_studies")).get("data")):
+                tests.setdefault(str(study.get("id")), study)
+    return Rows(list(tests.values()), cut, [])
+
+
+def _studies_of(config: AdLoopConfig, ids: list[str]) -> list[dict]:
+    """The A/B tests these campaigns or ad sets take part in."""
+    return [s for i in ids for s in _split(read_rows(config, f"{i}/ad_studies", {}, fields=(_FIELDS,), limit=50).rows)]
 
 
 def _figures(config: AdLoopConfig, account: str, study: dict, zone: str) -> None:
@@ -136,16 +156,17 @@ def get_meta_ab_tests(config: AdLoopConfig, *, ad_account_id: str = "", ab_test_
     meta = account_meta(config, ad_account_id)
     account, currency = meta["ad_account_id"], str(meta.get("currency") or "")
     _day, zone = _today(meta.get("time_zone"))
-    found = _studies(config, account)
-    tests = [_row(s, zone) for s in found.rows]
     insights: list[str] = []
     if wanted:
-        tests = [t for t in tests if t["ab_test_id"] == wanted]
+        study = _own_test(config, account, wanted)
+        found, tests = None, [_row(study, zone)] if study else []
         if not tests:
             return {"error": f"Ad account {account} has no A/B test with the id {wanted}. Leave ab_test_id out for the list."}
         _figures(config, account, tests[0], zone)
         insights = _reading(tests[0], currency)
     else:
+        found = _studies(config, account)
+        tests = [_row(s, zone) for s in found.rows]
         running = [t for t in tests if t["status"] == "running"]
         if running:
             insights.append(f"{len(running)} A/B test(s) are running: " + ", ".join(str(t["name"]) for t in running[:5])
@@ -158,7 +179,7 @@ def get_meta_ab_tests(config: AdLoopConfig, *, ad_account_id: str = "", ab_test_
         "note": ("Pass ab_test_id for the figures of each version in the test's own period. Meta's own verdict on the winner "
                  "is shown in Ads Manager under Experiments."),
     }
-    if found.truncated:
+    if found and found.truncated:
         result.update(_list_cut("A/B tests", "look in Ads Manager under Experiments"))
     return result
 
@@ -244,7 +265,7 @@ def draft_meta_ab_test(
         versions = _versions(config, account, level, ids)
     except ValueError as exc:
         return {"error": str(exc)}
-    if clash := _busy(_studies(config, account).rows, set(ids), start, end):
+    if clash := _busy(_studies_of(config, ids), set(ids), start, end):
         return {"error": f"'{clash}' already tests one of them in that time. A campaign or ad set can be in one test at a time."}
 
     warnings = ["While it runs, nobody sees two versions, and changing budgets, audiences or ads distorts the result."]
@@ -278,7 +299,16 @@ def draft_meta_ab_test(
 
 
 def _own_test(config: AdLoopConfig, account: str, test_id: str) -> dict | None:
-    return next((s for s in _studies(config, account).rows if str(s.get("id")) == test_id), None)
+    """A test between campaigns or ad sets of this account; the token may reach several."""
+    try:
+        study = meta_get(config, test_id, {"fields": _FIELDS})
+    except MetaAdsApiError as exc:
+        if exc.kind == "not_found" or "nonexisting field" in str(exc):
+            return None
+        raise
+    owners = {str(m.get("account_id") or "").removeprefix("act_")
+              for cell in _dicts(_dict(study.get("cells")).get("data")) for m in _members(cell)[1]}
+    return study if _split([study]) and account in owners else None
 
 
 def draft_meta_end_ab_test(config: AdLoopConfig, *, ad_account_id: str = "", ab_test_id: str = "") -> dict:
@@ -307,8 +337,8 @@ def draft_meta_end_ab_test(config: AdLoopConfig, *, ad_account_id: str = "", ab_
         "versions": [f"{v['version']}: " + ", ".join(str(c["name"]) for c in v["contains"]) for v in row["versions"]],
         "current_end_date": row["end"], "new_end_date": str(today),
     }
-    warnings = ["It ends right away and can't be started again. The versions keep running or stay off as they are, and people can see several of "
-                "them again."]
+    warnings = ["It ends right away and can't be started again. The versions keep running or stay off as they are, and people "
+                "can see several of them again."]
     return W._store(operation, "ab_test", ab_test_id, account, changes, {"end_before": study.get("end_time")}, warnings=warnings)
 
 
@@ -329,7 +359,7 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
         raise ValueError("The start has passed since the draft; draft again.")
     versions = _versions(config, account, data["level"], data["ids"])
     start, end = (datetime.fromtimestamp(body[k], tz=timezone.utc) for k in ("start_time", "end_time"))
-    if clash := _busy(_studies(config, account).rows, set(data["ids"]), start, end):
+    if clash := _busy(_studies_of(config, data["ids"]), set(data["ids"]), start, end):
         raise ValueError(f"'{clash}' already tests one of them in that time.")
     return {"ad_account_id": account, "versions": [v.get("name") for v in versions], "unchanged_since_draft": True}
 
@@ -345,12 +375,12 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     from adloop.safety.outcomes import PartialApplyError
 
     preflight(config, plan)
-    data, account = plan.apply_payload(), plan.customer_id
+    data = plan.apply_payload()
     if plan.operation == "meta_create_ab_test":
         body = data["body"]
         new_id = W.create_or_look(
             config, "me/ad_studies", body, explain=_why, what=f"the A/B test '{body['name']}'", check_with="get_meta_ab_tests",
-            find=lambda: next((str(s["id"]) for s in _studies(config, account).rows
+            find=lambda: next((str(s["id"]) for s in _studies_of(config, data["ids"][:1])
                                if s.get("name") == body["name"] and _state(s) == "planned"), ""),
         )
         return {"ab_test_id": new_id, "name": body["name"], "start": data["start_date"], "end": data["end_date"],

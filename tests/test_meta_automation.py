@@ -36,22 +36,27 @@ def test_rules_say_what_they_do_and_when(meta, config):  # noqa: F811
              {"field": "change_spec", "operator": "EQUAL", "value": {"amount": 20, "unit": "PERCENTAGE"}}]}},
         {"id": "2", "name": "Tell me", "status": "HAS_ISSUES", "execution_spec": {"execution_type": "NOTIFICATION"}},
         {"id": "3", "name": "Gone", "status": "DELETED"}]})
-    meta.on("act_100/campaigns", {"data": [{"id": "10", "name": "Winter", "effective_status": "ACTIVE",
-                                            "is_budget_schedule_enabled": True}]})
-    meta.on("act_100/adsets", {"data": [{"id": "20", "name": "Germany", "effective_status": "ACTIVE"}]})
-    meta.on("10/budget_schedules", {"data": [{"id": "5", "budget_value": 500, "budget_value_type": "ABSOLUTE",
+    planned = {"budget_schedules": {"data": [{"id": "5", "budget_value": 500, "budget_value_type": "ABSOLUTE",
                                               "time_start": seconds("2027-01-01T08:00:00+01:00"),
-                                              "time_end": seconds("2027-01-02T08:00:00+01:00")}]})
+                                              "time_end": seconds("2027-01-02T08:00:00+01:00")}]}}
+    meta.on("act_100/campaigns", {"data": [{"id": "10", "name": "Winter", "effective_status": "ACTIVE",
+                                            "is_budget_schedule_enabled": True, **planned}]})
+    meta.on("act_100/adsets", {"data": [
+        {"id": "20", "name": "Germany", "effective_status": "ACTIVE", "is_budget_schedule_enabled": False, **planned},
+        {"id": "21", "name": "Austria", "effective_status": "ACTIVE"}]})
     result = M.get_meta_automation(config)
     assert [r["rule_id"] for r in result["rules"]] == ["1", "2"]
     first = result["rules"][0]
     assert first["action"] == "changes the ad set's budget" and first["checked"] == "semi hourly"
     assert first["conditions"] == [{"field": "spent", "operator": "GREATER_THAN", "value": 1000}]
-    assert result["budget_increases"] == [{
+    assert result["budget_increases"][0] == {
         "level": "campaign", "campaign_id": "10", "name": "Winter", "schedule_id": "5", "extra_per_day": 5.0, "percent": None,
-        "start": "2027-01-01 08:00", "end": "2027-01-02 08:00", "over": False}]
+        "start": "2027-01-01 08:00", "end": "2027-01-02 08:00", "over": False,
+        "switched_on": True}
+    assert [(s["name"], s["switched_on"]) for s in result["budget_increases"]] == [("Winter", True), ("Germany", False)]
     text = " ".join(result["insights"])
-    assert "without asking: Stop losers" in text and "don't run: Tell me" in text and "running or planned" in text
+    assert "without asking: Stop losers" in text and "don't run: Tell me" in text and "1 budget increase(s) are running or planned" in text
+    assert "1 budget increase(s) are stored, but budget scheduling is switched off" in text
 
 
 def test_an_account_without_automation_says_so(meta, config):  # noqa: F811
@@ -81,9 +86,44 @@ def test_an_increase_goes_on_top_and_ends_by_itself(budget, config):  # noqa: F8
     assert dry["status"] == "DRY_RUN_SUCCESS" and budget.sent() == []
     done = confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=False)
     assert done["status"] == "APPLIED" and done["result"]["schedule_id"] == "5", done
+    # Meta stores an increase without switching budget scheduling on.
     assert budget.sent() == [("10/budget_schedules", {
         "budget_value": "500", "budget_value_type": "ABSOLUTE", "time_start": str(seconds("2027-01-01T08:00:00+01:00")),
-        "time_end": str(seconds("2027-01-02T20:00:00+01:00"))})]
+        "time_end": str(seconds("2027-01-02T20:00:00+01:00"))}), ("10", {"is_budget_schedule_enabled": "true"})]
+
+
+def test_a_switch_that_is_on_stays_untouched(budget, config):  # noqa: F811
+    budget.objects["10"]["is_budget_schedule_enabled"] = True
+    _apply(config, increase(config))
+    assert [path for path, _ in budget.sent()] == ["10/budget_schedules"]
+
+
+def test_an_increase_without_the_switch_is_reported_as_incomplete(budget, config):  # noqa: F811
+    draft = increase(config)
+    budget.on("10", graph_error(100, "Not here"), "POST")
+    done = confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=False)
+    assert done["status"] == "PARTIAL_APPLY" and done["created"] == {"schedule_id": "5"}
+    assert "may not take effect" in done["error"]
+
+
+def test_the_switch_also_starts_what_is_stored_already(budget, config):  # noqa: F811
+    budget.objects["10"]["is_budget_schedule_enabled"] = False
+    stored = {"id": "4", "budget_value": 500, "budget_value_type": "ABSOLUTE", "time_start": seconds("2027-01-05T08:00:00+01:00"),
+              "time_end": seconds("2027-01-06T08:00:00+01:00")}
+    budget.on("10/budget_schedules", {"data": [stored]})
+    assert any("takes effect too: 2027-01-05 08:00 to 2027-01-06 08:00 (+5.00 EUR)" in w for w in increase(config)["warnings"])
+    budget.on("10/budget_schedules", {"data": [{**stored, "budget_value": 9000}]})
+    assert "would start working too" in increase(config)["error"]
+
+
+def test_an_increase_planned_in_the_meantime_stops_the_apply(budget, config):  # noqa: F811
+    draft = increase(config)
+    budget.on("10/budget_schedules", {"data": [{"id": "4", "budget_value": 500, "budget_value_type": "ABSOLUTE",
+                                                "time_start": seconds("2027-01-02T08:00:00+01:00"),
+                                                "time_end": seconds("2027-01-03T08:00:00+01:00")}]})
+    with pytest.raises(ValueError, match="planned since the draft"):
+        W.apply_plan(config, get_plan(draft["plan_id"]))
+    assert budget.sent() == []
 
 
 @pytest.mark.parametrize(("args", "text"), [
@@ -111,10 +151,14 @@ def test_increases_need_a_daily_budget_a_free_time_and_metas_limit(budget, confi
 
 def test_an_increase_is_looked_up_after_a_lost_answer(budget, config):  # noqa: F811
     draft = increase(config)
-    budget.on("10/budget_schedules", requests.Timeout(), "POST")
-    budget.on("10/budget_schedules", {"data": [{"id": "6", "budget_value": 500, "budget_value_type": "ABSOLUTE",
-                                                "time_start": seconds("2027-01-01T08:00:00+01:00"),
-                                                "time_end": seconds("2027-01-02T20:00:00+01:00")}]})
+
+    def stored_but_silent(_params):
+        budget.on("10/budget_schedules", {"data": [{"id": "6", "budget_value": 500, "budget_value_type": "ABSOLUTE",
+                                                    "time_start": seconds("2027-01-01T08:00:00+01:00"),
+                                                    "time_end": seconds("2027-01-02T20:00:00+01:00")}]})
+        raise requests.Timeout
+
+    budget.on("10/budget_schedules", stored_but_silent, "POST")
     assert W.apply_plan(config, get_plan(draft["plan_id"]))["schedule_id"] == "6"
 
 
@@ -126,8 +170,10 @@ def test_an_increase_is_looked_up_after_a_lost_answer(budget, config):  # noqa: 
 def study(**kw):
     return {"id": "80", "name": "Text test", "type": "SPLIT_TEST", "start_time": "2026-12-20T00:00:00+0100",
             "end_time": "2027-01-03T23:59:59+0100", "cells": {"data": [
-                {"id": "1", "name": "Version A", "treatment_percentage": 50, "adsets": {"data": [{"id": "20", "name": "Germany"}]}},
-                {"id": "2", "name": "Version B", "treatment_percentage": 50, "adsets": {"data": [{"id": "21", "name": "Copy"}]}}]},
+                {"id": "1", "name": "Version A", "treatment_percentage": 50,
+                 "adsets": {"data": [{"id": "20", "name": "Germany", "account_id": "100"}]}},
+                {"id": "2", "name": "Version B", "treatment_percentage": 50,
+                 "adsets": {"data": [{"id": "21", "name": "Copy", "account_id": "100"}]}}]},
             **kw}
 
 
@@ -135,7 +181,9 @@ def study(**kw):
 def pair(meta):  # noqa: F811
     meta.put(ad_set())
     meta.put(ad_set(id="21", name="Copy", status="PAUSED", daily_budget="1000"))
-    meta.on("act_100/ad_studies", {"data": []})
+    for path in ("act_100/ad_studies", "act_100/campaigns", "act_100/adsets", "20/ad_studies", "21/ad_studies"):
+        meta.on(path, {"data": []})
+    meta.on("99", graph_error(100, subcode=33))
     meta.on("me/ad_studies", {"id": "80"}, "POST")
     return meta
 
@@ -167,13 +215,12 @@ def test_a_test_gives_every_version_the_same_share(pair, config):  # noqa: F811
     ({"entity_ids": ["20", "99"]}, "has no ad set"),
 ])
 def test_tests_refused_before_a_preview(pair, config, args, text):  # noqa: F811
-    pair.on("99", graph_error(100, subcode=33))
     result = T.draft_meta_ab_test(config, **{"name": "A", "entity_ids": ["20", "21"], "end_date": "2027-01-08", **args})
     assert "plan_id" not in result and text in json.dumps(result)
 
 
 def test_an_ad_set_is_in_one_test_at_a_time(pair, config):  # noqa: F811
-    pair.on("act_100/ad_studies", {"data": [study()]})
+    pair.on("21/ad_studies", {"data": [study()]})
     result = T.draft_meta_ab_test(config, name="B", entity_ids=["20", "21"], end_date="2027-01-08")
     assert "'Text test' already tests" in result["error"]
 
@@ -187,11 +234,16 @@ def test_a_missing_permission_points_to_ads_manager(pair, config):  # noqa: F811
 
 def test_reading_tests_and_the_figures_of_one(pair, config):  # noqa: F811
     later = study(id="81", name="Next", start_time=str(int((NOW + timedelta(days=3)).timestamp())))
-    pair.on("act_100/ad_studies", {"data": [study(), later, study(id="82", type="LIFT"),
-                                            study(id="83", canceled_time="2026-12-21T00:00:00+0100")]})
+    # Meta's own list leaves out tests planned through its interface; the ad sets name them.
+    pair.on("act_100/ad_studies", {"data": [study(), study(id="82", type="LIFT")]})
+    pair.on("act_100/adsets", {"data": [{"id": "20", "ad_studies": {"data": [study(), later]}},
+                                        {"id": "21", "ad_studies": {"data": [later]}}, {"id": "22"}]})
+    pair.on("act_100/campaigns", {"data": [{"id": "10", "ad_studies": {"data": [
+        study(id="83", canceled_time="2026-12-21T00:00:00+0100")]}}]})
+    pair.on("80", study())
     listed = T.get_meta_ab_tests(config)
-    assert [(t["ab_test_id"], t["status"]) for t in listed["ab_tests"]] == [("80", "running"), ("81", "planned"),
-                                                                            ("83", "canceled")]
+    assert {t["ab_test_id"]: t["status"] for t in listed["ab_tests"]} == {"80": "running", "81": "planned", "83": "canceled"}
+    assert listed["total"] == 3
     assert "distorts the result" in listed["insights"][0]
 
     pair.on("act_100/insights", {"data": [
@@ -206,18 +258,26 @@ def test_reading_tests_and_the_figures_of_one(pair, config):  # noqa: F811
     assert one["ab_tests"][0]["versions"][1]["contains"][0]["figures"]["spend"] == 40
     assert one["insights"][0].startswith("Version B has the lowest cost per result") and "can still turn" in one["insights"][1]
     assert "no A/B test" in T.get_meta_ab_tests(config, ab_test_id="99")["error"]
+    foreign = study(cells={"data": [{"id": "1", "adsets": {"data": [{"id": "7", "account_id": "999"}]}}]})
+    pair.on("80", foreign)
+    assert "no A/B test" in T.get_meta_ab_tests(config, ab_test_id="80")["error"]
 
 
 def test_ending_a_running_test(pair, config):  # noqa: F811
-    pair.on("act_100/ad_studies", {"data": [study()]})
-    pair.on("80", {"success": True}, "POST")
-    pair.on("80", {"id": "80", "end_time": "2026-12-25T13:01:00+0100"})
+    test = study()
+    pair.on("80", lambda _params: dict(test))
+
+    def end(params):
+        test["end_time"] = "2026-12-25T13:01:00+0100"
+        return {"success": True}
+
+    pair.on("80", end, "POST")
     draft = T.draft_meta_end_ab_test(config, ab_test_id="80")
     assert draft["changes"]["new_end_date"] == "2026-12-25"
     result = _apply(config, draft)
     assert result["status"] == "ending now" and "warning" not in result
     assert pair.sent() == [("80", {"end_time": str(int(NOW.timestamp()) + 60)})]
-    pair.on("act_100/ad_studies", {"data": [study(end_time="2026-12-21T00:00:00+0100")]})
+    test["end_time"] = "2026-12-21T00:00:00+0100"
     assert "is ended" in T.draft_meta_end_ab_test(config, ab_test_id="80")["error"]
     assert "has no A/B test" in T.draft_meta_end_ab_test(config, ab_test_id="99")["error"]
     assert NOW.tzinfo == timezone.utc

@@ -125,7 +125,7 @@ def get_meta_conversion_setup(config: AdLoopConfig, *, ad_account_id: str = "") 
             "first_recorded": _day(_moment(c.get("first_fired_time"))),
             "last_recorded": _day(last),
         })
-    custom_names = {r["custom_conversion_id"]: r["name"] for r in custom_rows}
+    customs_by_id = {r["custom_conversion_id"]: r for r in custom_rows}
 
     goals: dict[tuple, dict] = {}
     live = [s for s in ad_sets.rows if s.get("effective_status") not in _GONE]
@@ -136,10 +136,12 @@ def get_meta_conversion_setup(config: AdLoopConfig, *, ad_account_id: str = "") 
         event = target.get("custom_event_str") or target.get("custom_event_type")
         if not pixel and not custom:
             continue
+        known = customs_by_id.get(custom, {})
+        pixel = pixel or str(known.get("pixel_id") or "")  # an ad set may name the custom conversion alone
         goal = goals.setdefault((pixel, custom, event, s.get("optimization_goal")), {
             "optimization_goal": s.get("optimization_goal"),
             "event": event,
-            "custom_conversion": (custom_names.get(custom) or custom) if custom else None,
+            "custom_conversion": (known.get("name") or custom) if custom else None,
             "pixel_id": pixel or None,
             "pixel_name": pixel_names.get(pixel),
             "ad_sets": 0,
@@ -203,7 +205,7 @@ def get_meta_conversion_setup(config: AdLoopConfig, *, ad_account_id: str = "") 
             "credited no website event to them. Visitors who decline tracking are not counted, but none at all "
             "usually means the tracking is broken or missing."
         )
-    without_event = [s for s in active if not _dict(s.get("promoted_object")).get("pixel_id")
+    without_event = [s for s in active if not {"pixel_id", "custom_conversion_id"} & set(_dict(s.get("promoted_object")))
                      and s.get("optimization_goal") not in _EVENT_GOALS]
     if active and pixel_rows and len(without_event) == len(active):
         insights.append("No active ad set optimizes for a website event; they work toward "

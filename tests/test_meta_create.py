@@ -210,8 +210,9 @@ def test_conversion_goals_name_the_pixel_and_the_event(ads, config):  # noqa: F8
     clicks = ad_set(config, goal="landing_page_views")
     assert "promoted_object" not in get_plan(clicks["plan_id"]).apply_payload()["body"]
     ads.on("act_100/adspixels", {"data": [{"id": "1", "name": "A", "last_fired_time": None}, {"id": "2", "name": "B"}]})
-    silent = ad_set(config, conversion_event="purchase", pixel_id="1")
-    assert any("never received" in w for w in silent["warnings"])
+    for new in ("1", "2"):  # Meta leaves the field out for a pixel without any event
+        silent = ad_set(config, conversion_event="purchase", pixel_id=new)
+        assert any("never received" in w for w in silent["warnings"])
 
 
 def test_awareness_goals_name_the_page(ads, config):  # noqa: F811

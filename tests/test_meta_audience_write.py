@@ -126,7 +126,8 @@ def test_a_custom_conversion_and_an_ad_set_that_works_toward_it(ready, config): 
                                 goal="conversions", custom_conversion_id="71")
     assert draft["changes"]["custom_conversion"] == "Thanks (71)" and "conversion_event" not in draft["changes"]
     _apply(config, draft)
-    assert sent(ready)[1]["promoted_object"] == {"pixel_id": "800", "custom_event_type": "LEAD", "custom_conversion_id": "71"}
+    # Meta refuses it next to pixel_id or custom_event_type.
+    assert sent(ready)[1]["promoted_object"] == {"custom_conversion_id": "71"}
     both = C.draft_meta_ad_set(config, campaign_id="10", name="B", daily_budget=10, countries=["US"], goal="conversions",
                                custom_conversion_id="71", conversion_event="lead")
     assert "brings its own pixel" in json.dumps(both)

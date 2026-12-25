@@ -58,7 +58,7 @@ def meta(graph, config, monkeypatch):  # noqa: F811
         graph.on(entity["id"], lambda _params: dict(graph.objects[entity["id"]]))
 
         def change(params):
-            sent = {k: v for k, v in params.items() if k not in ("appsecret_proof",)}
+            sent = {k: {"true": True, "false": False}.get(v, v) for k, v in params.items() if k != "appsecret_proof"}
             graph.objects[entity["id"]] = {**graph.objects[entity["id"]], **sent}
             return {"success": True}
 

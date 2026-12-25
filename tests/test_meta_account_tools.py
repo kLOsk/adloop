@@ -212,6 +212,7 @@ def test_tracking_flags_what_was_never_recorded(graph, config):  # noqa: F811
     assert "never sent an event: Shop" in text and "never been recorded: Thank you." in text
     assert "analytics only" in text and "Old" in text
     assert result["optimized_events"][0]["custom_conversion"] == "Thank you"
+    assert result["optimized_events"][0]["pixel_name"] == "Shop"  # the ad set names the custom conversion alone
     assert len(result["custom_conversions"][0]["rule"]) == 300
 
 

@@ -6,7 +6,8 @@
 - **Scheduled budget increases** (``{id}/budget_schedules``) add an amount to
   a daily budget for a few hours or days and end by themselves. The increase
   comes on top of the daily budget, and both together stay within AdLoop's
-  limit.
+  limit. Meta stores an increase without switching budget scheduling on for
+  the campaign or ad set (``is_budget_schedule_enabled``), so AdLoop does.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.auth import MetaAdsApiError
-from adloop.meta_ads.client import read_rows
+from adloop.meta_ads.client import meta_get, meta_post, read_rows
 from adloop.meta_ads.read import _GONE, _budget, _dict, _dicts, _list_cut, _named, _num, _refused_note, _today, account_meta
 
 if TYPE_CHECKING:
@@ -68,22 +69,29 @@ def _at(value: Any) -> datetime | None:
     return datetime.fromtimestamp(number, tz=timezone.utc) if number else W._moment(value)
 
 
-def _schedule_rows(config: AdLoopConfig, holder_id: str, currency: str, zone: str) -> list[dict]:
+def _schedule_row(p: dict, currency: str, zone: str) -> dict:
     from zoneinfo import ZoneInfo
 
-    out = []
-    for p in read_rows(config, f"{holder_id}/budget_schedules", {}, fields=_SCHEDULE_FIELDS).rows:
-        start, end = _at(p.get("time_start")), _at(p.get("time_end"))
-        extra = _budget(p.get("budget_value"), currency) if p.get("budget_value_type") == "ABSOLUTE" else None
-        out.append({
-            "schedule_id": str(p.get("id") or ""),
-            "extra_per_day": extra,
-            "percent": _num(p.get("budget_value")) if extra is None else None,
-            "start": start.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M") if start else None,
-            "end": end.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M") if end else None,
-            "over": bool(end and end < W._now()),
-        })
-    return out
+    start, end = _at(p.get("time_start")), _at(p.get("time_end"))
+    extra = _budget(p.get("budget_value"), currency) if p.get("budget_value_type") == "ABSOLUTE" else None
+    return {
+        "schedule_id": str(p.get("id") or ""),
+        "extra_per_day": extra,
+        "percent": _num(p.get("budget_value")) if extra is None else None,
+        "start": start.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M") if start else None,
+        "end": end.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M") if end else None,
+        "over": bool(end and end < W._now()),
+    }
+
+
+def _planned(config: AdLoopConfig, holder_id: str, currency: str, zone: str) -> list[dict]:
+    """The increases of one campaign or ad set that are not over yet."""
+    rows = read_rows(config, f"{holder_id}/budget_schedules", {}, fields=_SCHEDULE_FIELDS).rows
+    return [r for r in (_schedule_row(p, currency, zone) for p in rows) if not r["over"]]
+
+
+def _switched_on(config: AdLoopConfig, holder_id: str) -> bool:
+    return meta_get(config, holder_id, {"fields": "is_budget_schedule_enabled"}).get("is_budget_schedule_enabled") is True
 
 
 def get_meta_automation(config: AdLoopConfig, *, ad_account_id: str = "") -> dict:
@@ -98,11 +106,18 @@ def get_meta_automation(config: AdLoopConfig, *, ad_account_id: str = "") -> dic
     schedules: list[dict] = []
     for level, edge in _EDGES.items():
         for holder in read_rows(config, f"act_{account}/{edge}", {}, fields=("id", "name", "effective_status"),
-                                optional=("is_budget_schedule_enabled",), limit=200).rows:
-            if holder.get("is_budget_schedule_enabled") and holder.get("effective_status") not in _GONE:
-                rows = _schedule_rows(config, str(holder["id"]), currency, zone)
-                schedules += [{"level": level, f"{level}_id": str(holder["id"]), "name": holder.get("name"), **r} for r in rows]
-    upcoming = [s for s in schedules if not s["over"]]
+                                optional=("is_budget_schedule_enabled", f"budget_schedules{{{','.join(_SCHEDULE_FIELDS)}}}"),
+                                limit=200).rows:
+            if holder.get("effective_status") in _GONE:
+                continue
+            on = holder.get("is_budget_schedule_enabled") is not False
+            schedules += [
+                {"level": level, f"{level}_id": str(holder["id"]), "name": holder.get("name"),
+                 **_schedule_row(p, currency, zone), "switched_on": on}
+                for p in _dicts(_dict(holder.get("budget_schedules")).get("data"))
+            ]
+    upcoming = [s for s in schedules if not s["over"] and s["switched_on"]]
+    stored = [s for s in schedules if not s["over"] and not s["switched_on"]]
 
     insights = []
     active = [r for r in rules if r["status"] == "ENABLED"]
@@ -115,6 +130,9 @@ def get_meta_automation(config: AdLoopConfig, *, ad_account_id: str = "") -> dic
         insights.append(f"{len(broken)} rule(s) have a problem and don't run: {_named(broken)}.")
     if upcoming:
         insights.append(f"{len(upcoming)} budget increase(s) are running or planned: {_named(upcoming, extra='start')}.")
+    if stored:
+        insights.append(f"{len(stored)} budget increase(s) are stored, but budget scheduling is switched off there, so they "
+                        f"are not expected to take effect: {_named(stored, extra='start')}.")
     if not rules and not schedules:
         insights.append("The account has no automated rules and no scheduled budget increases, so nothing changes by itself.")
     result: dict[str, Any] = {
@@ -197,7 +215,7 @@ def draft_meta_budget_increase(
         errors.append("start is in the past.")
     if errors:
         return W._validation_error(errors)
-    entity = W.fetch(config, account, entity_type, entity_id)
+    entity = W.fetch(config, account, entity_type, entity_id, fields=f"{W._FIELDS[entity_type]},is_budget_schedule_enabled")
     if entity is None:
         return {"error": W._missing(entity_type, entity_id, account)}
     if refusal := W._open_for_changes(entity, entity_type):
@@ -216,7 +234,7 @@ def draft_meta_budget_increase(
     stops = W._moment(entity.get("end_time") or entity.get("stop_time"))
     if stops and begins >= stops:
         return {"error": f"The {W._WORDS[entity_type]} ends before that ({W._shown_day(entity.get('end_time') or entity.get('stop_time'), zone)})."}
-    planned = [r for r in _schedule_rows(config, entity_id, currency, zone) if not r["over"]]
+    planned = _planned(config, entity_id, currency, zone)
     if clash := _overlap(planned, begins, ends, zone):
         return {"error": f"An increase is already planned from {clash['start']} to {clash['end']}; two can't overlap."}
     if len(planned) >= _MAX_PERIODS:
@@ -235,7 +253,20 @@ def draft_meta_budget_increase(
     }
     warnings = [f"After {ends:%Y-%m-%d %H:%M} ({zone}) the daily budget goes back to {daily:.2f} {currency} by itself.",
                 "Ending it earlier is done in Meta's Ads Manager."]
+    if planned and entity.get("is_budget_schedule_enabled") is False:
+        for r in planned:
+            try:
+                check_budget_cap(round(daily + (r["extra_per_day"] or 0), 2), config.safety)
+            except SafetyViolation as e:
+                return {"error": f"Budget scheduling is switched off for it, and an increase stored there ({r['start']} to "
+                                 f"{r['end']}) would start working too: {e}. Remove that one in Ads Manager first."}
+        warnings.append(
+            "Budget scheduling is switched off for it right now. This switches it on, so what is already stored there takes "
+            "effect too: " + ", ".join(
+                f"{r['start']} to {r['end']} (" + (f"+{r['extra_per_day']:.2f} {currency}" if r["extra_per_day"] is not None
+                                                   else f"{r['percent']} %") + ")" for r in planned) + ".")
     payload = {
+        "zone": zone,
         "send": {"budget_value": W.to_minor(extra, currency), "budget_value_type": "ABSOLUTE",
                  "time_start": int(begins.timestamp()), "time_end": int(ends.timestamp())},
         "fingerprint": W._fingerprint(entity, ["daily_budget"]), "high": high,
@@ -254,10 +285,15 @@ def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     if data["send"]["time_start"] <= W._now().timestamp():
         raise ValueError("The start has passed since the draft; draft again.")
     check_budget_cap(float(data["high"]), config.safety)
+    begins, ends = (datetime.fromtimestamp(data["send"][k], tz=timezone.utc) for k in ("time_start", "time_end"))
+    if clash := _overlap(_planned(config, plan.entity_id, str(data.get("currency") or ""), data["zone"]), begins, ends, data["zone"]):
+        raise ValueError(f"An increase from {clash['start']} to {clash['end']} was planned since the draft; two can't overlap.")
     return {"ad_account_id": plan.customer_id, "entity": entity.get("name"), "budget_cap_ok": True, "unchanged_since_draft": True}
 
 
 def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
+    from adloop.safety.outcomes import PartialApplyError
+
     preflight(config, plan)
     data = plan.apply_payload()
     send = data["send"]
@@ -277,6 +313,17 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
 
     new_id = W.create_or_look(config, f"{plan.entity_id}/budget_schedules", send, find=find, explain=explain,
                               what="the budget increase", check_with="get_meta_automation")
+    try:
+        if not _switched_on(config, plan.entity_id):
+            meta_post(config, plan.entity_id, {"is_budget_schedule_enabled": "true"})
+            if not _switched_on(config, plan.entity_id):
+                raise ValueError("Meta took the change, but still shows it as off.")
+    except Exception as exc:  # noqa: BLE001 - the increase is stored by now, whatever went wrong
+        raise PartialApplyError(
+            f"The increase is stored at Meta ({new_id}), but AdLoop couldn't confirm that budget scheduling is switched on for "
+            f"the {W._WORDS[plan.entity_type]} '{data.get('entity_name')}', so it may not take effect. {exc} Check it with "
+            "get_meta_automation, and switch budget scheduling on in Ads Manager.", created={"schedule_id": new_id},
+        ) from None
     return {"schedule_id": new_id, "entity_type": plan.entity_type, "entity_id": plan.entity_id, "name": data.get("entity_name"),
             "currency": data.get("currency"), "daily_budget_during": data["high"], "start": data["increase_starts"],
             "end": data["increase_ends"]}
