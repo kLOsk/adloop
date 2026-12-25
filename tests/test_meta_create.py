@@ -512,6 +512,8 @@ def test_pages_name_their_instagram_account(ads, config):  # noqa: F811
     ads.on("act_100/promote_pages", [graph_error(10, status=403), {"data": [{"id": "700", "name": "Shop"}]}])
     result = list_meta_pages(config)
     assert result["total"] == 1 and "instagram_accounts" not in result
+    # Meta takes an account linked only to the page, but doesn't name it (seen 25 Dec 2026).
+    assert "Accounts > Instagram accounts" in result["insights"][-1]
 
 
 @pytest.mark.parametrize("operation", C.OPERATIONS)

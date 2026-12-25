@@ -10957,9 +10957,9 @@ def draft_meta_audience(
 ) -> dict:
     """Draft a Meta audience of website visitors, page or Instagram contacts, or a lookalike (preview only).
 
-    Customer lists with personal data are not supported. Meta's Custom
-    Audience Terms have to be accepted once in Ads Manager by a person with
-    access to the ad account. A lookalike names no country: the ad set's
+    Customer lists with personal data are not supported. For website
+    audiences, Meta's Business Tools Terms have to be accepted once by a
+    person with access to the ad account. A lookalike names no country: the ad set's
     locations decide. An audience reaches nobody until an ad set uses it.
     Needs a token with the ads_management permission, for a page also
     pages_show_list and pages_read_engagement.

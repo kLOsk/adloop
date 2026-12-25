@@ -19,7 +19,7 @@ from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.auth import MetaAdsApiError
 from adloop.meta_ads.client import meta_get, read_rows
-from adloop.meta_ads.read import _num, account_meta
+from adloop.meta_ads.read import _dict, _num, account_meta
 
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
@@ -52,7 +52,9 @@ _MIN_SEED = 100
 _MAX_SHARE = 20
 _MAX_URLS = 20
 _MAX_CUSTOM_CONVERSIONS = 100
-_TERMS = "https://business.facebook.com/ads/manage/customaudiences/tos/?act="
+# Two different terms: one covers the pixel's data, the other customer lists.
+_WEBSITE_TERMS = ("Business Tools Terms", "https://www.facebook.com/customaudiences/app/tos/?act=")
+_LIST_TERMS = ("Custom Audience Terms", "https://business.facebook.com/ads/manage/customaudiences/tos/?act=")
 _TERMS_CODES = {1870034, 1870090, 2663}
 
 
@@ -78,11 +80,25 @@ def _rule(source: str, source_id: str, days: int, filters: list[dict]) -> dict:
     }]}}
 
 
-def _why(exc: MetaAdsApiError, account: str) -> Exception:
+def _why(exc: MetaAdsApiError, account: str, website: bool) -> Exception:
     if exc.subcode in _TERMS_CODES or exc.code in _TERMS_CODES or "terms of service" in str(exc).lower():
-        return ValueError(f"{exc} Meta's Custom Audience Terms have to be accepted first, by a person with access to the ad "
-                          f"account: {_TERMS}{account}")
+        name, address = _WEBSITE_TERMS if website else _LIST_TERMS
+        return ValueError(f"{exc} Meta's {name} have to be accepted first, by a person with access to the ad account: "
+                          f"{address}{account}")
     return C._explained(exc)
+
+
+def _terms_warning(config: AdLoopConfig, account: str) -> list[str]:
+    """Meta takes a website audience only after a person accepted its terms for the ad account."""
+    try:
+        accepted = _dict(meta_get(config, f"act_{account}", {"fields": "tos_accepted"}).get("tos_accepted"))
+    except MetaAdsApiError:
+        return []
+    if accepted.get("web_custom_audience_tos"):
+        return []
+    name, address = _WEBSITE_TERMS
+    return [f"Nobody has accepted Meta's {name} for this ad account yet, and Meta refuses website audiences until a person with "
+            f"access to it does: {address}{account}"]
 
 
 def _website(config: AdLoopConfig, account: str, *, pixel_id: str, urls: list[str], event: str, days: int) -> tuple | str:
@@ -197,7 +213,7 @@ def draft_meta_audience(
         if isinstance(built, str):
             return {"error": built}
         body["rule"], changes["pixel"], changes["who"], more = built
-        warnings += more
+        warnings += _terms_warning(config, account) + more
     elif source == "lookalike":
         seed = ids["source_audience_id"]
         origin = _seed(config, account, seed)
@@ -237,7 +253,7 @@ def draft_meta_audience(
         warnings.append("Meta fills the audience with past activity first; that can take a day. Ads can use it once it has "
                         "enough people.")
     changes["description"] = body["description"] or None
-    return W._store(operation, "audience", "", account, changes, {"body": body, "seed": seed}, warnings=warnings)
+    return W._store(operation, "audience", "", account, changes, {"body": body, "seed": seed, "source": source}, warnings=warnings)
 
 
 def draft_meta_custom_conversion(
@@ -334,7 +350,7 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     edge, stamp = (f"act_{account}/customaudiences", "time_created") if audience else (f"act_{account}/customconversions",
                                                                                      "creation_time")
     new_id = W.create_or_look(
-        config, edge, body, explain=lambda exc: _why(exc, account),
+        config, edge, body, explain=lambda exc: _why(exc, account, data.get("source") == "website"),
         what=f"the new {'audience' if audience else 'custom conversion'} '{body['name']}'",
         check_with="get_meta_audiences" if audience else "get_meta_conversion_setup",
         find=lambda: W.find_new(config, edge, body["name"], started, stamp=stamp),

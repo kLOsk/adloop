@@ -23,6 +23,9 @@ from adloop.meta_ads.read import _dict, resolve_account
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
+# Meta names an account linked only to the page to nobody without another permission, but takes it in an ad.
+INSTAGRAM_ID_HINT = ("Its id is shown in Meta's business settings under Accounts > Instagram accounts, and an ad can use it by "
+                     "that id")
 # What an ad that names a page needs besides ads_management.
 PAGE_SCOPES = ("pages_show_list", "pages_read_engagement")
 _BASICS = ("id", "name")
@@ -93,10 +96,13 @@ def list_meta_pages(config: AdLoopConfig, *, ad_account_id: str = "") -> dict:
     hidden = [str(p["name"]) for p in pages if p["published"] is False]
     if hidden:
         insights.append(f"Not published, so ads for them won't run: {', '.join(hidden[:5])}.")
+    if pages and not instagram and not any(p["instagram_account_id"] for p in pages):
+        insights.append(f"Meta names no Instagram account here, even if one is linked to the page. {INSTAGRAM_ID_HINT} "
+                        "(instagram_account_id in draft_meta_ad).")
     result: dict[str, Any] = {"ad_account_id": account, "pages": pages, "total": len(pages), "insights": insights}
     if instagram is not None:
         result["instagram_accounts"] = instagram
     return result
 
 
-__all__ = ["PAGE_SCOPES", "account_pages", "instagram_accounts", "list_meta_pages"]
+__all__ = ["INSTAGRAM_ID_HINT", "PAGE_SCOPES", "account_pages", "instagram_accounts", "list_meta_pages"]

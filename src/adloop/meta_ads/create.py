@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from adloop.meta_ads import write as W
 from adloop.meta_ads.auth import MetaAdsApiError
 from adloop.meta_ads.client import meta_get, meta_post, read_rows
+from adloop.meta_ads.pages import INSTAGRAM_ID_HINT
 from adloop.meta_ads.read import _account_insights, _budget, _dict, _dicts, account_meta
 
 if TYPE_CHECKING:
@@ -753,10 +754,10 @@ def _instagram(ad_set: dict, page: dict | None, chosen: str) -> tuple[str, str, 
         return linked, f"{page['instagram_name'] or 'Linked to the page'} ({linked})", None, None
     missing = "AdLoop found no Instagram account linked to the page"
     if set(platforms) <= {"instagram", "threads"} and platforms:
-        return "", "", None, (f"The ad set shows its ads on Instagram only, and {missing}. Give instagram_account_id "
-                              "(list_meta_pages shows the ones the ad account may use), or link one to the page in Meta's "
-                              "business settings.")
-    return "", "", f"{missing}, so the ad may not run on Instagram. Give instagram_account_id to include it.", None
+        return "", "", None, (f"The ad set shows its ads on Instagram only, and {missing}. Give instagram_account_id. "
+                              f"{INSTAGRAM_ID_HINT}.")
+    return "", "", (f"{missing}, so the ad may not run on Instagram. Give instagram_account_id to include it. "
+                    f"{INSTAGRAM_ID_HINT}."), None
 
 
 def _threads(config: AdLoopConfig, ad_set: dict, instagram_id: str, chosen: str) -> tuple[str, str | None]:

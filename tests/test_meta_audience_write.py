@@ -9,7 +9,7 @@ import pytest
 from adloop.ads.write import confirm_and_apply
 from adloop.meta_ads import audience_write as A
 from adloop.meta_ads import create as C
-from tests.test_meta_ads import config, graph, graph_error  # noqa: F401 - fixtures
+from tests.test_meta_ads import account, config, graph, graph_error  # noqa: F401 - fixtures
 from tests.test_meta_create import ads, sent  # noqa: F401 - fixtures
 from tests.test_meta_write import _apply, meta  # noqa: F401 - fixtures
 
@@ -76,8 +76,19 @@ def test_a_lookalike_names_its_source_and_no_country(ready, config):  # noqa: F8
 def test_missing_terms_come_with_their_address(ready, config):  # noqa: F811
     ready.on("act_100/customaudiences", graph_error(2663, "Terms of service has not been accepted", subcode=1870034), "POST")
     draft = A.draft_meta_audience(config, name="All", source="website")
+    assert "Nobody has accepted Meta's Business Tools Terms" in draft["warnings"][0]
     done = confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=False)
-    assert "customaudiences/tos/?act=100" in json.dumps(done)
+    assert "customaudiences/app/tos/?act=100" in json.dumps(done)
+    # Customer lists have terms of their own, on another page.
+    draft = A.draft_meta_audience(config, name="Like", source="lookalike", source_audience_id="60", percent=1)
+    assert "Terms" not in json.dumps(draft["warnings"])
+    done = confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=False)
+    assert "manage/customaudiences/tos/?act=100" in json.dumps(done)
+
+
+def test_accepted_terms_are_not_mentioned(ready, config):  # noqa: F811
+    ready.on("act_100", {**account(), "tos_accepted": {"custom_audience_tos": 1, "web_custom_audience_tos": 1}})
+    assert "Terms" not in json.dumps(A.draft_meta_audience(config, name="All", source="website")["warnings"])
 
 
 @pytest.mark.parametrize(("args", "text"), [
