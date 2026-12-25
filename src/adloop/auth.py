@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from adloop.config import AdLoopConfig
     from adloop.linkedin_ads.auth import LinkedInCredentials
+    from adloop.meta_ads.auth import MetaCredentials
     from adloop.microsoft_ads.auth import MicrosoftCredentials
     from adloop.reddit.auth import RedditCredentials
 
@@ -105,6 +106,8 @@ class CredentialsProvider(Protocol):
 
     def linkedin_ads_credentials(self, config: AdLoopConfig) -> LinkedInCredentials: ...
 
+    def meta_ads_credentials(self, config: AdLoopConfig) -> MetaCredentials: ...
+
 
 class LocalFileCredentialsProvider:
     """OSS default: local credential files + interactive OAuth.
@@ -173,6 +176,14 @@ class LocalFileCredentialsProvider:
         # (linkedin_ads.token_path), written by `adloop linkedin-login`.
         self._guard_local_only()
         from adloop.linkedin_ads.auth import local_credentials
+
+        return local_credentials(config)
+
+    def meta_ads_credentials(self, config: AdLoopConfig) -> MetaCredentials:
+        # A Meta access token the user created, in its own file
+        # (meta_ads.token_path), written by `adloop meta-login`.
+        self._guard_local_only()
+        from adloop.meta_ads.auth import local_credentials
 
         return local_credentials(config)
 
@@ -370,6 +381,18 @@ def get_linkedin_ads_credentials(config: AdLoopConfig) -> LinkedInCredentials:
             "provider implements linkedin_ads_credentials()."
         )
     return provider.linkedin_ads_credentials(config)
+
+
+def get_meta_ads_credentials(config: AdLoopConfig) -> MetaCredentials:
+    """Return the access token for the Meta Marketing API."""
+    provider = _active_provider
+    if not hasattr(provider, "meta_ads_credentials"):
+        raise RuntimeError(
+            "This deployment's credentials provider does not support "
+            "Meta Ads. Meta tools are only available where the "
+            "provider implements meta_ads_credentials()."
+        )
+    return provider.meta_ads_credentials(config)
 
 
 def _requested_scopes(config: AdLoopConfig) -> list[str]:

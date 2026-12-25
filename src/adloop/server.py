@@ -50,6 +50,7 @@ TOOLSETS: dict[str, str] = {
     "reddit": "Reddit Ads reads, writes, and planning",
     "microsoft_ads": "Microsoft Advertising (Bing) reads and campaign management",
     "linkedin_ads": "LinkedIn Ads reads and analytics",
+    "meta_ads": "Meta Ads (Facebook and Instagram) reads and insights",
 }
 
 # Finer selections inside "ads" (issue #56): every ads tool also carries
@@ -494,6 +495,7 @@ _API_DOCS: dict[str, str] = {
     "reddit": "Reddit Ads API: https://ads-api.reddit.com/docs/v3/",
     "microsoft_ads": "Microsoft Advertising API: https://learn.microsoft.com/advertising/guides/",
     "linkedin_ads": "LinkedIn Marketing API: https://learn.microsoft.com/linkedin/marketing/",
+    "meta_ads": "Meta Marketing API: https://developers.facebook.com/docs/marketing-api/",
     # health_check and confirm_and_apply act on whichever platform is set up.
     "core": (
         "Google Ads API: https://developers.google.com/google-ads/api/docs/start, "
@@ -797,6 +799,66 @@ def _linkedin_ads_structured_error(exc: Exception) -> dict | None:
     return None
 
 
+def _meta_ads_structured_error(exc: Exception) -> dict | None:
+    """Meta Ads translations, keyed on exception type."""
+    from adloop.meta_ads.auth import MetaAdsApiError, MetaAdsAuthError
+    from adloop.runtime import deployment_mode
+
+    hosted = deployment_mode() == "server"
+    if isinstance(exc, MetaAdsAuthError):
+        code = "META_ADS_" + (exc.error_code or "auth").upper()
+        if exc.error_code == "network":
+            hint = "Meta could not be reached; try again in a moment."
+        elif hosted:
+            hint = (
+                "Meta Ads is not enabled on this deployment yet."
+                if exc.error_code == "wrong_app_secret"
+                else "Reconnect Meta Ads in the dashboard with the Meta user who has access to the ad accounts, "
+                "then retry."
+            )
+        elif exc.error_code == "wrong_app_secret":
+            hint = (
+                "Set meta_ads.app_id and app_secret to the Meta app the token was created with, or leave both "
+                "empty (developers.facebook.com → your app → App settings → Basic)."
+            )
+        else:
+            hint = (
+                "Run `adloop meta-login` and paste a new token with the ads_read permission. A system user "
+                "token from Meta's business settings does not expire."
+            )
+        return {"error": str(exc), "hint": hint, "auth_error": code}
+    if isinstance(exc, MetaAdsApiError):
+        result = {"error": str(exc), "meta_ads_code": exc.code or None, "meta_ads_status": exc.status or None}
+        if exc.trace_id:
+            result["trace_id"] = exc.trace_id
+        if exc.kind == "rate_limited":
+            result["auth_error"] = "META_ADS_RATE_LIMITED"
+            result["hint"] = (
+                "Wait before calling Meta again; do not retry in a loop. An app without full access to the "
+                "Marketing API has a low limit, so a few reports in a row can reach it."
+            )
+            if exc.retry_after:
+                result["retry_after"] = exc.retry_after
+        elif exc.kind == "permission":
+            result["auth_error"] = "META_ADS_PERMISSION_DENIED"
+            result["hint"] = (
+                "The token may not read this ad account. It needs the ads_read permission and access to the "
+                "account: for a system user, assign the ad account to it in Meta's business settings. "
+                "list_meta_ad_accounts shows what the token reaches."
+            )
+        elif exc.kind == "not_found":
+            result["hint"] = (
+                "The id does not exist or the token may not see it. list_meta_ad_accounts and "
+                "get_meta_campaigns show the ids it reaches."
+            )
+        elif exc.kind == "too_much_data":
+            result["hint"] = "Ask for a shorter date range, one campaign, a higher level or no breakdown."
+        elif exc.kind in ("temporary", "timeout"):
+            result["hint"] = "Meta had a temporary problem or was too slow; try once more in a minute."
+        return result
+    return None
+
+
 def _structured_error(fn_name: str, exc: Exception) -> dict:
     """Translate common auth failures into actionable structured errors."""
     reddit = _reddit_structured_error(exc)
@@ -811,6 +873,10 @@ def _structured_error(fn_name: str, exc: Exception) -> dict:
     if linkedin is not None:
         linkedin.setdefault("tool", fn_name)
         return linkedin
+    meta = _meta_ads_structured_error(exc)
+    if meta is not None:
+        meta.setdefault("tool", fn_name)
+        return meta
 
     err = str(exc)
     err_lower = err.lower()
@@ -1165,6 +1231,31 @@ def health_check() -> dict:
                 status["linkedin_ads_auth_error"] = parsed["auth_error"]
     elif "list_linkedin_ad_accounts" in _offered_tool_names():
         status["linkedin_ads"] = "not_configured"
+
+    if _meta_ads_configured():
+        from adloop.runtime import deployment_mode
+
+        try:
+            from adloop.meta_ads.read import health as meta_health
+
+            status["meta_ads"] = "ok"
+            status.update(meta_health(current_config()))
+            if not status.get("meta_ads_account"):
+                status["meta_ads_note"] = (
+                    "Connected; pick the ad account in the dashboard (see list_meta_ad_accounts)."
+                    if deployment_mode() == "server"
+                    else "Token works; set meta_ads.ad_account_id (see list_meta_ad_accounts)."
+                )
+        except Exception as e:
+            parsed = _structured_error("health_check", e)
+            status["meta_ads"] = "error"
+            status["meta_ads_error"] = parsed["error"]
+            if "hint" in parsed:
+                status["meta_ads_hint"] = parsed["hint"]
+            if "auth_error" in parsed:
+                status["meta_ads_auth_error"] = parsed["auth_error"]
+    elif "list_meta_ad_accounts" in _offered_tool_names():
+        status["meta_ads"] = "not_configured"
 
     if status["ga4"] == "error" or status["ads"] == "error":
         if status.get("ads_hint"):
@@ -10130,6 +10221,167 @@ def update_linkedin_lead_form(
 
 
 # ---------------------------------------------------------------------------
+# Meta Ads Tools
+# ---------------------------------------------------------------------------
+# Marketing API on the Graph API, read-only. ``ad_account_id`` falls back to
+# meta_ads.ad_account_id.
+
+
+def _meta_ads_set_up(config) -> bool:
+    """Self-hosted: a token was stored, or the config names an account or app."""
+    from adloop.config import _resolve_path
+
+    cfg = config.meta_ads
+    return bool(cfg.app_id or cfg.ad_account_id) or _resolve_path(cfg.token_path).is_file()
+
+
+def _meta_ads_configured() -> bool:
+    """Set up here: hosted, the provider must support Meta and the runtime
+    must offer its tools to this caller; self-hosted, see _meta_ads_set_up."""
+    from adloop.auth import get_credentials_provider
+    from adloop.runtime import deployment_mode
+
+    if deployment_mode() == "server":
+        return hasattr(get_credentials_provider(), "meta_ads_credentials") and (
+            "list_meta_ad_accounts" in _offered_tool_names()
+        )
+    return _meta_ads_set_up(current_config())
+
+
+@_tool(title="List Meta ad accounts", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def list_meta_ad_accounts() -> dict:
+    """List the Meta (Facebook and Instagram) ad accounts the access token reaches.
+
+    Per account: ad_account_id (what the other Meta tools take), name,
+    business, currency, time zone, status with the reason when Meta disabled
+    it, and the account spending limit. Insights flag accounts that cannot
+    deliver.
+    """
+    from adloop.meta_ads.read import list_meta_ad_accounts as _impl
+
+    return _impl(current_config())
+
+
+@_tool(title="Meta campaigns", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_campaigns(ad_account_id: str = "", include_archived: bool = False) -> dict:
+    """List Meta campaigns with objective, status, delivery status, budget, bid strategy, dates and issues.
+
+    budget_level says whether the campaign holds the budget or its ad sets
+    do. Insights flag campaigns with delivery issues, campaigns past their
+    end date and special ad categories.
+
+    Args:
+        ad_account_id: Meta ad account id, with or without act_ (from
+            list_meta_ad_accounts). Empty uses meta_ads.ad_account_id from
+            the config.
+        include_archived: Also list archived campaigns.
+    """
+    from adloop.meta_ads.read import get_meta_campaigns as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, include_archived=include_archived)
+
+
+@_tool(title="Meta ad sets", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_ad_sets(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    include_archived: bool = False,
+    include_targeting: bool = False,
+) -> dict:
+    """List Meta ad sets with optimization goal, conversion event, budget, bid, dates, attribution setting, learning stage and who they target, in words.
+
+    The targeting summary names locations, ages, genders, custom audiences,
+    interests, placements and exclusions. Insights flag delivery issues,
+    ad sets in the learning phase or learning limited, and Advantage+
+    audience, which lets Meta go beyond the chosen audience.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        campaign_id: Limit to one campaign; empty means every campaign.
+        include_archived: Also list archived ad sets.
+        include_targeting: Add each ad set's raw targeting as Meta stores it.
+    """
+    from adloop.meta_ads.read import get_meta_ad_sets as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
+                 include_archived=include_archived, include_targeting=include_targeting)
+
+
+@_tool(title="Meta ads", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_ads(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    ad_set_id: str = "",
+    include_copy: bool = False,
+    include_archived: bool = False,
+) -> dict:
+    """List Meta ads with status, delivery status, review feedback and issues, and their texts and links on request.
+
+    Insights flag rejected ads with the reason, ads with delivery issues and
+    ads still in review.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        campaign_id: Limit to one campaign.
+        ad_set_id: Limit to one ad set (in place of campaign_id).
+        include_copy: Add each ad's primary texts, headlines, descriptions,
+            links, call to action and preview image address.
+        include_archived: Also list archived ads.
+    """
+    from adloop.meta_ads.read import get_meta_ads as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, ad_set_id=ad_set_id,
+                 include_copy=include_copy, include_archived=include_archived)
+
+
+@_tool(title="Meta performance", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def get_meta_performance(
+    ad_account_id: str = "",
+    level: str = "campaign",
+    date_range_start: str = "",
+    date_range_end: str = "",
+    breakdown: str = "",
+    campaign_id: str = "",
+    ad_set_id: str = "",
+    compact: bool = False,
+) -> dict:
+    """Meta Ads results per account, campaign, ad set or ad: spend, impressions, reach, frequency, link clicks, CPM, results and cost per result, purchases, purchase value and ROAS, leads and cost per lead.
+
+    Totals cover the whole window as Meta counts them, with reach of the
+    window rather than a sum. result_type and action_types name the event
+    behind each conversion figure, and attribution_settings the click and
+    view windows it was counted in. Insights flag spend without results, high
+    frequency, ads ranked below average, spend on the Audience Network and
+    mixed attribution settings. The figures cover Meta only and are reported
+    separately from other ad platforms.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        level: account, campaign, ad_set or ad.
+        date_range_start: First day, YYYY-MM-DD, in the account's time zone.
+            Empty means 29 days before date_range_end. Meta keeps 37 months.
+        date_range_end: Last day (inclusive). Empty means yesterday.
+        breakdown: Split each row by date (one row per day), age, gender,
+            age_gender, country, region, placement or device. Empty means one
+            row per entity.
+        campaign_id: Limit campaign, ad_set and ad reports to one campaign.
+        ad_set_id: Limit ad_set and ad reports to one ad set.
+        compact: Return the ten rows with the most spend and the ten
+            spending rows without a result in place of every row.
+    """
+    from adloop.meta_ads.read import get_meta_performance as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, level=level,
+                 date_range_start=date_range_start, date_range_end=date_range_end, breakdown=breakdown,
+                 campaign_id=campaign_id, ad_set_id=ad_set_id, compact=compact)
+
+
+# ---------------------------------------------------------------------------
 # Microsoft Advertising Tools
 # ---------------------------------------------------------------------------
 # Another ad platform (REST API v13). ``ad_account_id`` falls back to
@@ -12612,6 +12864,11 @@ _PLATFORM_SETUP: dict[str, tuple[Callable, str]] = {
         lambda config: bool(config.linkedin_ads.client_id),
         "LinkedIn Ads: add a `linkedin_ads` section with your LinkedIn app's client_id and "
         "client_secret to the config (see config.yaml.example), then run `adloop linkedin-login`.",
+    ),
+    "meta_ads": (
+        _meta_ads_set_up,
+        "Meta Ads: run `adloop meta-login` and paste an access token with the ads_read permission, "
+        "then set meta_ads.ad_account_id in the config (see config.yaml.example).",
     ),
     "microsoft_ads": (
         lambda config: bool(config.microsoft_ads.developer_token or config.microsoft_ads.client_id),

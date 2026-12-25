@@ -124,6 +124,26 @@ class LinkedInAdsConfig:
 
 
 @dataclass
+class MetaAdsConfig:
+    """Meta Ads (Facebook and Instagram, Marketing API), read-only.
+
+    ``adloop meta-login`` takes an access token with the ``ads_read``
+    permission (a system user token from Meta's business settings, or a user
+    token) and stores it at ``token_path``. ``ad_account_id`` is the default
+    ad account. ``app_id`` and ``app_secret`` belong to the Meta app that
+    issued the token; they are optional, sign every request
+    (``appsecret_proof``) and let a user token be exchanged for one of about
+    60 days. ``api_version`` is the Graph API version (``v27.0``).
+    """
+
+    app_id: str = ""
+    app_secret: str = ""
+    ad_account_id: str = ""
+    token_path: str = "~/.adloop/meta_token.json"
+    api_version: str = ""  # empty = the version this AdLoop release was built for
+
+
+@dataclass
 class SafetyConfig:
     max_daily_budget: float = 50.0
     max_bid_increase_pct: int = 100
@@ -164,6 +184,7 @@ class AdLoopConfig:
     reddit: RedditConfig = field(default_factory=RedditConfig)
     microsoft_ads: MicrosoftAdsConfig = field(default_factory=MicrosoftAdsConfig)
     linkedin_ads: LinkedInAdsConfig = field(default_factory=LinkedInAdsConfig)
+    meta_ads: MetaAdsConfig = field(default_factory=MetaAdsConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     views: ViewsConfig = field(default_factory=ViewsConfig)
     # Absolute path the config was resolved from (even if it did not exist
@@ -338,6 +359,7 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
     reddit_raw = _section(raw, "reddit")
     microsoft_raw = _section(raw, "microsoft_ads")
     linkedin_raw = _section(raw, "linkedin_ads")
+    meta_raw = _section(raw, "meta_ads")
     safety_raw = _section(raw, "safety")
 
     return AdLoopConfig(
@@ -395,6 +417,14 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
             token_path=_text(linkedin_raw, "token_path", "~/.adloop/linkedin_token.json"),
             redirect_port=_port(linkedin_raw, "redirect_port", 8765),
             api_version=_text(linkedin_raw, "api_version"),
+        ),
+        meta_ads=MetaAdsConfig(
+            app_id=_text(meta_raw, "app_id"),
+            app_secret=_text(meta_raw, "app_secret"),
+            # Meta writes the id as act_123 in its API and as 123 in Ads Manager.
+            ad_account_id=_text(meta_raw, "ad_account_id").removeprefix("act_"),
+            token_path=_text(meta_raw, "token_path", "~/.adloop/meta_token.json"),
+            api_version=_text(meta_raw, "api_version"),
         ),
         safety=SafetyConfig(
             max_daily_budget=_number(safety_raw, "max_daily_budget", 50.0),

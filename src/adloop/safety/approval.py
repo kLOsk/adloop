@@ -485,6 +485,7 @@ _PLATFORM_LABELS = {
     "ga4": "Google Analytics",
     "microsoft": "Microsoft Advertising",
     "linkedin": "LinkedIn Ads",
+    "meta": "Meta Ads",
     "chatgpt": "ChatGPT Ads",
 }
 _OPERATION_PREFIX = re.compile(r"^(?:%s)_" % "|".join(p for p in _PLATFORM_LABELS if p != "google"))

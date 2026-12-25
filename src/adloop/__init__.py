@@ -41,6 +41,7 @@ def main() -> None:
                              (--user <email> preselects the account; --device-code
                              for the code-on-another-device flow).
       adloop linkedin-login  Sign in to LinkedIn Ads in the browser.
+      adloop meta-login      Store a Meta Ads access token (hidden prompt).
       adloop --version, -V   Print version and exit.
     """
     args = sys.argv[1:]
@@ -103,6 +104,21 @@ def main() -> None:
             print("\n\n  Cancelled.\n")
             sys.exit(130)
         print(f"\n  Signed in. Token saved to {path}. Restart the MCP server to use it.\n")
+        return
+
+    if args and args[0] == "meta-login":
+        from adloop.config import load_config
+        from adloop.meta_ads.auth import MetaAdsAuthError, token_login
+
+        try:
+            path = token_login(load_config())
+        except (MetaAdsAuthError, ValueError) as exc:
+            print(f"\n  {exc}\n")
+            sys.exit(1)
+        except (KeyboardInterrupt, EOFError):
+            print("\n\n  Cancelled.\n")
+            sys.exit(130)
+        print(f"\n  Token saved to {path}.\n")
         return
 
     # Process-global side effects (signal handlers, heartbeat thread, and

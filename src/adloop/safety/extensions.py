@@ -73,4 +73,4 @@ def family_for(operation: str) -> PlanFamily | None:
     return None
 
 
-_BUILT_IN_PREFIXES = frozenset({"reddit_", "microsoft_", "linkedin_", "gtm_", "gsc_", "upload_"})
+_BUILT_IN_PREFIXES = frozenset({"reddit_", "microsoft_", "linkedin_", "meta_", "gtm_", "gsc_", "upload_"})

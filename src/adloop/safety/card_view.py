@@ -111,7 +111,7 @@ _ENTITY_NAMES = {
 }
 # Microsoft's previews write a pin into the headline: "Acme [pinned Headline1]".
 _PINNED_SUFFIX = re.compile(r"\s*\[pinned ([A-Za-z]+?)(\d)\]$")
-_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|linkedin|chatgpt|gtm|gsc|ga4)_")
+_PLATFORM_PREFIX = re.compile(r"^(?:reddit|microsoft|linkedin|meta|chatgpt|gtm|gsc|ga4)_")
 _TRAILING_NUMBER = re.compile(r"^([a-z]+)(\d+)$")
 
 # What happens when the change is applied, in the card's two languages.

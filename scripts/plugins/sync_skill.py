@@ -117,6 +117,8 @@ CLOUD_DROPPED_SECTIONS = [
     # accounts it lists; Cloud offers LinkedIn changes once the Standard
     # tier is granted.
     "### LinkedIn Ads Write Tools",
+    # Meta Ads is self-hosted only for now.
+    "### Meta Ads Tools",
 ]
 
 # Anything matching these after the drop names a tool Cloud doesn't offer.
@@ -130,10 +132,23 @@ CLOUD_UNAVAILABLE_MARKERS = [
     r"\bdraft_linkedin_\w+",
     r"\bupdate_linkedin_lead_form",
     r"LINKEDIN_ADS_ACCOUNT_NOT_MAPPED",
+    r"\bMeta Ads\b",
+    r"\bmeta_ads\b",
+    r"\b(?:get|list)_meta_\w+",
+    r"META_ADS_",
 ]
 
 # (old, new) pairs. Every ``old`` must occur in the source at least once.
 CLOUD_REPLACEMENTS: list[tuple[str, str]] = [
+    # Meta Ads is self-hosted only for now (see CLOUD_DROPPED_SECTIONS).
+    (
+        "Reddit Ads, LinkedIn Ads, Meta Ads and Google Analytics (GA4) data",
+        "Reddit Ads, LinkedIn Ads and Google Analytics (GA4) data",
+    ),
+    (
+        "Reddit Ads, Microsoft Advertising, LinkedIn Ads and Meta Ads connectivity",
+        "Reddit Ads, Microsoft Advertising and LinkedIn Ads connectivity",
+    ),
     # LinkedIn changes are self-hosted only for now (see CLOUD_DROPPED_SECTIONS).
     (
         "New campaign groups, campaigns, ads and lead forms, and changes to status, budgets, bids "

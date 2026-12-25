@@ -142,6 +142,23 @@ linkedin_ads:
   redirect_port: 8765
   token_path: "~/.adloop/linkedin_token.json"
 
+meta_ads:
+  # Meta Ads: Facebook and Instagram (optional, read-only, Marketing API).
+  # Run `adloop meta-login` once and paste an access token with the ads_read
+  # permission into the hidden prompt:
+  # - a system user token (recommended, does not expire): Meta business
+  #   settings -> Users -> System users, assign the ad accounts to the system
+  #   user, then Generate token;
+  # - or a user token from the Graph API Explorer, which lasts an hour or two.
+  # Never put the token into this file; it is stored at token_path.
+  # Default ad account (list_meta_ad_accounts shows them).
+  ad_account_id: ""
+  # Optional: the Meta app the token was created with. Signs every request and
+  # turns a user token into one of about 60 days.
+  app_id: ""
+  app_secret: ""
+  token_path: "~/.adloop/meta_token.json"
+
 safety:
   # Maximum daily budget allowed per campaign (in your account's currency).
   # AdLoop will reject any campaign creation or budget change above this.

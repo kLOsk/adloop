@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import textwrap
@@ -162,7 +163,9 @@ def _generate_config_yaml(
     reddit_client_secret: str = "",
     reddit_ad_account_id: str = "",
     reddit_username: str = "",
+    kept_sections: dict[str, dict[str, str]] | None = None,
 ) -> str:
+    """The config file. ``kept_sections``: platforms the wizard doesn't ask about."""
     dry_run_str = "true" if require_dry_run else "false"
 
     lines = [
@@ -227,6 +230,11 @@ def _generate_config_yaml(
         f'  username: "{reddit_username}"',
         '  token_path: "~/.adloop/reddit_token.json"',
         "",
+    ]
+    for section, values in (kept_sections or {}).items():
+        # A JSON string is a YAML double-quoted one, escapes included.
+        lines += [f"{section}:", *(f"  {key}: {json.dumps(value)}" for key, value in values.items()), ""]
+    lines += [
         "safety:",
         "  # Maximum daily budget AdLoop can set (safety cap)",
         f"  max_daily_budget: {max_daily_budget}",
@@ -238,6 +246,27 @@ def _generate_config_yaml(
         "",
     ]
     return "\n".join(lines)
+
+
+def _kept_sections(_existing) -> dict[str, dict[str, str]]:
+    """The settings of platforms set up by hand, for a second wizard run.
+
+    Microsoft, LinkedIn and Meta have a sign-in command but no wizard step,
+    so without this a new run would drop their app ids and secrets.
+    """
+    from dataclasses import fields
+
+    from adloop.config import LinkedInAdsConfig, MetaAdsConfig, MicrosoftAdsConfig
+
+    kept: dict[str, dict[str, str]] = {}
+    for section, config_type in (
+        ("microsoft_ads", MicrosoftAdsConfig), ("linkedin_ads", LinkedInAdsConfig), ("meta_ads", MetaAdsConfig),
+    ):
+        values = {f.name: _existing(section, f.name) for f in fields(config_type)}
+        values = {key: value for key, value in values.items() if value not in ("", "None")}
+        if values:
+            kept[section] = values
+    return kept
 
 
 def _mcp_json_snippet(toolsets: str = "") -> str:
@@ -939,6 +968,7 @@ def _wizard_finish(
         reddit_client_secret=reddit_values["client_secret"],
         reddit_ad_account_id=reddit_values["ad_account_id"],
         reddit_username=reddit_values["username"],
+        kept_sections=_kept_sections(_existing),
     )
     _CONFIG_PATH.write_text(config_yaml)
     _print(f"  ✓ Config written to {_CONFIG_PATH}")
