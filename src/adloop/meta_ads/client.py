@@ -22,6 +22,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -185,6 +186,11 @@ def _raise(config: AdLoopConfig, path: str, status: int, payload: Any, headers: 
     )
 
 
+# The user has to sign in again. A refused app secret is not among them: the
+# token may be fine.
+_TOKEN_ENDED = {"expired", "invalid_token"}
+
+
 def _request(
     config: AdLoopConfig,
     method: str,
@@ -192,9 +198,26 @@ def _request(
     params: dict[str, Any] | None,
     credentials: MetaCredentials | None,
 ) -> dict:
+    creds = credentials or _credentials(config)
+    try:
+        return _send(config, method, path, params, creds)
+    except MetaAdsAuthError as exc:
+        if exc.error_code in _TOKEN_ENDED:
+            # Whatever goes wrong in the hook, the caller gets Meta's error.
+            with suppress(Exception):
+                creds.rejected(exc)
+        raise
+
+
+def _send(
+    config: AdLoopConfig,
+    method: str,
+    path: str,
+    params: dict[str, Any] | None,
+    creds: MetaCredentials,
+) -> dict:
     import requests
 
-    creds = credentials or _credentials(config)
     token = creds.token()
     path = path.strip("/")
     query = _encode(params)

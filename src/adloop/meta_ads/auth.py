@@ -143,6 +143,14 @@ class MetaCredentials:
         """What must never appear in an error or a log."""
         return [self.access_token, self.app_secret, self.proof()]
 
+    def rejected(self, error: MetaAdsAuthError) -> None:
+        """Called when the token has expired or Meta refused it.
+
+        Does nothing here. A credentials provider that stores tokens can
+        override it to note that the user has to sign in again. The caller
+        still gets ``error``, whatever happens in here.
+        """
+
     def expiry_note(self) -> str | None:
         """A warning in the last days of a token that ends."""
         if not self.expires_at:

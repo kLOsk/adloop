@@ -395,6 +395,63 @@ def test_token_errors(graph, config, response, code):
     assert err.value.error_code == code
 
 
+class NotedCredentials(MetaCredentials):
+    """What a credentials provider does with a token that no longer works."""
+
+    def __init__(self, **kwargs):
+        super().__init__(access_token=TOKEN, app_secret=APP_SECRET, **kwargs)
+        self.noted: list[MetaAdsAuthError] = []
+
+    def rejected(self, error):
+        self.noted.append(error)
+
+
+@pytest.mark.parametrize("response", [
+    graph_error(190, "Error validating access token: Session has expired", subcode=463),
+    graph_error(190, "The user has not authorized application 1", status=401),
+    graph_error(102, "Session key invalid"),
+])
+def test_a_refused_token_is_reported_once_and_still_raised(graph, config, response):
+    graph.on("x", response)
+    creds = NotedCredentials()
+    with pytest.raises(MetaAdsAuthError) as err:
+        meta_client.meta_get(config, "x", credentials=creds)
+    assert creds.noted == [err.value] and TOKEN not in str(err.value)
+
+
+def test_a_token_past_its_end_is_reported_without_a_request(graph, config):
+    creds = NotedCredentials(expires_at=time.time() - 1)
+    with pytest.raises(MetaAdsAuthError):
+        meta_client.meta_get(config, "x", credentials=creds)
+    assert [e.error_code for e in creds.noted] == ["expired"] and not graph.calls
+
+
+@pytest.mark.parametrize("response", [
+    graph_error(100, "Invalid appsecret_proof provided in the API argument"),
+    graph_error(200, "Permission denied", status=403), graph_error(17, "Rate limit"),
+    graph_error(2, "Service temporarily unavailable", status=500), requests.ConnectionError("down"),
+    requests.Timeout("slow"),
+])
+def test_other_errors_say_nothing_about_the_token(graph, config, response):
+    graph.on("x", response)
+    creds = NotedCredentials()
+    with pytest.raises((MetaAdsAuthError, MetaAdsApiError)):
+        meta_client.meta_get(config, "x", credentials=creds)
+    assert not creds.noted
+
+
+def test_a_failure_while_reporting_never_replaces_metas_error(graph, config):
+    class Broken(NotedCredentials):
+        def rejected(self, error):
+            raise RuntimeError("the database is down")
+
+    graph.on("x", graph_error(190, "Malformed access token"))
+    with pytest.raises(MetaAdsAuthError) as err:
+        meta_client.meta_get(config, "x", credentials=Broken())
+    assert err.value.error_code == "invalid_token" and "Malformed" in str(err.value)
+    assert "database" not in f"{err.value}{err.value.__cause__}{err.value.__context__}"
+
+
 def test_errors_never_show_a_secret(graph, config):
     proof = meta_auth.appsecret_proof(TOKEN, APP_SECRET)
     graph.on("x", graph_error(100, f"token {TOKEN} proof {proof} secret {APP_SECRET} other EAAsomebodyelses1234567890"))
@@ -1011,7 +1068,12 @@ class TestHosted:
 
     def test_hints_name_the_dashboard(self, hosted, monkeypatch):
         error = server._structured_error("x", MetaAdsAuthError("gone", error_code="expired"))
-        assert "dashboard" in error["hint"] and "meta-login" not in error["hint"]
+        assert "Settings → Meta Ads" in error["hint"] and "meta-login" not in error["hint"]
+
+    @pytest.mark.parametrize("code", ["missing_client", "wrong_app_secret"])
+    def test_a_deployment_without_a_working_app_asks_nobody_to_reconnect(self, hosted, code):
+        error = server._structured_error("x", MetaAdsAuthError("no app", error_code=code))
+        assert "not enabled" in error["hint"] and "Reconnect" not in error["hint"]
 
 
 # ---------------------------------------------------------------------------

@@ -812,9 +812,9 @@ def _meta_ads_structured_error(exc: Exception) -> dict | None:
         elif hosted:
             hint = (
                 "Meta Ads is not enabled on this deployment yet."
-                if exc.error_code == "wrong_app_secret"
-                else "Reconnect Meta Ads in the dashboard with the Meta user who has access to the ad accounts, "
-                "then retry."
+                if exc.error_code in ("missing_client", "wrong_app_secret")
+                else "Reconnect Meta Ads in the dashboard (Settings → Meta Ads) with the Meta user who has access "
+                "to the ad accounts, then retry."
             )
         elif exc.error_code == "wrong_app_secret":
             hint = (
