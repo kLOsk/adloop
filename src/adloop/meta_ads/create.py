@@ -229,12 +229,14 @@ def _page(config: AdLoopConfig, account: str, page_id: str) -> tuple[dict | None
     from adloop.meta_ads.pages import account_pages
 
     try:
-        pages = account_pages(config, account)
+        pages, own = account_pages(config, account)
     except MetaAdsApiError as exc:
         if exc.kind != "permission":
             raise
         return None, None
     page = next((p for p in pages if p["page_id"] == page_id), None)
+    if page is None and not own:
+        return None, None
     if page is None:
         known = ", ".join(f"{p['name']} ({p['page_id']})" for p in pages[:5])
         return None, (f"Ad account {account} may not advertise with page {page_id}. "
@@ -621,6 +623,9 @@ def draft_meta_ad_set(
     # Who benefits and who pays: required for the EU, harmless elsewhere.
     beneficiary, payer = (beneficiary or facts["beneficiary"]).strip(), (payer or facts["payer"]).strip()
     in_eu = bool(_DSA_COUNTRIES & set(_dict(spec.get("geo_locations")).get("countries") or []))
+    elsewhere = not in_eu and (choices.get("locations") or not choices.get("countries"))
+    if elsewhere and not (beneficiary and payer):
+        warnings.append("If the audience includes people in the EU, Meta also needs beneficiary and payer.")
     if in_eu and not (beneficiary and payer):
         return W._validation_error([
             "Ads that reach people in the EU have to name who benefits from them (beneficiary) and who pays (payer), "
@@ -675,7 +680,7 @@ def draft_meta_ad_set(
 # ---------------------------------------------------------------------------
 
 _AD_SET_FIELDS = (
-    "id,account_id,name,status,effective_status,billing_event,optimization_goal,promoted_object,"
+    "id,account_id,name,status,effective_status,billing_event,optimization_goal,promoted_object,targeting,"
     "campaign{id,name,status,objective}"
 )
 
@@ -687,6 +692,29 @@ def _parent_ad_set(config: AdLoopConfig, account: str, ad_set_id: str) -> tuple[
     if refusal := W._open_for_changes(ad_set, "ad_set"):
         return None, refusal
     return ad_set, None
+
+
+def _instagram(ad_set: dict, page: dict | None, chosen: str) -> tuple[str, str, str | None, str | None]:
+    """(account id, how the preview names it, warning, refusal).
+
+    Meta wants an Instagram account named for every ad that can appear there,
+    so the one linked to the page is used unless another one is chosen.
+    """
+    platforms = _dict(ad_set.get("targeting")).get("publisher_platforms") or []
+    if chosen:
+        known = page and page["instagram_account_id"] == chosen and page["instagram_name"]
+        return chosen, f"{known} ({chosen})" if known else chosen, None, None
+    if platforms and "instagram" not in platforms:
+        return "", "", None, None
+    if page and page["instagram_account_id"]:
+        linked = page["instagram_account_id"]
+        return linked, f"{page['instagram_name'] or 'Linked to the page'} ({linked})", None, None
+    missing = "AdLoop found no Instagram account linked to the page"
+    if set(platforms) <= {"instagram", "threads"} and platforms:
+        return "", "", None, (f"The ad set shows its ads on Instagram only, and {missing}. Give instagram_account_id "
+                              "(list_meta_pages shows the ones the ad account may use), or link one to the page in Meta's "
+                              "business settings.")
+    return "", "", f"{missing}, so the ad may not run on Instagram. Give instagram_account_id to include it.", None
 
 
 def _conversion_domain(link: str) -> str:
@@ -810,6 +838,8 @@ def creative_body(parts: dict, *, hashes: list[str] | None = None, video_id: str
     """The creative as Meta takes it. Without ``hashes`` the images are left out."""
     if parts.get("existing_post"):
         creative: dict[str, Any] = {"object_story_id": parts["existing_post"]}
+        if parts.get("instagram_user_id"):
+            creative["instagram_user_id"] = parts["instagram_user_id"]
     else:
         def button(kind: str, link: str) -> dict:
             return {"type": kind, "value": {"link": link}}
@@ -881,6 +911,8 @@ def draft_meta_ad(
     meta_enhancements: bool = False,
 ) -> dict:
     """Draft a new ad (image, video, carousel or an existing page post), created paused."""
+    from adloop.meta_ads.pages import PAGE_SCOPES
+
     operation = "meta_create_ad"
     if blocked := W._blocked(operation, config):
         return blocked
@@ -908,7 +940,7 @@ def draft_meta_ad(
             errors.append("existing_post must be the page's id and the post's id, as 1234567890_9876543210.")
         given = [k for k, v in {"message": message, "headline": headline, "description": description, "link": link,
                                 "image": image, "video": video, "video_id": video_id, "carousel_cards": carousel_cards,
-                                "call_to_action": call_to_action, "instagram_account_id": instagram_account_id}.items() if v]
+                                "call_to_action": call_to_action}.items() if v]
         if given:
             errors.append(f"An existing post brings its own content: leave {', '.join(given)} out.")
         page_id = page_id or existing_post.split("_")[0]
@@ -939,7 +971,7 @@ def draft_meta_ad(
                       warnings)
     if errors:
         return W._validation_error(errors)
-    if refusal := W.may_not_change(config, also=("pages_show_list", "pages_read_engagement")):
+    if refusal := W.may_not_change(config, also=PAGE_SCOPES):
         return refusal
 
     meta = account_meta(config, ad_account_id)
@@ -962,9 +994,14 @@ def draft_meta_ad(
         return {"error": refusal}
     if page is None:
         warnings.append(_UNKNOWN_PAGE)
+    instagram_id, instagram_text, note, refusal = _instagram(ad_set, page, instagram_account_id)
+    if refusal:
+        return {"error": refusal}
+    if note:
+        warnings.append(note)
 
     parts = {
-        "format": kind, "page_id": page_id, "instagram_user_id": instagram_account_id, "message": message,
+        "format": kind, "page_id": page_id, "instagram_user_id": instagram_id, "message": message,
         "headline": headline, "description": description, "link": link, "call_to_action": button, "images": images,
         "cards": [{k: v for k, v in c.items() if k != "image"} for c in cards], "video_url": video,
         "video_id": video_id, "existing_post": existing_post, "url_tags": url_tags, "enhancements": bool(meta_enhancements),
@@ -998,7 +1035,7 @@ def draft_meta_ad(
         "ad_format": {"image": "Single image", "video": "Video", "carousel": "Carousel",
                       "existing_post": "Existing page post"}[kind],
         "page": _page_text(page, page_id),
-        "instagram_account_id": instagram_account_id or None,
+        "instagram_account": instagram_text or None,
         "post": existing_post or None,
         "message": message or None,
         "headline": headline or None,

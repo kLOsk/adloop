@@ -23,7 +23,7 @@ from adloop.safety.preview import get_plan
 from tests.test_meta_ads import account, config, graph, graph_error  # noqa: F401 - fixtures
 from tests.test_meta_write import NOW, _apply, meta  # noqa: F401 - fixtures
 
-SCOPES = ("ads_read", "ads_management", "pages_show_list", "pages_read_engagement", "pages_manage_ads")
+SCOPES = ("ads_read", "ads_management", "pages_show_list", "pages_read_engagement")
 LINK = "https://www.example.com/shop"
 
 
@@ -170,6 +170,8 @@ def test_the_eu_needs_a_beneficiary_and_a_payer(ads, config):  # noqa: F811
     refused = ad_set(config, countries=["DE", "US"])
     assert "who benefits" in refused["details"][0]
     assert "together" in ad_set(config, beneficiary="Shop GmbH")["details"][0]
+    city = ad_set(config, countries=[], locations=[{"type": "city", "key": "576134"}])
+    assert any("people in the EU" in w for w in city["warnings"])
     draft = ad_set(config, countries=["DE"], beneficiary="Shop GmbH", payer="Agency")
     body = get_plan(draft["plan_id"]).apply_payload()["body"]
     assert (body["dsa_beneficiary"], body["dsa_payor"]) == ("Shop GmbH", "Agency")
@@ -299,6 +301,26 @@ def test_an_image_ad_runs_as_previewed(ads, config):  # noqa: F811
     assert draft["changes"]["page"] == "Shop (700)" and draft["changes"]["automatic_changes_by_meta"] is False
 
 
+def test_instagram_ads_run_under_the_account_linked_to_the_page(ads, config):  # noqa: F811
+    def spec(draft):
+        return C.creative_body(get_plan(draft["plan_id"]).apply_payload()["creative"])
+
+    linked = ad(config)
+    assert linked["changes"]["instagram_account"] == "shop (900)"
+    assert spec(linked)["object_story_spec"]["instagram_user_id"] == "900"
+    post = C.draft_meta_ad(config, name="Post", ad_set_id="20", existing_post="700_55")
+    assert spec(post)["instagram_user_id"] == "900"
+    ads.ad_set["targeting"] = {"publisher_platforms": ["facebook"]}
+    assert "instagram_user_id" not in spec(ad(config))["object_story_spec"]
+    # A page without an Instagram account.
+    ads.on("act_100/promote_pages", {"data": [{"id": "700", "name": "Shop"}]})
+    ads.ad_set["targeting"] = {}
+    assert any("may not run on Instagram" in w for w in ad(config)["warnings"])
+    ads.ad_set["targeting"] = {"publisher_platforms": ["instagram"]}
+    assert "on Instagram only" in ad(config)["error"]
+    assert ad(config, instagram_account_id="901")["changes"]["instagram_account"] == "901"
+
+
 def test_a_carousel_keeps_its_order(ads, config):  # noqa: F811
     cards = [{"image": f"https://example.com/{i}.png", "headline": f"Card {i}"} for i in (1, 2)]
     cards[1]["link"] = "https://example.com/two"
@@ -387,7 +409,21 @@ def test_the_ad_set_decides_which_ads_fit(ads, config):  # noqa: F811
 
 
 def test_a_token_without_pages_is_told_and_an_unreadable_page_list_is_left_to_meta(ads, config):  # noqa: F811
-    ads.on("act_100/promote_pages", graph_error(200, "Permissions error", status=403))
+    refused = graph_error(200, "Permissions error", status=403)
+    ads.on("act_100/promote_pages", refused)
+    # Without pages_manage_ads the sign-in's own pages are listed instead.
+    ads.on("me/accounts", {"data": [{"id": "700", "name": "Shop"}]})
+    assert ad(config, instagram_account_id="900")["changes"]["page"] == "Shop (700)"
+    ads.on("act_100/connected_instagram_accounts", {"data": []})
+    assert "Meta checks" in list_meta_pages(config)["insights"][0]
+    other = ad(config, page_id="705", instagram_account_id="900")
+    assert other["changes"]["page"] == "705" and any("couldn't look up the page" in w for w in other["warnings"])
+    # Meta also answers with an empty list instead of an error.
+    ads.on("act_100/promote_pages", {"data": []})
+    assert ad(config, instagram_account_id="900")["changes"]["page"] == "Shop (700)"
+    ads.on("me/accounts", {"data": []})
+    assert "reaches no Facebook page" in list_meta_pages(config)["insights"][0]
+    ads.on("me/accounts", refused)
     draft = ad(config)
     assert draft["changes"]["page"] == "700" and any("couldn't look up the page" in w for w in draft["warnings"])
     ads.on("me/permissions", {"data": [{"permission": "ads_management", "status": "granted"}]})

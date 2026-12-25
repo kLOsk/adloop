@@ -10709,7 +10709,7 @@ def list_meta_pages(ad_account_id: str = "") -> dict:
     """Facebook pages and Instagram accounts a Meta ad account may advertise with.
 
     Every ad names a page, so take its id from here before drafting one.
-    Needs a token with the pages_show_list and pages_manage_ads permissions.
+    Needs a token with the pages_show_list permission.
 
     Args:
         ad_account_id: Meta ad account id. Empty uses the config default.
@@ -10898,8 +10898,8 @@ def draft_meta_ad(
         ad_set_id: The ad set (get_meta_ad_sets or draft_meta_ad_set).
         name: Ad name, shown in Ads Manager only.
         page_id: The Facebook page the ad speaks for (list_meta_pages).
-        instagram_account_id: The Instagram account shown there. Empty shows
-            the page.
+        instagram_account_id: The Instagram account the ad runs under there.
+            Empty uses the one linked to the page; the preview names it.
         message: Primary text, about 125 characters before Meta cuts it off.
         headline: About 40 characters.
         description: About 30 characters; not shown everywhere.

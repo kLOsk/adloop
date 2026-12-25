@@ -146,8 +146,8 @@ meta_ads:
   # Meta Ads: Facebook and Instagram (optional, Marketing API).
   # Run `adloop meta-login` once and paste an access token with the ads_read
   # permission (and ads_management, if AdLoop may change campaigns; new ads
-  # also need pages_show_list, pages_read_engagement and pages_manage_ads)
-  # into the hidden prompt:
+  # also need pages_show_list and pages_read_engagement) into the hidden
+  # prompt:
   # - a system user token (recommended, does not expire): Meta business
   #   settings -> Users -> System users, assign the ad accounts to the system
   #   user, then Generate token;

@@ -2,8 +2,11 @@
 
 Every Meta ad speaks for a page, so drafting one starts here.
 
-- ``act_{id}/promote_pages``: pages the ad account may promote. Meta asks for
-  the ``pages_show_list`` and ``pages_manage_ads`` permissions.
+- ``act_{id}/promote_pages``: pages the ad account may promote. Meta wants the
+  ``pages_manage_ads`` permission for it, which AdLoop doesn't ask for.
+- ``me/accounts``: the pages the sign-in reaches, with ``pages_show_list``
+  only. Used when the first one is refused or empty; whether the ad account may use
+  such a page is then for Meta to say.
 - ``act_{id}/connected_instagram_accounts``: Instagram accounts it may use.
 
 Nothing is posted or changed.
@@ -21,24 +24,36 @@ if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
 # What an ad that names a page needs besides ads_management.
-PAGE_SCOPES = ("pages_show_list", "pages_read_engagement", "pages_manage_ads")
+PAGE_SCOPES = ("pages_show_list", "pages_read_engagement")
 _BASICS = ("id", "name")
 _MORE = ("link", "is_published")
 _INSTAGRAM = ("connected_instagram_account{id,username}", "instagram_business_account{id,username}")
 
 
-def account_pages(config: AdLoopConfig, account: str) -> list[dict]:
-    """Pages the ad account may promote, with the Instagram account linked to each."""
-    path = f"act_{account}/promote_pages"
+def _read_pages(config: AdLoopConfig, path: str) -> list[dict]:
     try:
-        found = read_rows(config, path, {}, fields=_BASICS, optional=_MORE + _INSTAGRAM, limit=100)
+        return read_rows(config, path, {}, fields=_BASICS, optional=_MORE + _INSTAGRAM, limit=100).rows
     except MetaAdsApiError as exc:
         # The linked Instagram account takes more access to the page than its name.
         if exc.kind != "permission":
             raise
-        found = read_rows(config, path, {}, fields=_BASICS, limit=100)
+        return read_rows(config, path, {}, fields=_BASICS, limit=100).rows
+
+
+def account_pages(config: AdLoopConfig, account: str) -> tuple[list[dict], bool]:
+    """(pages with the Instagram account linked to each, whether the list is the ad account's own)."""
+    try:
+        found = _read_pages(config, f"act_{account}/promote_pages")
+    except MetaAdsApiError as exc:
+        if exc.kind != "permission":
+            raise
+        found = []
+    # Without the permission Meta answers with an empty list as often as with an error.
+    own = bool(found)
+    if not own:
+        found = _read_pages(config, "me/accounts")
     rows = []
-    for p in found.rows:
+    for p in found:
         linked = _dict(p.get("connected_instagram_account")) or _dict(p.get("instagram_business_account"))
         rows.append({
             "page_id": str(p.get("id") or ""),
@@ -48,7 +63,7 @@ def account_pages(config: AdLoopConfig, account: str) -> list[dict]:
             "instagram_account_id": str(linked.get("id") or "") or None,
             "instagram_name": linked.get("username"),
         })
-    return rows
+    return rows, own
 
 
 def instagram_accounts(config: AdLoopConfig, account: str) -> list[dict] | None:
@@ -66,12 +81,15 @@ def instagram_accounts(config: AdLoopConfig, account: str) -> list[dict] | None:
 def list_meta_pages(config: AdLoopConfig, *, ad_account_id: str = "") -> dict:
     """Pages and Instagram accounts an ad account may advertise with."""
     account = resolve_account(config, ad_account_id)
-    pages = account_pages(config, account)
+    pages, own = account_pages(config, account)
     instagram = instagram_accounts(config, account)
     insights = []
     if not pages:
-        insights.append("The ad account may not advertise with any page this sign-in reaches. Connect the page to the "
-                        "business and give the sign-in access to it in Meta's business settings.")
+        insights.append("This sign-in reaches no Facebook page. Its token needs the pages_show_list permission, and "
+                        "the page has to be shared with it in Meta's business settings.")
+    elif not own:
+        insights.append("These are the pages this sign-in reaches. Meta checks whether the ad account may use one when "
+                        "an ad is drafted and test run.")
     hidden = [str(p["name"]) for p in pages if p["published"] is False]
     if hidden:
         insights.append(f"Not published, so ads for them won't run: {', '.join(hidden[:5])}.")
