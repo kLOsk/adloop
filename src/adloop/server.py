@@ -50,7 +50,7 @@ TOOLSETS: dict[str, str] = {
     "reddit": "Reddit Ads reads, writes, and planning",
     "microsoft_ads": "Microsoft Advertising (Bing) reads and campaign management",
     "linkedin_ads": "LinkedIn Ads reads and analytics",
-    "meta_ads": "Meta Ads (Facebook and Instagram) reads and insights",
+    "meta_ads": "Meta Ads (Facebook and Instagram) reads, insights and campaign changes",
 }
 
 # Finer selections inside "ads" (issue #56): every ads tool also carries
@@ -10580,6 +10580,124 @@ def get_meta_recommendations(ad_account_id: str = "") -> dict:
     from adloop.meta_ads.recommendations import get_meta_recommendations as _impl
 
     return _impl(current_config(), ad_account_id=ad_account_id)
+
+
+@_tool(title="Draft pausing a Meta Ads entity", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def pause_meta_entity(ad_account_id: str = "", entity_type: str = "", entity_id: str = "") -> dict:
+    """Draft pausing a Meta campaign, ad set or ad (preview only).
+
+    Pausing a campaign or ad set stops every ad in it. The returned plan_id
+    is applied with confirm_and_apply, which refuses if the status changed
+    since the preview. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        entity_type: "campaign", "ad_set" or "ad".
+        entity_id: The numeric id from the read tools.
+    """
+    from adloop.meta_ads.write import draft_meta_status as _impl
+
+    return _impl(current_config(), action="pause", ad_account_id=ad_account_id,
+                 entity_type=entity_type, entity_id=entity_id)
+
+
+@_tool(title="Draft enabling a Meta Ads entity", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def enable_meta_entity(ad_account_id: str = "", entity_type: str = "", entity_id: str = "") -> dict:
+    """Draft enabling a paused Meta campaign, ad set or ad (preview only).
+
+    The preview names the budget that starts to spend. Warnings name a
+    paused parent, a passed end date, a rejected ad or a billing problem
+    that would still keep it from delivering. The returned plan_id is
+    applied with confirm_and_apply, which refuses if the status changed
+    since the preview. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        entity_type: "campaign", "ad_set" or "ad".
+        entity_id: The numeric id from the read tools.
+    """
+    from adloop.meta_ads.write import draft_meta_status as _impl
+
+    return _impl(current_config(), action="enable", ad_account_id=ad_account_id,
+                 entity_type=entity_type, entity_id=entity_id)
+
+
+@_tool(title="Draft Meta campaign changes", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def update_meta_campaign(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    daily_budget: float | None = None,
+    lifetime_budget: float | None = None,
+    spending_limit: float | None = None,
+    remove_spending_limit: bool = False,
+) -> dict:
+    """Draft a new budget or spending limit for a Meta campaign (preview only).
+
+    Only for a campaign that holds its own budget (budget_level "campaign"
+    in get_meta_campaigns); otherwise use update_meta_ad_set. Daily stays
+    daily and lifetime stays lifetime. The daily budget is capped by
+    max_daily_budget, and so is what is left of a lifetime budget per day
+    until the end. confirm_and_apply refuses if these fields changed at Meta
+    since the preview. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        campaign_id: The campaign's id (get_meta_campaigns).
+        daily_budget: New daily budget in the account currency.
+        lifetime_budget: New lifetime budget in the account currency, at
+            least 10 % above what is spent already.
+        spending_limit: Most the campaign may spend in all, in the account
+            currency. Works with any budget.
+        remove_spending_limit: Remove that limit (double confirmation).
+    """
+    from adloop.meta_ads.write import draft_meta_campaign_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id,
+                 daily_budget=daily_budget, lifetime_budget=lifetime_budget, spending_limit=spending_limit,
+                 remove_spending_limit=remove_spending_limit)
+
+
+@_tool(title="Draft Meta ad set changes", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def update_meta_ad_set(
+    ad_account_id: str = "",
+    ad_set_id: str = "",
+    daily_budget: float | None = None,
+    lifetime_budget: float | None = None,
+    bid: float | None = None,
+    end_date: str = "",
+    remove_end_date: bool = False,
+) -> dict:
+    """Draft a new budget, bid or end date for a Meta ad set (preview only).
+
+    Only the fields given change. A budget only for an ad set that holds its
+    own (budget_level "ad_set" in get_meta_ad_sets); otherwise use
+    update_meta_campaign. A bid only where the bid strategy takes one (cost
+    cap or bid cap), raised by at most max_bid_increase_pct. Larger changes
+    can put the ad set back into the learning phase. confirm_and_apply
+    refuses if these fields changed at Meta since the preview. Needs a token
+    with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ad_set_id: The ad set's id (get_meta_ad_sets).
+        daily_budget: New daily budget in the account currency, capped by
+            max_daily_budget.
+        lifetime_budget: New lifetime budget in the account currency, at
+            least 10 % above what is spent already; what is left per day
+            until the end counts against the same cap.
+        bid: New cost cap or bid cap in the account currency.
+        end_date: New last day, YYYY-MM-DD, in the account's time zone.
+        remove_end_date: Run until paused (double confirmation; not with a
+            lifetime budget).
+    """
+    from adloop.meta_ads.write import draft_meta_ad_set_update as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, daily_budget=daily_budget,
+                 lifetime_budget=lifetime_budget, bid=bid, end_date=end_date, remove_end_date=remove_end_date)
 
 
 # ---------------------------------------------------------------------------

@@ -57,7 +57,7 @@ _MONEY = re.compile(
     r"daily_equivalent|money_off|orders_over_amount|price)$|_micros$"
 )
 # Amounts only when a currency stands next to them.
-_MONEY_WITH_CURRENCY = frozenset({"default_value", "numeric_value", "value", "amount"})
+_MONEY_WITH_CURRENCY = frozenset({"default_value", "numeric_value", "value", "amount", "spent_so_far"})
 _PERCENT = re.compile(r"(?:^|_)percent_off$|_pct$|_percent$")
 _ACRONYMS = {
     "id": "ID", "ids": "IDs", "url": "URL", "urls": "URLs", "cpc": "CPC", "cpa": "CPA",
@@ -446,7 +446,7 @@ def _effect(operation: str, entity_type: str, changes: dict) -> tuple[str, str] 
     if operation in ("pause_entity", "enable_entity"):
         target = {"pause_entity": "PAUSED", "enable_entity": "ENABLED"}[operation]
         return _status_effect("", entity_type, {"target_status": target, **changes})
-    if action == "set_status" and platform in ("reddit", "microsoft", "linkedin"):
+    if action == "set_status" and platform in ("reddit", "microsoft", "linkedin", "meta"):
         return _status_effect(platform, entity_type, changes)
     if operation == "remove_entity":
         if entity_type in _LINKS:

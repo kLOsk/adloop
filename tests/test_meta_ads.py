@@ -26,6 +26,7 @@ from adloop.meta_ads.auth import MetaAdsApiError, MetaAdsAuthError, MetaCredenti
 
 TOKEN = "EAAtest0token1secret2value3"
 APP_SECRET = "0123456789abcdef-app-secret"
+WRITING = {"pause_meta_entity", "enable_meta_entity", "update_meta_campaign", "update_meta_ad_set"}
 WINDOW = {"date_range_start": "2026-11-01", "date_range_end": "2026-11-30"}
 
 
@@ -958,19 +959,19 @@ def served(graph, config):
     runtime.set_default_config(None)
 
 
-def test_every_meta_tool_is_read_only():
+def test_the_meta_tools():
     names = {name for name, tags in server._TOOL_TAGS.items() if "meta_ads" in tags}
     assert names == {"list_meta_ad_accounts", "get_meta_campaigns", "get_meta_ad_sets", "get_meta_ads",
                      "get_meta_performance", "get_meta_change_history", "get_meta_conversion_setup",
                      "get_meta_audiences", "search_meta_targeting", "estimate_meta_audience",
-                     "get_meta_recommendations"}
+                     "get_meta_recommendations", *WRITING}
 
 
 @pytest.mark.asyncio
-async def test_the_tools_are_annotated_read_only():
+async def test_only_the_changing_tools_are_annotated_as_writing():
     tools = {t.name: t for t in await server.mcp.list_tools()}
-    for name in ("list_meta_ad_accounts", "get_meta_performance"):
-        assert tools[name].annotations.read_only_hint is True
+    names = {name for name, tags in server._TOOL_TAGS.items() if "meta_ads" in tags}
+    assert {n for n in names if not tools[n].annotations.read_only_hint} == WRITING
 
 
 def test_the_tools_pass_their_arguments_on(served):

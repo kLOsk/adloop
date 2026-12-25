@@ -311,7 +311,8 @@ def _check_permissions(credentials: MetaCredentials, config: AdLoopConfig, say: 
             error_code="missing_scope",
         )
     if "ads_management" in granted:
-        say(f"Note: this token can also change campaigns. AdLoop only reads, so {READ_SCOPE} alone is enough.")
+        say("Note: this token can also change campaigns. AdLoop previews every change and waits for your approval; "
+            f"with {READ_SCOPE} alone it can only read.")
 
 
 def token_login(

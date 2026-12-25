@@ -143,9 +143,10 @@ linkedin_ads:
   token_path: "~/.adloop/linkedin_token.json"
 
 meta_ads:
-  # Meta Ads: Facebook and Instagram (optional, read-only, Marketing API).
+  # Meta Ads: Facebook and Instagram (optional, Marketing API).
   # Run `adloop meta-login` once and paste an access token with the ads_read
-  # permission into the hidden prompt:
+  # permission (and ads_management, if AdLoop may change campaigns) into the
+  # hidden prompt:
   # - a system user token (recommended, does not expire): Meta business
   #   settings -> Users -> System users, assign the ad accounts to the system
   #   user, then Generate token;

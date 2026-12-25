@@ -341,7 +341,7 @@ LinkedIn Ads through the Marketing API, read-only for now. Every tool takes `ad_
 
 ### Meta Ads Tools
 
-Meta Ads (Facebook and Instagram) through the Marketing API, read-only and self-hosted only for now. Every tool takes `ad_account_id` to pick an account other than the configured default. Meta's developer policies ask that its data is not mixed with campaigns on other platforms, so AdLoop reports Meta on its own.
+Meta Ads (Facebook and Instagram) through the Marketing API, self-hosted only for now. AdLoop reads everything below and changes statuses, budgets, bids and end dates; new campaigns and ads are still made in Ads Manager. Every tool takes `ad_account_id` to pick an account other than the configured default. Meta's developer policies ask that its data is not mixed with campaigns on other platforms, so AdLoop reports Meta on its own.
 
 | Tool | What It Does |
 |------|-------------|
@@ -356,8 +356,11 @@ Meta Ads (Facebook and Instagram) through the Marketing API, read-only and self-
 | `search_meta_targeting` | Find targeting values by name (interests, behaviors, job titles, employers, industries, places, languages) or related to known ones |
 | `estimate_meta_audience` | How many people a targeting reaches, for a new one or an existing ad set, and what a daily budget buys at the account's own prices |
 | `get_meta_recommendations` | Meta's own recommendations and opportunity score, with what each applies to |
+| `pause_meta_entity` / `enable_meta_entity` | Draft pausing or enabling a campaign, ad set or ad; the preview names the budget that starts to spend and what would still hold delivery back |
+| `update_meta_campaign` | Draft a new campaign budget or spending limit |
+| `update_meta_ad_set` | Draft a new ad set budget, cost or bid cap, or end date |
 
-> **Setup for Meta Ads tools**: run `adloop meta-login` and paste an access token with the `ads_read` permission into the hidden prompt. Best is a **system user token**, which does not expire: in [Meta's business settings](https://business.facebook.com/settings/system-users), create a system user, assign your ad accounts to it (view performance is enough) and generate a token with your Meta app. A user token from the [Graph API Explorer](https://developers.facebook.com/tools/explorer) works too; with `app_id` and `app_secret` under `meta_ads` in `~/.adloop/config.yaml` it is exchanged for one of about 60 days, otherwise it lasts an hour or two. The token is stored at `~/.adloop/meta_token.json`, readable only by you. Then set `meta_ads.ad_account_id`. Reading your own ad accounts needs no App Review; an app without full access to the Marketing API has a low rate limit.
+> **Setup for Meta Ads tools**: run `adloop meta-login` and paste an access token with the `ads_read` permission into the hidden prompt. Best is a **system user token**, which does not expire: in [Meta's business settings](https://business.facebook.com/settings/system-users), create a system user, assign your ad accounts to it (view performance is enough) and generate a token with your Meta app. A user token from the [Graph API Explorer](https://developers.facebook.com/tools/explorer) works too; with `app_id` and `app_secret` under `meta_ads` in `~/.adloop/config.yaml` it is exchanged for one of about 60 days, otherwise it lasts an hour or two. The token is stored at `~/.adloop/meta_token.json`, readable only by you. Then set `meta_ads.ad_account_id`. To let AdLoop make changes, generate the token with `ads_management` as well and give the system user a role in the ad account that may manage campaigns. Your own ad accounts need no App Review; an app without full access to the Marketing API has a low rate limit.
 
 ### Image Uploads
 
@@ -702,7 +705,7 @@ Most MCP clients (claude.ai, ChatGPT, Cursor, …) load **every tool schema into
 | `reddit` | Reddit Ads reads, writes, and planning |
 | `microsoft_ads` | Microsoft Advertising reads and campaign management |
 | `linkedin_ads` | LinkedIn Ads reads, analytics and campaign management |
-| `meta_ads` | Meta Ads (Facebook and Instagram) reads and insights |
+| `meta_ads` | Meta Ads (Facebook and Instagram) reads, insights and campaign changes |
 
 Google Ads can be narrowed further. Use one of these instead of `ads`:
 
@@ -757,8 +760,9 @@ src/adloop/
 │   └── write.py       # Budget and status drafts; routes every microsoft_ plan to its preflight and apply
 ├── meta_ads/
 │   ├── auth.py        # Pasted access token (adloop meta-login), expiry warning, request proof
-│   ├── client.py      # Graph API reads: paging, error codes, rate limits, prepared reports
-│   └── read.py        # Accounts, campaigns, ad sets, ads, insights
+│   ├── client.py      # Graph API calls: paging, error codes, rate limits, prepared reports
+│   ├── read.py        # Accounts, campaigns, ad sets, ads, insights
+│   └── write.py       # Status, budget, bid and end date changes: drafts, dry run, apply
 ├── oauth_redirect.py  # Localhost listener for sign-in redirects (free port, waits for its state)
 └── safety/
     ├── guards.py      # Budget caps, bid limits, blocked operations, Broad Match safety

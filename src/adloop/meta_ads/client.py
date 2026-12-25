@@ -1,9 +1,10 @@
-"""Marketing API client: Graph API reads over plain HTTPS, paging, errors.
+"""Marketing API client: Graph API calls over plain HTTPS, paging, errors.
 
 - **Requests**: ``GET https://graph.facebook.com/{version}/{path}`` with the
   token in the ``Authorization`` header and ``appsecret_proof`` when an app
-  secret is set. The only POST starts an insights report (:func:`insight_pages`),
-  which changes nothing in the ad account.
+  secret is set. Changes go out as POST through :func:`meta_post`, which only
+  ``write.py`` calls; the other POST starts an insights report
+  (:func:`insight_pages`) and changes nothing in the ad account.
 - **Paging**: Meta's ``paging.next`` links carry the access token in the URL,
   so they are never requested; the cursor is taken out and sent with a
   request of our own.
@@ -268,6 +269,11 @@ def meta_get(
 ) -> dict:
     """One authenticated GET. ``credentials`` only for a token not stored yet."""
     return _request(config, "GET", path, params, credentials)
+
+
+def meta_post(config: AdLoopConfig, path: str, params: dict[str, Any]) -> dict:
+    """One authenticated POST, which changes the object at ``path``. Never retried."""
+    return _request(config, "POST", path, params, None)
 
 
 def _next_cursor(payload: dict) -> str:
