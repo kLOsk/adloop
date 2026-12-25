@@ -9,7 +9,7 @@ audits.
 Structure comes from Campaign Management (campaigns, location criteria, ad
 groups, keywords, ads, UET tags, conversion goals); numbers come from the
 Reporting service, which builds a CSV asynchronously (see
-:func:`adloop.microsoft_ads.client.run_report`).
+:func:`adloop.microsoft_ads.client.stream_report`).
 """
 
 from __future__ import annotations

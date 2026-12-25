@@ -17,7 +17,8 @@ Every call goes through :func:`ms_request`:
 
 Reports are asynchronous: :func:`stream_report` submits, polls, downloads the
 zipped CSV and yields its rows as dicts keyed by column name;
-:func:`run_report` returns them as a list, for reports that stay small.
+nothing hands them out as a list, because a large account's report can hold
+millions of rows.
 """
 
 from __future__ import annotations
@@ -327,11 +328,6 @@ def download_file(url: str, *, what: str = "file") -> bytes:
             status=response.status_code,
         )
     return response.content
-
-
-def run_report(config: AdLoopConfig, report_request: dict, **options: Any) -> list[dict]:
-    """Every row of a report; options as in :func:`stream_report`."""
-    return list(stream_report(config, report_request, **options))
 
 
 def stream_report(

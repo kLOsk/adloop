@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import tracemalloc
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -43,7 +44,7 @@ def report():
         sent["request"] = request
         return [dict(r) for r in ROWS]
 
-    with patch.object(history, "account_meta", return_value=META), patch.object(history, "run_report", side_effect=fake), \
+    with patch.object(history, "account_meta", return_value=META), patch.object(history, "stream_report", side_effect=fake), \
             patch.object(history, "_customer", return_value="900800700"):
         yield sent
 
@@ -107,3 +108,40 @@ def test_the_default_window_is_the_last_30_days(report):
         result = history.get_microsoft_change_history(_config())
     assert result["date_range"]["end"] == today.isoformat() and result["date_range"]["start"] == "2026-11-19"
     assert any("about an hour" in n for n in result["notes"])
+
+
+def test_a_long_report_is_counted_in_full_while_only_the_newest_changes_stay_in_memory(report):
+    first = datetime(2026, 12, 1)
+    total = 60_000
+
+    def rows(*_args, **_options):
+        # Not in order of time, as in a real report: 7 and the total share no factor.
+        for i in range(total):
+            when = first + timedelta(seconds=(i * 7) % total)
+            yield _row(when.strftime("%m/%d/%Y %H:%M:%S"), "Keyword", "Changed", "Bid", "1.00", "1.10",
+                       EntityName=f"keyword {i}")
+
+    with patch.object(history, "stream_report", side_effect=rows):
+        tracemalloc.start()
+        try:
+            result = history.get_microsoft_change_history(_config(), limit=50, date_range_start="2026-12-01",
+                                                           date_range_end="2026-12-18")
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert peak < 5_000_000  # All 60,000 rows together take over 60 MB.
+    assert result["total_changes"] == total == result["by_item"]["Keyword"] == sum(result["by_day"].values())
+    assert any(f"{total} budget or bid change(s)" in line for line in result["insights"])
+    newest = [(first + timedelta(seconds=total - 1 - n)).isoformat(sep=" ") for n in range(50)]
+    assert [c["time"] for c in result["changes"]] == newest and result["truncated"] is True
+
+
+def test_changes_of_the_same_second_keep_their_order_and_odd_times_are_not_lost(report):
+    same = [_row("12/18/2026 14:00:00", "Keyword", "Changed", EntityName=str(n)) for n in range(9)]
+    odd = [_row("", "Keyword", "Added"), _row("12/5/2026 9:05:00", "Keyword", "Added"), _row("soon", "Keyword", "Added")]
+    with patch.object(history, "stream_report", side_effect=lambda *a, **k: iter(same + odd)):
+        few = history.get_microsoft_change_history(_config(), limit=2, date_range_start="2026-12-01", date_range_end="2026-12-18")
+        everything = history.get_microsoft_change_history(_config(), date_range_start="2026-12-01", date_range_end="2026-12-18")
+    assert few["total_changes"] == 12
+    assert [c["time"] for c in everything["changes"]] == ["soon"] + ["2026-12-18 14:00:00"] * 9 + ["2026-12-05 09:05:00", ""]
+    assert [c["entity_name"] for c in everything["changes"]][1:10] == [str(n) for n in range(9)]

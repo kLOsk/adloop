@@ -15,15 +15,19 @@ test account, December 2026:
   twice, so the item kind is filtered here, after the download. Narrowing to
   one campaign (``Scope.Campaigns``) works.
 - History shows up about an hour after a change (Reporting reference).
+- A large account changes millions of things a month (automated bidding tools
+  touch every keyword), so the report is read row by row and only the changes
+  that are returned stay in memory.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
-from adloop.microsoft_ads.client import report_time, run_report
+from adloop.microsoft_ads.client import report_time, stream_report
 from adloop.microsoft_ads.read import (
     _check_choice,
     _customer,
@@ -54,6 +58,7 @@ MAX_DAYS = 3 * 365
 MAX_LIMIT = 2000
 
 
+@lru_cache(maxsize=256)
 def _kind_of(item: str) -> str:
     """Which filter kind a report ItemChanged belongs to ("" when none matches)."""
     text = (item or "").strip().lower()
@@ -73,8 +78,17 @@ def _kind_of(item: str) -> str:
     return ""
 
 
+@lru_cache(maxsize=4096)
+def _day(value: str) -> str:
+    return datetime.strptime(value, "%m/%d/%Y").date().isoformat()
+
+
 def _when(value: str) -> str:
+    """``MM/DD/YYYY HH:MM:SS`` as ``YYYY-MM-DD HH:MM:SS``; anything else stays as it is."""
+    day, _, clock = value.strip().partition(" ")
     try:
+        if len(clock) == 8:  # The usual case; reading the date once per day is much faster.
+            return f"{_day(day)} {clock}"
         return datetime.strptime(value.strip(), "%m/%d/%Y %H:%M:%S").isoformat(sep=" ")
     except ValueError:
         return value
@@ -83,6 +97,54 @@ def _when(value: str) -> str:
 def _clean(value: str) -> str | None:
     value = (value or "").strip()
     return None if value in ("", "None") else value
+
+
+class _Newest:
+    """The newest changes of a report; the older ones are let go while it is read."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self._rows: list[tuple[str, dict]] = []
+        self._oldest: str | None = None
+
+    def add(self, time: str, row: dict) -> None:
+        if self._oldest is not None and time <= self._oldest:
+            return  # Enough changes are newer, or as new and earlier in the report.
+        self._rows.append((time, row))
+        if len(self._rows) >= 2 * self.size:
+            self._trim()
+
+    def _trim(self) -> None:
+        # The sort is stable: changes of the same second keep the report's order.
+        self._rows.sort(key=lambda r: r[0], reverse=True)
+        del self._rows[self.size:]
+        if len(self._rows) == self.size:
+            self._oldest = self._rows[-1][0]
+
+    @property
+    def rows(self) -> list[tuple[str, dict]]:
+        self._trim()
+        return self._rows
+
+
+def _change(time: str, r: dict) -> dict:
+    return {
+        "time": time,
+        "changed_by": _clean(r.get("ChangedBy", "")),
+        "tool": _clean(r.get("Tool", "")),
+        "item": r.get("ItemChanged") or "",
+        "attribute": _clean(r.get("AttributeChanged", "")),
+        "how": r.get("HowChanged") or "",
+        "old_value": _clean(r.get("OldValue", "")),
+        "new_value": _clean(r.get("NewValue", "")),
+        "entity_name": _clean(r.get("EntityName", "")),
+        "entity_id": _clean(r.get("EntityId", "")),
+        "campaign_id": _clean(r.get("CampaignId", "")),
+        "campaign_name": _clean(r.get("CampaignName", "")),
+        "ad_group_name": _clean(r.get("AdGroupName", "")),
+        "keyword": _clean(r.get("Keyword", "")),
+        "ad_title": _clean(r.get("AdTitle", "")),
+    }
 
 
 def get_microsoft_change_history(
@@ -130,68 +192,64 @@ def get_microsoft_change_history(
     }
     if how:
         request["Filter"] = {"HowChanged": _HOW[how]}
-    raw = run_report(config, request, account_id=account, customer_id=_customer(config, meta))
+    raw = stream_report(config, request, account_id=account, customer_id=_customer(config, meta))
 
     who = (changed_by or "").strip().lower()
-    rows = []
+    newest = _Newest(limit)
+    by_item: Counter = Counter()
+    by_user: Counter = Counter()
+    by_tool: Counter = Counter()
+    by_day: Counter = Counter()
+    by_attribute: Counter = Counter()
+    by_microsoft: Counter = Counter()
     for r in raw:
-        kind = _kind_of(r.get("ItemChanged", ""))
-        if item and kind != item:
+        name = r.get("ItemChanged") or ""
+        if item and _kind_of(name) != item:
             continue
-        if who and who not in (r.get("ChangedBy") or "").lower():
+        user = _clean(r.get("ChangedBy", ""))
+        if who and who not in (user or "").lower():
             continue
-        rows.append({
-            "time": _when(r.get("DateTime", "")),
-            "changed_by": _clean(r.get("ChangedBy", "")),
-            "tool": _clean(r.get("Tool", "")),
-            "item": r.get("ItemChanged") or "",
-            "attribute": _clean(r.get("AttributeChanged", "")),
-            "how": r.get("HowChanged") or "",
-            "old_value": _clean(r.get("OldValue", "")),
-            "new_value": _clean(r.get("NewValue", "")),
-            "entity_name": _clean(r.get("EntityName", "")),
-            "entity_id": _clean(r.get("EntityId", "")),
-            "campaign_id": _clean(r.get("CampaignId", "")),
-            "campaign_name": _clean(r.get("CampaignName", "")),
-            "ad_group_name": _clean(r.get("AdGroupName", "")),
-            "keyword": _clean(r.get("Keyword", "")),
-            "ad_title": _clean(r.get("AdTitle", "")),
-        })
-    rows.sort(key=lambda x: x["time"], reverse=True)
+        time = _when(r.get("DateTime", ""))
+        attribute = _clean(r.get("AttributeChanged", ""))
+        by_item[name] += 1
+        by_user[user or "(not named)"] += 1
+        by_tool[_clean(r.get("Tool", "")) or "(not named)"] += 1
+        by_day[time[:10]] += 1
+        by_attribute[(attribute or "").lower()] += 1
+        if (user or "").lower() == "administrator":
+            by_microsoft[f"{name} {attribute or ''}".strip()] += 1
+        newest.add(time, r)
+    total = by_item.total()
 
     insights: list[str] = []
-    by_microsoft = [r for r in rows if (r["changed_by"] or "").lower() == "administrator"]
     if by_microsoft:
-        kinds = Counter(f"{r['item']} {r['attribute'] or ''}".strip() for r in by_microsoft).most_common(3)
-        insights.append(f"{len(by_microsoft)} change(s) were made by Microsoft itself (ChangedBy 'Administrator'), "
-                        "e.g. " + ", ".join(f"{k} ×{n}" for k, n in kinds) + ".")
-    money = [r for r in rows if r["attribute"] and any(w in r["attribute"].lower() for w in _MONEY_ATTRIBUTES)]
+        insights.append(f"{by_microsoft.total()} change(s) were made by Microsoft itself (ChangedBy 'Administrator'), "
+                        "e.g. " + ", ".join(f"{k} ×{n}" for k, n in by_microsoft.most_common(3)) + ".")
+    money = sum(n for name, n in by_attribute.items() if any(w in name for w in _MONEY_ATTRIBUTES))
     if money:
-        insights.append(f"{len(money)} budget or bid change(s) in this window; check them first when spend or "
+        insights.append(f"{money} budget or bid change(s) in this window; check them first when spend or "
                         "traffic moved.")
-    status = [r for r in rows if (r["attribute"] or "").lower() == "status"]
-    if status:
-        insights.append(f"{len(status)} status change(s) (paused, enabled, deleted).")
+    if by_attribute["status"]:
+        insights.append(f"{by_attribute['status']} status change(s) (paused, enabled, deleted).")
     if end == today:
         notes.append("Changes appear in this report about an hour after they are made.")
-    if not rows:
+    if not total:
         insights.append("No changes in this window" + (" that match the filters." if item or how or who else "."))
 
-    truncated = len(rows) > limit
-    shown = rows[:limit]
+    truncated = total > limit
     return {
         "ad_account_id": account,
         "date_range": {"start": start.isoformat(), "end": end.isoformat(), "time_zone": meta["time_zone"]},
         "campaign_id": campaign_id or None,
-        "total_changes": len(rows),
+        "total_changes": total,
         "truncated": truncated,
-        "by_item": dict(Counter(r["item"] for r in rows).most_common()),
-        "by_user": dict(Counter(r["changed_by"] or "(not named)" for r in rows).most_common()),
-        "by_tool": dict(Counter(r["tool"] or "(not named)" for r in rows).most_common()),
-        "by_day": dict(sorted(Counter(r["time"][:10] for r in rows).items(), reverse=True)),
-        "changes": shown,
+        "by_item": dict(by_item.most_common()),
+        "by_user": dict(by_user.most_common()),
+        "by_tool": dict(by_tool.most_common()),
+        "by_day": dict(sorted(by_day.items(), reverse=True)),
+        "changes": [_change(time, r) for time, r in newest.rows],
         "insights": insights,
-        "notes": notes + ([f"Showing the newest {limit} of {len(rows)}; narrow the dates or filters to see older ones."]
+        "notes": notes + ([f"Showing the newest {limit} of {total}; narrow the dates or filters to see older ones."]
                           if truncated else []),
     }
 

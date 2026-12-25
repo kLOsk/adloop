@@ -434,8 +434,8 @@ class TestClient:
 
         with patch("adloop.microsoft_ads.client.ms_request", side_effect=lambda *a, **k: next(responses)) as req, \
                 patch("requests.get", return_value=_Dl()):
-            rows = client.run_report(_config(), {"Type": "CampaignPerformanceReportRequest"},
-                                     account_id=ACCOUNT, sleep=lambda s: None)
+            rows = list(client.stream_report(_config(), {"Type": "CampaignPerformanceReportRequest"},
+                                             account_id=ACCOUNT, sleep=lambda s: None))
         assert rows == [{"CampaignName": "A", "Clicks": "3"}]
         submitted = req.call_args_list[0].args[3]["ReportRequest"]
         assert submitted["Format"] == "Csv" and submitted["ExcludeReportHeader"] is True
@@ -443,7 +443,7 @@ class TestClient:
     def test_report_without_rows_has_no_file(self, creds):
         responses = iter([{"ReportRequestId": "r1"}, {"ReportRequestStatus": {"Status": "Success"}}])
         with patch("adloop.microsoft_ads.client.ms_request", side_effect=lambda *a, **k: next(responses)):
-            assert client.run_report(_config(), {"Type": "X"}, account_id=ACCOUNT, sleep=lambda s: None) == []
+            assert list(client.stream_report(_config(), {"Type": "X"}, account_id=ACCOUNT, sleep=lambda s: None)) == []
 
     def test_parse_csv_skips_footer_and_bom(self):
         data = ("﻿CampaignName,Clicks\nA,3\n\"©2026 Microsoft Corporation. All rights reserved. \",\n").encode()
@@ -785,8 +785,8 @@ class TestReviewFixes:
         ])
         with patch("adloop.microsoft_ads.client.ms_request", side_effect=lambda *a, **k: next(responses)), \
                 patch("requests.get", side_effect=download), pytest.raises(MicrosoftAdsApiError) as err:
-            client.run_report(_config(), {"Type": "CampaignPerformanceReportRequest"},
-                              account_id=ACCOUNT, sleep=lambda _s: None)
+            client.stream_report(_config(), {"Type": "CampaignPerformanceReportRequest"},
+                                 account_id=ACCOUNT, sleep=lambda _s: None)
         return err.value
 
     def test_download_transport_error_hides_the_signed_url(self):
