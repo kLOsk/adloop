@@ -400,3 +400,99 @@ class TestCompareWithMoreRowsThanTheLimit:
             assert min(abs(shift[n]) for n in shown) >= max(left_out, default=0) - Fraction(1, 10)
             assert result["row_count"] == len(shown) == min(limit, len(shift))
             assert result["total_row_count"] == len(shift)
+
+
+def _one_model(config, rows, *, model="DATA_DRIVEN", order="largest first", meta=None, row_count="all", **kwargs):
+    """Run one model against a stand-in that returns at most ``limit`` rows and counts all of them.
+
+    ``row_count`` replaces that count; "missing" leaves the field out.
+    """
+    def run_report(request):
+        assert request.conversion_spec.attribution_model.name == model
+        response = _report(["source"], [CONVERSIONS], ORDERS[order](rows)[:request.limit])
+        response.metadata = SimpleNamespace(**{"sampling_metadatas": [], **(meta or {})})
+        response.row_count = len(rows) if row_count == "all" else row_count
+        if row_count == "missing":
+            del response.row_count
+        return response
+
+    client = MagicMock()
+    client.run_report.side_effect = run_report
+    with patch("adloop.ga4.client.get_data_alpha_client", return_value=client):
+        result = attribution.run_ga4_attribution(
+            config, property_id="123456", dimensions=["source"], metrics=[CONVERSIONS], attribution_model=model, **kwargs,
+        )
+    assert "error" not in result, result
+    assert client.run_report.call_count == 1
+    assert client.run_report.call_args.args[0].limit == kwargs.get("limit", 50)
+    assert result["row_count"] == len(result["rows"])
+    return result
+
+
+def _sources(count):
+    """s001 has 1 conversion, s002 has 2, and so on."""
+    return [[f"s{i:03}", i] for i in range(1, count + 1)]
+
+
+class TestOneModelWithMoreRowsThanTheLimit:
+    # 120 sources have 120 * 121 / 2 = 7,260 conversions. The largest 50 (71 to 120)
+    # have 4,775 of them, the smallest 50 (1 to 50) only 1,275.
+    @pytest.mark.parametrize("model", ["DATA_DRIVEN", "LAST_CLICK"])
+    @pytest.mark.parametrize("order, shown", [("largest first", 4775), ("smallest first", 1275)])
+    def test_the_cut_is_reported(self, config, model, order, shown):
+        result = _one_model(config, _sources(120), model=model, order=order)
+        assert sum(r[CONVERSIONS] for r in result["rows"]) == shown
+        assert (result["row_count"], result["total_row_count"], result["truncated"]) == (50, 120, True)
+        note = result["truncated_note"]
+        assert "50 of 120 rows" in note and "can fall short of the total" in note
+        assert "a row left out can be larger than one shown" in note and "raise limit" in note
+
+    @pytest.mark.parametrize("count", [0, 1, 49, 50])
+    def test_nothing_is_called_truncated_when_every_row_fits(self, config, count):
+        result = _one_model(config, _sources(count))
+        assert (result["row_count"], result["total_row_count"]) == (count, count)
+        assert "truncated" not in result and "truncated_note" not in result
+
+    def test_one_row_above_the_limit(self, config):
+        result = _one_model(config, _sources(51))
+        assert (result["row_count"], result["total_row_count"], result["truncated"]) == (50, 51, True)
+        assert "50 of 51 rows" in result["truncated_note"]
+
+    # GA4 gives no usable total: none at all, or fewer than the rows it returned.
+    @pytest.mark.parametrize("row_count", ["missing", None, 0, 49])
+    @pytest.mark.parametrize("count", [50, 120])
+    def test_a_full_page_without_a_total_may_be_cut(self, config, row_count, count):
+        result = _one_model(config, _sources(count), row_count=row_count)
+        assert result["row_count"] == 50
+        assert result["total_row_count"] is None and result["truncated"] is None
+        note = result["truncated_note"]
+        assert "did not say how many rows" in note and "returned 50" in note and "there may be more" in note
+        assert "can fall short of the total" in note
+
+    # GA4 returned fewer rows than it was allowed to, so these are all of them,
+    # also when its own count is lower than the rows it returned.
+    @pytest.mark.parametrize("row_count", ["missing", None, 0, 48])
+    def test_fewer_rows_than_the_limit_are_complete_without_a_total(self, config, row_count):
+        result = _one_model(config, _sources(49), row_count=row_count)
+        assert (result["row_count"], result["total_row_count"]) == (49, 49)
+        assert "truncated" not in result and "truncated_note" not in result
+
+    def test_a_total_above_the_rows_is_reported_also_below_the_limit(self, config):
+        result = _one_model(config, _sources(49), row_count=60)
+        assert (result["row_count"], result["total_row_count"], result["truncated"]) == (49, 60, True)
+        assert "49 of 60 rows" in result["truncated_note"]
+
+    @pytest.mark.parametrize("row_count", ["missing", None, 0])
+    def test_no_rows_and_no_total(self, config, row_count):
+        result = _one_model(config, [], row_count=row_count)
+        assert (result["rows"], result["row_count"], result["total_row_count"]) == ([], 0, 0)
+        assert "truncated" not in result
+        assert "attributed no conversions" in result["insights"][0]
+
+    def test_withheld_rows_are_not_rows_the_limit_left_out(self, config):
+        withheld = {"subject_to_thresholding": True}
+        result = _one_model(config, _sources(3), meta=withheld)
+        assert result["total_row_count"] == 3 and "truncated" not in result
+        assert "rows with very few users are withheld" in result["insights"][0]
+        result = _one_model(config, _sources(120), meta=withheld)
+        assert result["truncated"] is True and "rows with very few users are withheld" in result["insights"][0]

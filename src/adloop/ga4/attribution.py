@@ -153,6 +153,7 @@ def run_ga4_attribution(
             rows, response = _run(config, pid, model=model, **kwargs)
             result = _base(pid, dimensions, metrics, date_range_start, date_range_end, conversions)
             result.update({"attribution_model": model, "rows": rows, "row_count": len(rows)})
+            result.update(_left_out(rows, response, limit))
             insights = response_insights(response)
         else:
             kwargs["limit"] = max(limit, _COMPARE_ROWS)
@@ -184,6 +185,27 @@ def _base(pid, dimensions, metrics, start, end, conversions) -> dict:
         "metrics": metrics,
         "conversions": list(conversions or []) or "all",
     }
+
+
+def _left_out(rows: list[dict], response, limit: int) -> dict:
+    """How many rows GA4 has for one model, and a note when ``limit`` left some out.
+
+    Fewer rows than ``limit`` are all there are, unless GA4 counts more. When
+    ``limit`` rows came back and GA4 gives no total, or one smaller than that,
+    the total and ``truncated`` are None: there may be more.
+    """
+    shown, total = len(rows), getattr(response, "row_count", 0) or 0
+    if total > shown:
+        return {"total_row_count": total, "truncated": True, "truncated_note": (
+            f"These are {shown} of {total} rows, so adding them up can fall short of the total for the report. Google "
+            "documents no order for them: a row left out can be larger than one shown. For the others, raise limit."
+        )}
+    if total < shown and shown >= limit:
+        return {"total_row_count": None, "truncated": None, "truncated_note": (
+            f"GA4 did not say how many rows there are. It returned {shown}, as many as limit allows, so there may "
+            "be more, and adding these up can fall short of the total for the report. Raise limit to find out."
+        )}
+    return {"total_row_count": shown}
 
 
 def _all_read(rows: list[dict], response) -> bool:
