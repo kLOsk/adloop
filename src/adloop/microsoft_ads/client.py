@@ -15,8 +15,9 @@ Every call goes through :func:`ms_request`:
   raise at once with ``retry_after`` (60 s unless Microsoft names another
   wait): retrying sooner only extends the window.
 
-Reports are asynchronous: :func:`run_report` submits, polls, downloads the
-zipped CSV and returns its rows as dicts keyed by column name.
+Reports are asynchronous: :func:`stream_report` submits, polls, downloads the
+zipped CSV and yields its rows as dicts keyed by column name;
+:func:`run_report` returns them as a list, for reports that stay small.
 """
 
 from __future__ import annotations
@@ -25,11 +26,13 @@ import csv
 import io
 import time
 import zipfile
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from adloop.microsoft_ads.auth import MicrosoftAdsApiError, MicrosoftAdsAuthError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from adloop.config import AdLoopConfig
 
 HOSTS = {
@@ -275,26 +278,38 @@ def report_time(start, end, time_zone: str = "") -> dict:
     return time_block
 
 
-def parse_csv(data: bytes) -> list[dict]:
-    """Rows of a report CSV (optionally zipped), keyed by column name."""
+def iter_csv(data: bytes) -> Iterator[dict]:
+    """Yield a report CSV's rows (optionally zipped), keyed by column name.
+
+    One row in memory at a time: a report of daily keyword numbers is a few
+    megabytes zipped and can hold hundreds of thousands of rows.
+    """
     if data[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = [n for n in archive.namelist() if not n.endswith("/")]
             if not names:
-                return []
-            data = archive.read(names[0])
-    text = data.decode("utf-8-sig", errors="replace")
-    reader = csv.DictReader(io.StringIO(text))
-    rows = []
-    for row in reader:
+                return
+            with archive.open(names[0]) as file:
+                yield from _csv_rows(file)
+        return
+    yield from _csv_rows(io.BytesIO(data))
+
+
+def _csv_rows(file: IO[bytes]) -> Iterator[dict]:
+    text = io.TextIOWrapper(file, encoding="utf-8-sig", errors="replace", newline="")
+    for row in csv.DictReader(text):
         if not row or all(v in (None, "") for v in row.values()):
             continue
         # A report footer ("©2026 Microsoft Corporation") would land in the first column.
         first = next(iter(row.values()), "") or ""
         if first.startswith("©") or "Microsoft Corporation" in first:
             continue
-        rows.append({k: (v if v is not None else "") for k, v in row.items() if k is not None})
-    return rows
+        yield {k: (v if v is not None else "") for k, v in row.items() if k is not None}
+
+
+def parse_csv(data: bytes) -> list[dict]:
+    """Every row of a report CSV (optionally zipped), keyed by column name."""
+    return list(iter_csv(data))
 
 
 def download_file(url: str, *, what: str = "file") -> bytes:
@@ -314,7 +329,12 @@ def download_file(url: str, *, what: str = "file") -> bytes:
     return response.content
 
 
-def run_report(
+def run_report(config: AdLoopConfig, report_request: dict, **options: Any) -> list[dict]:
+    """Every row of a report; options as in :func:`stream_report`."""
+    return list(stream_report(config, report_request, **options))
+
+
+def stream_report(
     config: AdLoopConfig,
     report_request: dict,
     *,
@@ -322,8 +342,12 @@ def run_report(
     customer_id: str = "",
     timeout_seconds: float = 90,
     sleep=time.sleep,
-) -> list[dict]:
-    """Submit a report, poll until it is ready, download and parse it."""
+) -> Iterator[dict]:
+    """Submit a report, poll until it is ready, download it and hand out its rows.
+
+    The report is built and downloaded before this returns, so a failure
+    shows up here and not while the rows are read.
+    """
     request = {
         "Format": "Csv",
         "ExcludeReportHeader": True,
@@ -352,8 +376,8 @@ def run_report(
         if status == "Success":
             url = status_block.get("ReportDownloadUrl")
             if not url:
-                return []  # Microsoft returns no file when the report has no rows.
-            return parse_csv(download_file(url, what=f"{report_request.get('Type') or 'report'} file"))
+                return iter(())  # Microsoft returns no file when the report has no rows.
+            return iter_csv(download_file(url, what=f"{report_request.get('Type') or 'report'} file"))
         if status == "Error":
             raise MicrosoftAdsApiError(
                 f"Microsoft could not build the {report_request.get('Type')} report."

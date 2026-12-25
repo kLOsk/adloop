@@ -6,17 +6,22 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
     from adloop.config import AdLoopConfig
 
 
-def execute_query(
-    config: AdLoopConfig, customer_id: str, query: str
-) -> list[dict]:
-    """Execute a GAQL query and return results as a list of flat dicts.
+# How much one custom query returns. An AI app can read only a small part of
+# this, while an account with hundreds of thousands of ads or keywords would
+# otherwise be held in memory several times over before anything is sent.
+MAX_ROWS = 10_000
+MAX_CHARS = 4_000_000
 
-    Shared by run_gaql (the MCP tool) and the individual read tools
-    in ads/read.py.
-    """
+
+def iter_query(
+    config: AdLoopConfig, customer_id: str, query: str
+) -> Iterator[dict]:
+    """Yield a GAQL query's results as flat dicts, one page in memory at a time."""
     from adloop.ads.client import get_ads_client, normalize_customer_id
 
     client = get_ads_client(config)
@@ -25,14 +30,19 @@ def execute_query(
 
     fields = _parse_select_fields(query)
 
-    rows = []
     for row in service.search(customer_id=cid, query=query):
-        r = {}
-        for field in fields:
-            r[field] = _extract_field(row, field)
-        rows.append(r)
+        yield {field: _extract_field(row, field) for field in fields}
 
-    return rows
+
+def execute_query(
+    config: AdLoopConfig, customer_id: str, query: str
+) -> list[dict]:
+    """Execute a GAQL query and return every result as a list of flat dicts.
+
+    Used by the individual read tools in ads/read.py, whose queries carry
+    their own LIMIT where a list can grow long.
+    """
+    return list(iter_query(config, customer_id, query))
 
 
 def run_gaql(
@@ -47,15 +57,43 @@ def run_gaql(
         return {"error": "Query string is required."}
 
     try:
-        rows = execute_query(config, customer_id, query)
+        rows, complete = _take(iter_query(config, customer_id, query))
     except Exception as e:
         return {"error": _parse_gaql_error(e), "query": query}
 
     if format == "table":
-        return _format_table(rows, query)
+        result = _format_table(rows, query)
     elif format == "csv":
-        return _format_csv(rows, query)
-    return {"rows": rows, "row_count": len(rows), "query": query}
+        result = _format_csv(rows, query)
+    else:
+        result = {"rows": rows, "row_count": len(rows), "query": query}
+    if not complete:
+        result["truncated"] = True
+        result["note"] = (
+            f"Only the first {len(rows)} rows: the query matches more than one answer can hold "
+            f"(at most {MAX_ROWS} rows). Do not add these rows up as a total. Narrow it with WHERE "
+            "(one campaign, metrics.impressions > 0, a shorter date range), select fewer fields, or "
+            "use ORDER BY with LIMIT to get the rows that matter."
+        )
+    return result
+
+
+def _take(rows: Iterable[dict]) -> tuple[list[dict], bool]:
+    """The rows one answer holds, and whether that is all of them."""
+    taken: list[dict] = []
+    chars = 0
+    for row in rows:
+        if len(taken) >= MAX_ROWS or chars >= MAX_CHARS:
+            return taken, False
+        taken.append(row)
+        chars += sum(_length(value) for value in row.values())
+    return taken, True
+
+
+def _length(value: object) -> int:
+    if isinstance(value, list):
+        return sum(_length(item) for item in value)
+    return len(str(value))
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +230,16 @@ def _to_python(obj: object) -> object:
     return str(obj)
 
 
+# Wide enough for names and IDs; ad texts and URLs run past it.
+_MAX_COLUMN_WIDTH = 60
+
+
 def _format_table(rows: list[dict], query: str) -> dict:
-    """Format query results as an aligned text table."""
+    """Format query results as a text table, its columns aligned up to a width.
+
+    A cell longer than that keeps its full text and only pushes its own row
+    out: aligning to it would fill every other row with as many spaces.
+    """
     if not rows:
         return {"table": "(no results)", "row_count": 0, "query": query}
 
@@ -210,7 +256,7 @@ def _format_table(rows: list[dict], query: str) -> dict:
             else:
                 s = str(val) if val is not None else ""
             sr[h] = s
-            widths[h] = max(widths[h], len(s))
+            widths[h] = max(widths[h], min(len(s), _MAX_COLUMN_WIDTH))
         str_rows.append(sr)
 
     header_line = " | ".join(h.ljust(widths[h]) for h in headers)

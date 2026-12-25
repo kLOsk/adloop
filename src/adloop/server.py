@@ -3955,7 +3955,8 @@ def run_gaql(
     For queries beyond the dedicated report tools. Returns the result rows
     in the requested format with the query echoed back; cost fields stay in
     raw micros (cost_micros / 1,000,000 = account currency). A failing query
-    returns an error with a hint.
+    returns an error with a hint. An answer holds at most 10,000 rows;
+    `truncated` says when there are more.
 
     Queries the Google Ads API. GAQL syntax and fields:
     https://developers.google.com/google-ads/api/docs/query/overview
@@ -8046,9 +8047,12 @@ def approve_change(
         return {"error": "action must be test, apply or discard."}
     plan = get_plan(plan_id)
     if plan is None:
+        # Usual, not a failure: the change was applied in the chat, or the card
+        # is an old one. The status tells the two apart for whoever counts.
         return {
+            "status": "NOT_PENDING",
             "error": f"No pending plan '{plan_id}': it is no longer pending "
-            "(applied, discarded or expired)."
+            "(applied, discarded or expired).",
         }
     if not code_matches(plan, code):
         return {"error": "This card does not match the change. Draft the change again."}
@@ -10211,6 +10215,8 @@ def get_microsoft_keywords(ad_account_id: str = "", campaign_id: str = "", ad_gr
 
     Insights flag disapproved keywords and active broad-match keywords in
     campaigns without conversion-based bidding (manual bids or Maximize Clicks).
+    A large account is read in parts: `truncated` with `not_read` names the
+    campaigns to ask for next.
 
     Args:
         ad_account_id: Microsoft ad account id. Empty uses the config default.
@@ -10228,7 +10234,9 @@ def get_microsoft_keywords(ad_account_id: str = "", campaign_id: str = "", ad_gr
 def get_microsoft_ads(ad_account_id: str = "", campaign_id: str = "", ad_group_id: str = "") -> dict:
     """List Microsoft Advertising ads with headlines, descriptions, paths, final URLs, status and editorial review.
 
-    Insights flag disapproved ads and ad groups without an active ad.
+    Insights flag disapproved ads and ad groups without an active ad. A large
+    account is read in parts: `truncated` with `not_read` names the campaigns
+    to ask for next.
 
     Args:
         ad_account_id: Microsoft ad account id. Empty uses the config default.

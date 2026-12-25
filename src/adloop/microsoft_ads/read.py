@@ -14,6 +14,8 @@ Reporting service, which builds a CSV asynchronously (see
 
 from __future__ import annotations
 
+import itertools
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +24,18 @@ from adloop.microsoft_ads.auth import MicrosoftAdsApiError
 from adloop.microsoft_ads.client import campaign_request, customer_request, report_time
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from adloop.config import AdLoopConfig
+
+# What one answer holds. A large account has hundreds of thousands of keyword
+# rows per month, far more than an AI app can read and more than a server
+# should hold at once, so reports are read row by row and lists stop here.
+MAX_REPORT_ROWS = 5_000
+MAX_LIST_ROWS = 2_000
+# Keywords and ads are read with one request per ad group, one after the other.
+_LIST_SECONDS = 60
+_MAX_UNREAD_SHOWN = 50
 
 CAMPAIGN_TYPES = "Search, Shopping, DynamicSearchAds, Audience, PerformanceMax"
 AD_TYPES = ["ResponsiveSearch", "ExpandedText", "DynamicSearch", "ResponsiveAd"]
@@ -588,6 +601,52 @@ def load_ad_groups(config: AdLoopConfig, account: str, customer: str, campaign_i
     return pairs
 
 
+def _read_ad_groups(
+    config: AdLoopConfig, account: str, customer: str, campaign_id: str, ad_group_id: str, what: str,
+    read: Callable[[dict, dict], list[dict]],
+) -> tuple[list[dict], dict]:
+    """What ``read`` returns for each ad group, and the fields that say some are missing.
+
+    Microsoft hands out keywords and ads per ad group only, so an account with
+    thousands of ad groups takes minutes. The list stops after the ad group
+    that reaches MAX_LIST_ROWS, or after _LIST_SECONDS; what can serve is read
+    first, and the campaigns left over are named so the caller can go on.
+    """
+    pairs = [
+        (g, c) for g, c in load_ad_groups(config, account, customer, campaign_id.strip())
+        if not ad_group_id or str(g.get("Id")) == str(ad_group_id)
+    ]
+    pairs.sort(key=lambda pair: (pair[1].get("Status") != "Active", pair[0].get("Status") != "Active"))
+    rows: list[dict] = []
+    done = 0
+    stop_at = time.monotonic() + _LIST_SECONDS
+    for g, c in pairs:
+        if len(rows) >= MAX_LIST_ROWS or time.monotonic() > stop_at:
+            break
+        rows.extend(read(g, c))
+        done += 1
+    if done == len(pairs):
+        return rows, {}
+    unread: dict[str, dict] = {}
+    for _, c in pairs[done:]:
+        entry = unread.setdefault(str(c.get("Id")), {
+            "campaign_id": str(c.get("Id")), "campaign_name": c.get("Name"),
+            "campaign_status": c.get("Status"), "ad_groups_not_read": 0,
+        })
+        entry["ad_groups_not_read"] += 1
+    return rows, {
+        "truncated": True,
+        "truncated_note": (
+            f"The {len(rows)} {what} of {done} out of {len(pairs)} ad groups, active ones first. "
+            "Counts and insights cover these only. For the others, call again with the campaign_id "
+            "of a campaign in not_read"
+            + (" or, inside one campaign, with an ad_group_id." if len(unread) == 1 else ".")
+        ),
+        "not_read": list(unread.values())[:_MAX_UNREAD_SHOWN],
+        "campaigns_not_read": len(unread),
+    }
+
+
 def get_microsoft_ad_groups(config: AdLoopConfig, *, ad_account_id: str = "", campaign_id: str = "") -> dict:
     """Ad groups with bid, network, language, dates and their campaign's status."""
     meta = account_meta(config, ad_account_id)
@@ -650,12 +709,10 @@ def get_microsoft_keywords(
     """Keywords with match type, bid, status and editorial review, with parent statuses."""
     meta = account_meta(config, ad_account_id)
     account, customer = meta["ad_account_id"], _customer(config, meta)
-    rows = []
-    for g, c in load_ad_groups(config, account, customer, campaign_id.strip()):
-        if ad_group_id and str(g.get("Id")) != str(ad_group_id):
-            continue
-        for k in _keywords(config, account, customer, str(g.get("Id"))):
-            rows.append({
+
+    def read(g: dict, c: dict) -> list[dict]:
+        return [
+            {
                 "keyword_id": str(k.get("Id")),
                 "text": k.get("Text"),
                 "match_type": k.get("MatchType"),
@@ -668,7 +725,11 @@ def get_microsoft_keywords(
                 "campaign_name": c.get("Name"),
                 "campaign_status": c.get("Status"),
                 "campaign_bidding": _bidding(c.get("BiddingScheme")).get("strategy"),
-            })
+            }
+            for k in _keywords(config, account, customer, str(g.get("Id")))
+        ]
+
+    rows, missing = _read_ad_groups(config, account, customer, campaign_id, ad_group_id, "keywords", read)
     insights: list[str] = []
     disapproved = [r for r in rows if r["editorial_status"] == "Disapproved"]
     if disapproved:
@@ -688,7 +749,7 @@ def get_microsoft_keywords(
             "phrase/exact, or move the campaign to MaxConversions or MaxConversionValue."
         )
     return {"ad_account_id": account, "currency": meta["currency"], "keywords": rows,
-            "total_keywords": len(rows), "insights": insights}
+            "total_keywords": len(rows), "insights": insights, **missing}
 
 
 def _texts(items: Any) -> list[str]:
@@ -709,12 +770,10 @@ def get_microsoft_ads(
     """Ads with headlines, descriptions, final URLs, status and editorial review."""
     meta = account_meta(config, ad_account_id)
     account, customer = meta["ad_account_id"], _customer(config, meta)
-    rows = []
-    for g, c in load_ad_groups(config, account, customer, campaign_id.strip()):
-        if ad_group_id and str(g.get("Id")) != str(ad_group_id):
-            continue
-        for a in _ads(config, account, customer, str(g.get("Id"))):
-            rows.append({
+
+    def read(g: dict, c: dict) -> list[dict]:
+        return [
+            {
                 "ad_id": str(a.get("Id")),
                 "type": a.get("Type"),
                 "status": a.get("Status"),
@@ -729,7 +788,11 @@ def get_microsoft_ads(
                 "ad_group_status": g.get("Status"),
                 "campaign_name": c.get("Name"),
                 "campaign_status": c.get("Status"),
-            })
+            }
+            for a in _ads(config, account, customer, str(g.get("Id")))
+        ]
+
+    rows, missing = _read_ad_groups(config, account, customer, campaign_id, ad_group_id, "ads", read)
     insights: list[str] = []
     disapproved = [r for r in rows if r["editorial_status"] in ("Disapproved", "Inactive")]
     if disapproved:
@@ -739,7 +802,7 @@ def get_microsoft_ads(
     no_live = all_groups - live_groups
     if no_live:
         insights.append(f"{len(no_live)} ad group(s) have no active ad, so they cannot serve.")
-    return {"ad_account_id": account, "ads": rows, "total_ads": len(rows), "insights": insights}
+    return {"ad_account_id": account, "ads": rows, "total_ads": len(rows), "insights": insights, **missing}
 
 
 # ---------------------------------------------------------------------------
@@ -750,7 +813,7 @@ def get_microsoft_ads(
 def _report(
     config: AdLoopConfig, meta: dict, report_type: str, columns: list[str], start: date, end: date,
     *, aggregation: str = "Summary", scope_campaign_id: str = "",
-) -> list[dict]:
+) -> Iterator[dict]:
     account = meta["ad_account_id"]
     # AccountIds and Campaigns are a union, not a filter: a campaign scope
     # must leave AccountIds out or the report covers the whole account.
@@ -766,7 +829,58 @@ def _report(
         "Scope": scope,
         "Time": report_time(start, end, meta["time_zone"]),
     }
-    return _client.run_report(config, request, account_id=account, customer_id=_customer(config, meta))
+    return _client.stream_report(config, request, account_id=account, customer_id=_customer(config, meta))
+
+
+class _TopSpend:
+    """The rows with the most spend, and the numbers of every row that went in.
+
+    Totals and counts always cover the whole report; only ``size`` rows are
+    kept, so a report's length does not decide how much memory it takes.
+    """
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.count = 0
+        self._sums = dict.fromkeys(("spend", "clicks", "impressions", "conversions"), 0)
+        self._rows: list[dict] = []
+
+    def add(self, row: dict) -> None:
+        self.count += 1
+        for key in self._sums:
+            self._sums[key] += row[key]
+        self._rows.append(row)
+        if len(self._rows) >= 2 * self.size:
+            self._trim()
+
+    def _trim(self) -> None:
+        # The sort is stable: rows with the same spend keep the report's order.
+        self._rows.sort(key=lambda r: r["spend"], reverse=True)
+        del self._rows[self.size:]
+
+    @property
+    def rows(self) -> list[dict]:
+        self._trim()
+        return self._rows
+
+    @property
+    def spend(self) -> float:
+        return round(self._sums["spend"], 2)
+
+    def totals(self, currency: str) -> dict:
+        return _totals([self._sums], currency)
+
+    def cut(self, name: str, narrower: str) -> dict:
+        """The fields that say rows are missing; empty when all of them are here."""
+        if self.count <= self.size:
+            return {}
+        return {
+            "truncated": True,
+            "truncated_note": (
+                f"These are the {self.size} {name} with the most spend out of {self.count}. Totals and "
+                f"insights cover all of them. For the others, {narrower}."
+            ),
+        }
 
 
 def _metrics(row: dict) -> dict:
@@ -817,6 +931,10 @@ def _totals(rows: list[dict], currency: str) -> dict:
     }
 
 
+# Statuses under which a row's entity does not serve any more.
+_NOT_SERVING = frozenset({"Paused", "Deleted", "BudgetPaused", "BudgetAndManualPaused", "Expired"})
+
+
 def get_microsoft_performance(
     config: AdLoopConfig,
     *,
@@ -851,39 +969,41 @@ def get_microsoft_performance(
     raw = _report(config, meta, _PERFORMANCE_LEVELS[level], columns, start, end,
                   aggregation=aggregation, scope_campaign_id=campaign_id.strip())
 
-    rows = []
+    name_key = {"campaign": "campaign_name", "ad_group": "ad_group_name", "keyword": "keyword", "ad": "ad_id"}.get(level)
+    found, zero, budget_lost = _TopSpend(MAX_REPORT_ROWS), _TopSpend(10), _TopSpend(5)
+    paused = 0
     for r in raw:
         row = {_ID_RENAMES[k]: v for k, v in r.items() if k in _ID_RENAMES}
         row.update(_metrics(r))
         row["currency"] = meta["currency"]
-        rows.append(row)
-    rows.sort(key=lambda x: x["spend"], reverse=True)
+        found.add(row)
+        if name_key and not breakdown and row["spend"] > 0 and not row["conversions"]:
+            zero.add(row)
+        if (row.get("lost_to_budget_pct") or 0) >= 20 and row["conversions"]:
+            budget_lost.add(row)
+        if row["spend"] > 0 and _NOT_SERVING & {
+            row.get("campaign_status"), row.get("ad_group_status"), row.get("keyword_status"), row.get("ad_status"),
+        }:
+            paused += 1
+    rows = found.rows
 
     insights: list[str] = []
-    name_key = {"campaign": "campaign_name", "ad_group": "ad_group_name", "keyword": "keyword", "ad": "ad_id"}.get(level)
-    zero = [r for r in rows if r["spend"] > 0 and not r["conversions"]] if name_key and not breakdown else []
-    if zero:
+    if zero.count:
         insights.append(
-            f"{len(zero)} {level.replace('_', ' ')}(s) spent {round(sum(r['spend'] for r in zero), 2)} "
+            f"{zero.count} {level.replace('_', ' ')}(s) spent {zero.spend} "
             f"{meta['currency']} with zero conversions: "
-            + ", ".join(str(r.get(name_key)) for r in zero[:5])
+            + ", ".join(str(r.get(name_key)) for r in zero.rows[:5])
             + ". Check get_microsoft_conversion_setup before cutting them: calls may convert "
             "outside Microsoft's view."
         )
-    budget_lost = [r for r in rows if (r.get("lost_to_budget_pct") or 0) >= 20 and r["conversions"]]
-    if budget_lost:
+    if budget_lost.count:
         insights.append(
-            f"{len(budget_lost)} converting {level.replace('_', ' ')}(s) lose 20%+ of impressions to "
-            "budget: " + ", ".join(f"{r.get(name_key)} ({r['lost_to_budget_pct']:g}%)" for r in budget_lost[:5]) + "."
+            f"{budget_lost.count} converting {level.replace('_', ' ')}(s) lose 20%+ of impressions to "
+            "budget: " + ", ".join(f"{r.get(name_key)} ({r['lost_to_budget_pct']:g}%)" for r in budget_lost.rows) + "."
         )
-    paused = [
-        r for r in rows if r["spend"] > 0
-        and {r.get("campaign_status"), r.get("ad_group_status"), r.get("keyword_status"), r.get("ad_status")}
-        & {"Paused", "Deleted", "BudgetPaused", "BudgetAndManualPaused", "Expired"}
-    ]
     if paused and not breakdown:
         insights.append(
-            f"{len(paused)} row(s) spent in this window but sit under a paused, deleted or "
+            f"{paused} row(s) spent in this window but sit under a paused, deleted or "
             "expired level now."
         )
     if not rows:
@@ -895,7 +1015,7 @@ def get_microsoft_performance(
         "breakdown": breakdown or None,
         "date_range": {"start": start.isoformat(), "end": end.isoformat(), "time_zone": meta["time_zone"]},
         "currency": meta["currency"],
-        "totals": _totals(rows, meta["currency"]),
+        "totals": found.totals(meta["currency"]),
         "insights": ([zone_note(meta["time_zone"])] if zone_note(meta["time_zone"]) else []) + insights,
         "note": (
             "Conversions are the account's conversion goals that count toward 'Conversions' "
@@ -904,10 +1024,11 @@ def get_microsoft_performance(
         ),
     }
     if compact:
-        result.update(compact=True, total_rows=len(rows), rows_top_spend=rows[:10],
-                      zero_conversion_spenders=zero[:10])
+        result.update(compact=True, total_rows=found.count, rows_top_spend=rows[:10],
+                      zero_conversion_spenders=zero.rows)
     else:
-        result.update(rows=rows, total_rows=len(rows))
+        result.update(rows=rows, total_rows=found.count,
+                      **found.cut("rows", "pass campaign_id, a shorter date range or a higher level, or drop the breakdown"))
     return result
 
 
@@ -931,7 +1052,8 @@ def get_microsoft_search_terms(
     ]
     raw = _report(config, meta, "SearchQueryPerformanceReportRequest", columns, start, end,
                   scope_campaign_id=campaign_id.strip())
-    rows = []
+    found, waste, converters = _TopSpend(MAX_REPORT_ROWS), _TopSpend(25), _TopSpend(10)
+    loose = 0
     for r in raw:
         row = {
             "search_term": r.get("SearchQuery"),
@@ -944,22 +1066,25 @@ def get_microsoft_search_terms(
             "ad_group_status": r.get("AdGroupStatus"),
         }
         row.update(_metrics(r))
-        rows.append(row)
-    rows.sort(key=lambda x: x["spend"], reverse=True)
-    waste = [r for r in rows if r["clicks"] >= max(int(min_clicks or 1), 1) and not r["conversions"]]
-    converters = [r for r in rows if r["conversions"]]
+        found.add(row)
+        if row["conversions"]:
+            converters.add(row)
+        elif row["clicks"] >= max(int(min_clicks or 1), 1):
+            waste.add(row)
+        if row["keyword_match_type"] in ("Exact", "Phrase") and row["delivered_match_type"] == "Broad":
+            loose += 1
+    rows = found.rows
 
     insights: list[str] = []
-    if waste:
+    if waste.count:
         insights.append(
-            f"{len(waste)} search term(s) with {min_clicks}+ clicks and no conversion cost "
-            f"{round(sum(r['spend'] for r in waste), 2)} {meta['currency']}; review them as "
+            f"{waste.count} search term(s) with {min_clicks}+ clicks and no conversion cost "
+            f"{waste.spend} {meta['currency']}; review them as "
             "negative keyword candidates (calls may convert outside Microsoft's view)."
         )
-    loose = [r for r in rows if r["keyword_match_type"] in ("Exact", "Phrase") and r["delivered_match_type"] == "Broad"]
     if loose:
         insights.append(
-            f"{len(loose)} term(s) matched exact/phrase keywords as broad (close variants); "
+            f"{loose} term(s) matched exact/phrase keywords as broad (close variants); "
             "check them for intent drift."
         )
     if not rows:
@@ -969,14 +1094,15 @@ def get_microsoft_search_terms(
         "ad_account_id": meta["ad_account_id"],
         "date_range": {"start": start.isoformat(), "end": end.isoformat()},
         "currency": meta["currency"],
-        "totals": _totals(rows, meta["currency"]),
+        "totals": found.totals(meta["currency"]),
         "insights": ([zone_note(meta["time_zone"])] if zone_note(meta["time_zone"]) else []) + insights,
     }
     if compact:
-        result.update(compact=True, total_terms=len(rows), top_by_spend=rows[:25],
-                      waste_candidates=waste[:25], top_converters=converters[:10])
+        result.update(compact=True, total_terms=found.count, top_by_spend=rows[:25],
+                      waste_candidates=waste.rows, top_converters=converters.rows)
     else:
-        result.update(search_terms=rows, total_terms=len(rows))
+        result.update(search_terms=rows, total_terms=found.count,
+                      **found.cut("search terms", "pass campaign_id or a shorter date range"))
     return result
 
 
@@ -1027,6 +1153,13 @@ def get_microsoft_location_performance(
             "came from people searching about the area from elsewhere (location of interest). "
             "Set the campaign's location intent to 'PeopleIn' to stop that."
         )
+    missing = {
+        "truncated": True,
+        "truncated_note": (
+            f"These are the {MAX_REPORT_ROWS} locations with the most spend out of {len(rows)}. Totals and "
+            "insights cover all of them. For the others, pass campaign_id or group by state."
+        ),
+    } if len(rows) > MAX_REPORT_ROWS else {}
     return {
         "ad_account_id": meta["ad_account_id"],
         "date_range": {"start": start.isoformat(), "end": end.isoformat()},
@@ -1035,7 +1168,8 @@ def get_microsoft_location_performance(
         "totals": {"spend": total_spend, "clicks": sum(r["clicks"] for r in rows),
                    "conversions": round(sum(r["conversions"] for r in rows), 2),
                    "spend_from_location_of_interest": interest_spend},
-        "locations": rows,
+        "locations": rows[:MAX_REPORT_ROWS],
+        **missing,
         "insights": ([zone_note(meta["time_zone"])] if zone_note(meta["time_zone"]) else []) + insights,
         "note": "Location type 'Physical location' is where the person was; 'Location of interest' is what they searched about.",
     }
@@ -1258,8 +1392,9 @@ def load_geo_locations(config: AdLoopConfig, *, account: str = "", customer: str
             meta_path.write_text(_json.dumps({"modified": modified}))
         except OSError:
             pass
-    rows = _client.parse_csv(data)
-    headers = list(rows[0]) if rows else []
+    rows = _client.iter_csv(data)
+    first = next(rows, {})
+    headers = list(first)
     id_col = _geo_column(headers, "location id", "id")
     name_col = _geo_column(headers, "display name", "name")
     type_col = _geo_column(headers, "type")
@@ -1271,7 +1406,7 @@ def load_geo_locations(config: AdLoopConfig, *, account: str = "", customer: str
             "type": r.get(type_col) if type_col else None,
             "status": r.get(status_col) if status_col else None,
         }
-        for r in rows if id_col and str(r.get(id_col) or "").strip()
+        for r in itertools.chain([first], rows) if id_col and str(r.get(id_col) or "").strip()
     ]
     _GEO_CACHE.update(modified=modified, rows=out)
     return out
