@@ -770,7 +770,9 @@ def _threads(config: AdLoopConfig, ad_set: dict, instagram_id: str, chosen: str)
         except MetaAdsApiError as exc:
             if exc.kind == "rate_limited":
                 raise
-            answer = {}
+            # Meta answers this only with two more permissions; it takes the ad without the account all the same.
+            return "", ("Meta doesn't tell AdLoop which Threads account belongs to the Instagram account. It accepts the ad "
+                        "without one, but may then leave Threads out. threads_account_id names the account.")
         row = next(iter(_dicts(answer.get("data"))), answer)
         if found := str(row.get("threads_user_id") or ""):
             return found, None

@@ -12,7 +12,7 @@ import pytest
 from adloop import server
 from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
-from tests.test_meta_ads import account, config, graph  # noqa: F401 - fixtures
+from tests.test_meta_ads import account, config, graph, graph_error  # noqa: F401 - fixtures
 from tests.test_meta_create import ads, sent  # noqa: F401 - fixtures
 from tests.test_meta_write import _apply, campaign, meta  # noqa: F401 - fixtures
 from tests.test_meta_write import ad_set as an_ad_set
@@ -76,6 +76,8 @@ def test_an_ad_on_threads_finds_the_account_behind_instagram(ads, config):  # no
 def test_an_ad_on_threads_without_an_account_says_so(ads, config):  # noqa: F811
     ads.on("900/connected_threads_user", {"data": []})
     assert any("threads_account_id" in w for w in _threads_ad(ads, config)["warnings"])
+    ads.on("900/connected_threads_user", graph_error(100, "(#100) You do not have permission to access this field."))
+    assert any("Meta doesn't tell" in w for w in _threads_ad(ads, config)["warnings"])
     ads.on("act_100/promote_pages", {"data": [{"id": "700", "name": "Shop", "is_published": True}]})
     refused = _threads_ad(ads, config, places=("facebook", "threads"), threads_account_id="950")
     assert "together with its Instagram account" in refused["error"]

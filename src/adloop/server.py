@@ -11308,7 +11308,9 @@ def draft_meta_ad(
         instagram_account_id: The Instagram account the ad runs under there.
             Empty uses the one linked to the page; the preview names it.
         threads_account_id: The Threads account behind that Instagram
-            account, for ad sets that name Threads. Empty looks it up.
+            account, for ad sets that name Threads. Empty looks it up; Meta
+            answers only a token that also has instagram_basic and
+            threads_business_basic.
         message: Primary text, about 125 characters before Meta cuts it off.
         headline: About 40 characters.
         description: About 30 characters; not shown everywhere.
