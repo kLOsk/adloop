@@ -166,8 +166,11 @@ def _account_label(meta: dict) -> str:
     return f"{meta.get('name')} ({meta['ad_account_id']})"
 
 
-def may_not_change(config: AdLoopConfig) -> dict | None:
-    """An error when Meta lists the token's permissions and the one for changes is missing.
+def may_not_change(config: AdLoopConfig, *, also: tuple[str, ...] = ()) -> dict | None:
+    """An error when Meta lists the token's permissions and one that is needed is missing.
+
+    ``also`` names permissions besides the one for changes: an ad speaks for a
+    page, which takes access to pages.
 
     Asked before the draft: a change nobody can apply should not be approved
     first. Tokens that cannot list their permissions are left to Meta's answer.
@@ -179,23 +182,30 @@ def may_not_change(config: AdLoopConfig) -> dict | None:
     except MetaAdsApiError:
         return None
     granted = {str(p.get("permission")) for p in _dicts(payload.get("data")) if p.get("status") == "granted"}
-    if not granted or WRITE_SCOPE in granted:
+    missing = [scope for scope in (WRITE_SCOPE, *also) if scope not in granted]
+    if not granted or not missing:
         return None
+    if WRITE_SCOPE in missing:
+        error = f"The Meta connection can only read: its token has no {WRITE_SCOPE} permission."
+    else:
+        error = f"The Meta connection may not use your pages: its token has no {' and no '.join(missing)} permission."
     return {
-        "error": f"The Meta connection can only read: its token has no {WRITE_SCOPE} permission.",
+        "error": error,
         "hint": (
             "Make the change in Meta's Ads Manager."
             if deployment_mode() == "server"
-            else f"Create a token with {WRITE_SCOPE} as well as ads_read, then run `adloop meta-login` again."
+            else f"Create a token with {', '.join(missing)} as well as ads_read, then run `adloop meta-login` again."
         ),
-        "auth_error": "META_ADS_READ_ONLY_TOKEN",
+        "auth_error": "META_ADS_READ_ONLY_TOKEN" if WRITE_SCOPE in missing else "META_ADS_NO_PAGE_ACCESS",
     }
 
 
-def fetch(config: AdLoopConfig, account: str, entity_type: str, entity_id: str) -> dict | None:
+def fetch(
+    config: AdLoopConfig, account: str, entity_type: str, entity_id: str, *, fields: str = "",
+) -> dict | None:
     """The object as Meta stores it, or None when this ad account has none of that kind."""
     try:
-        entity = meta_get(config, entity_id, {"fields": _FIELDS[entity_type]})
+        entity = meta_get(config, entity_id, {"fields": fields or _FIELDS[entity_type]})
     except MetaAdsApiError as exc:
         # An unknown field means the id belongs to another kind of object.
         if exc.kind == "not_found" or "nonexisting field" in str(exc):
@@ -762,8 +772,11 @@ def _target(config: AdLoopConfig, plan: ChangePlan) -> dict:
 
 def preflight(config: AdLoopConfig, plan: ChangePlan) -> dict:
     """Read the target again and re-check the gates; sends nothing."""
+    from adloop.meta_ads import create
     from adloop.safety.guards import check_bid_increase, check_budget_cap
 
+    if plan.operation in create.OPERATIONS:
+        return create.preflight(config, plan)
     if plan.operation not in OPERATIONS:
         raise ValueError(f"Unknown Meta operation: {plan.operation}")
     data = plan.apply_payload()
@@ -812,8 +825,11 @@ def apply_plan(config: AdLoopConfig, plan: ChangePlan) -> dict:
     Runs :func:`preflight` again first: a dry run can be hours old, and the
     plan must still describe the live object when it is applied.
     """
+    from adloop.meta_ads import create
     from adloop.safety.outcomes import PartialApplyError
 
+    if plan.operation in create.OPERATIONS:
+        return create.apply_plan(config, plan)
     preflight(config, plan)
     data = plan.apply_payload()
     send: dict[str, Any] = data["send"]

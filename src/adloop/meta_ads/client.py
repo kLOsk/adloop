@@ -3,7 +3,7 @@
 - **Requests**: ``GET https://graph.facebook.com/{version}/{path}`` with the
   token in the ``Authorization`` header and ``appsecret_proof`` when an app
   secret is set. Changes go out as POST through :func:`meta_post`, which only
-  ``write.py`` calls; the other POST starts an insights report
+  ``write.py`` and ``create.py`` call; the other POST starts an insights report
   (:func:`insight_pages`) and changes nothing in the ad account.
 - **Paging**: Meta's ``paging.next`` links carry the access token in the URL,
   so they are never requested; the cursor is taken out and sent with a
@@ -83,12 +83,12 @@ def _user_agent() -> str:
 
 
 def _encode(params: dict[str, Any] | None) -> dict[str, str]:
-    """Graph parameters: lists and objects as JSON, empty values left out."""
+    """Graph parameters: lists, objects and true/false as JSON, empty values left out."""
     out: dict[str, str] = {}
     for key, value in (params or {}).items():
         if value is None or value == "":
             continue
-        out[key] = json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else str(value)
+        out[key] = json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list, bool)) else str(value)
     return out
 
 

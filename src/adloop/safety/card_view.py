@@ -264,6 +264,19 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "Die Anzeige wird pausiert angelegt. Sie wird ausgespielt, sobald du sie aktivierst und Microsoft sie "
         "freigegeben hat.",
     ),
+    "meta_create_campaign": (
+        "The campaign is created paused. Nothing runs until it, an ad set and an ad in it are enabled.",
+        "Die Kampagne wird pausiert angelegt. Nichts läuft, bis sie, eine Anzeigengruppe und eine Anzeige darin aktiviert "
+        "sind.",
+    ),
+    "meta_create_ad_set": (
+        "The ad set is created paused. Nothing runs until it and an ad in it are enabled.",
+        "Die Anzeigengruppe wird pausiert angelegt. Nichts läuft, bis sie und eine Anzeige darin aktiviert sind.",
+    ),
+    "meta_create_ad": (
+        "The ad is created paused. It runs once you enable it and Meta has approved it.",
+        "Die Anzeige wird pausiert angelegt. Sie läuft, sobald du sie aktivierst und Meta sie freigegeben hat.",
+    ),
     "add_keywords": _KEYWORDS_ENABLED,
     "add_to_negative_keyword_list": _LIST_BLOCKS,
     "create_sitelinks": _ASSETS_REVIEWED,

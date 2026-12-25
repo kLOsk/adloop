@@ -50,7 +50,7 @@ TOOLSETS: dict[str, str] = {
     "reddit": "Reddit Ads reads, writes, and planning",
     "microsoft_ads": "Microsoft Advertising (Bing) reads and campaign management",
     "linkedin_ads": "LinkedIn Ads reads and analytics",
-    "meta_ads": "Meta Ads (Facebook and Instagram) reads, insights and campaign changes",
+    "meta_ads": "Meta Ads (Facebook and Instagram) reads, insights, campaign creation and changes",
 }
 
 # Finer selections inside "ads" (issue #56): every ads tool also carries
@@ -10244,7 +10244,7 @@ def update_linkedin_lead_form(
 # ---------------------------------------------------------------------------
 # Meta Ads Tools
 # ---------------------------------------------------------------------------
-# Marketing API on the Graph API, read-only. ``ad_account_id`` falls back to
+# Marketing API on the Graph API. ``ad_account_id`` falls back to
 # meta_ads.ad_account_id.
 
 
@@ -10701,6 +10701,234 @@ def update_meta_ad_set(
 
     return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, daily_budget=daily_budget,
                  lifetime_budget=lifetime_budget, bid=bid, end_date=end_date, remove_end_date=remove_end_date)
+
+
+@_tool(title="Meta pages", annotations=_READONLY, tags={"meta_ads"})
+@_safe
+def list_meta_pages(ad_account_id: str = "") -> dict:
+    """Facebook pages and Instagram accounts a Meta ad account may advertise with.
+
+    Every ad names a page, so take its id from here before drafting one.
+    Needs a token with the pages_show_list and pages_manage_ads permissions.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+    """
+    from adloop.meta_ads.pages import list_meta_pages as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id)
+
+
+@_tool(title="Draft a Meta campaign", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_campaign(
+    ad_account_id: str = "",
+    name: str = "",
+    objective: str = "",
+    daily_budget: float | None = None,
+    bid_strategy: str = "",
+    spending_limit: float | None = None,
+    special_ad_categories: list[str] | None = None,
+    special_ad_countries: list[str] | None = None,
+) -> dict:
+    """Draft a new Meta campaign (preview only). It is created paused.
+
+    A campaign holds the objective and, if you want, the budget for all its
+    ad sets. Next steps: draft_meta_ad_set, then draft_meta_ad. Meta requires
+    a declaration for ads about housing, jobs, or loans, insurance and other
+    financial products; only the advertiser knows whether it applies. Needs
+    a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        name: Campaign name.
+        objective: awareness, traffic, engagement, leads or sales.
+        daily_budget: Budget for the whole campaign in the account currency,
+            which Meta spreads over the ad sets; capped by max_daily_budget.
+            Leave it out to give every ad set its own budget.
+        bid_strategy: Only with daily_budget: highest_volume (default),
+            cost_cap or bid_cap. The last two need a bid on every ad set.
+        spending_limit: Most the campaign may spend in all.
+        special_ad_categories: housing, employment or financial.
+        special_ad_countries: Two-letter codes of the countries those ads
+            run in; required with a special ad category.
+    """
+    from adloop.meta_ads.create import draft_meta_campaign as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, name=name, objective=objective,
+                 daily_budget=daily_budget, bid_strategy=bid_strategy, spending_limit=spending_limit,
+                 special_ad_categories=special_ad_categories, special_ad_countries=special_ad_countries)
+
+
+@_tool(title="Draft a Meta ad set", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_ad_set(
+    ad_account_id: str = "",
+    campaign_id: str = "",
+    name: str = "",
+    goal: str = "",
+    daily_budget: float | None = None,
+    lifetime_budget: float | None = None,
+    start_date: str = "",
+    end_date: str = "",
+    countries: list[str] | None = None,
+    locations: list[dict[str, Any]] | None = None,
+    exclude_locations: list[dict[str, Any]] | None = None,
+    age_min: int = 18,
+    age_max: int = 65,
+    gender: str = "",
+    languages: list[int] | None = None,
+    detailed: list[dict[str, str]] | None = None,
+    also_match: list[dict[str, str]] | None = None,
+    exclude_detailed: list[dict[str, str]] | None = None,
+    custom_audiences: list[str] | None = None,
+    exclude_custom_audiences: list[str] | None = None,
+    advantage_audience: bool = False,
+    platforms: list[str] | None = None,
+    pixel_id: str = "",
+    conversion_event: str = "",
+    attribution: str = "",
+    page_id: str = "",
+    bid_strategy: str = "",
+    bid: float | None = None,
+    beneficiary: str = "",
+    payer: str = "",
+) -> dict:
+    """Draft a new ad set in a Meta campaign (preview only): goal, audience, budget, dates. It is created paused.
+
+    The targeting arguments are those of estimate_meta_audience: size the
+    audience there first and pass the same values. The preview shows the
+    targeting in Meta's own words. The dry run lets Meta check the exact
+    request. Needs a token with the ads_management permission.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        campaign_id: The campaign (get_meta_campaigns or draft_meta_campaign).
+        name: Ad set name.
+        goal: What Meta works toward, by campaign objective, the first being
+            the default. awareness: reach, impressions, ad_recall,
+            video_views. traffic: landing_page_views, link_clicks, reach,
+            impressions. engagement: post_engagement, video_views,
+            conversions. leads: conversions, landing_page_views, link_clicks.
+            sales: conversions, value.
+        daily_budget: In the account currency, capped by max_daily_budget.
+            Leave both budgets out when the campaign holds the budget.
+        lifetime_budget: For the whole run; needs end_date, and its share per
+            day counts against the same cap.
+        start_date: First day, YYYY-MM-DD, in the account's time zone. Empty
+            starts as soon as it is enabled.
+        end_date: Last day, YYYY-MM-DD. Empty runs until paused.
+        countries: Two-letter codes, e.g. ["DE", "AT"].
+        locations: Smaller places from search_meta_targeting, e.g.
+            [{"type": "city", "key": "576134", "radius_km": 25}].
+        exclude_locations: Places to leave out, in the same form.
+        age_min: 13 to 65, default 18.
+        age_max: 13 to 65, where 65 means 65 and older.
+        gender: "men" or "women"; empty means all.
+        languages: Keys from search_meta_targeting with kind "languages".
+        detailed: Interests, behaviors and demographics, e.g.
+            [{"type": "interests", "id": "6003526234370"}].
+        also_match: A second list: people must match one of these as well.
+        exclude_detailed: People matching any of these are left out.
+        custom_audiences: Audience ids from get_meta_audiences.
+        exclude_custom_audiences: Audience ids to leave out.
+        advantage_audience: Let Meta also reach people outside the chosen
+            age, gender and interests. Off by default.
+        platforms: facebook, instagram, messenger, audience_network or
+            threads; empty leaves the placements to Meta.
+        pixel_id: For goals that count conversions; may be left out when the
+            account has one pixel (get_meta_conversion_setup).
+        conversion_event: For those goals: purchase, lead,
+            complete_registration, add_to_cart, initiate_checkout,
+            start_trial, subscribe, contact, schedule and others.
+        attribution: For the goals conversions and value: 1d_click,
+            7d_click, 1d_click_1d_view or 7d_click_1d_view.
+        page_id: For awareness goals: the page the ads are for
+            (list_meta_pages).
+        bid_strategy: highest_volume (default), cost_cap or bid_cap; only
+            when the ad set holds the budget.
+        bid: Cost goal or highest bid, for cost_cap and bid_cap.
+        beneficiary: Who the ads are for, required for people in the EU and
+            shown publicly by Meta: a name the advertiser gives. Empty uses
+            the account's default at Meta.
+        payer: Who pays for the ads; same rule.
+    """
+    from adloop.meta_ads.create import draft_meta_ad_set as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, campaign_id=campaign_id, name=name, goal=goal,
+                 daily_budget=daily_budget, lifetime_budget=lifetime_budget, start_date=start_date, end_date=end_date,
+                 countries=countries, locations=locations, exclude_locations=exclude_locations, age_min=age_min,
+                 age_max=age_max, gender=gender, languages=languages, detailed=detailed, also_match=also_match,
+                 exclude_detailed=exclude_detailed, custom_audiences=custom_audiences,
+                 exclude_custom_audiences=exclude_custom_audiences, advantage_audience=advantage_audience,
+                 platforms=platforms, pixel_id=pixel_id, conversion_event=conversion_event, attribution=attribution,
+                 page_id=page_id, bid_strategy=bid_strategy, bid=bid, beneficiary=beneficiary, payer=payer)
+
+
+@_tool(title="Draft a Meta ad", annotations=_WRITE, tags={"meta_ads"})
+@_safe
+def draft_meta_ad(
+    ad_account_id: str = "",
+    ad_set_id: str = "",
+    name: str = "",
+    page_id: str = "",
+    instagram_account_id: str = "",
+    message: str = "",
+    headline: str = "",
+    description: str = "",
+    link: str = "",
+    call_to_action: str = "",
+    image: str = "",
+    video: str = "",
+    video_id: str = "",
+    carousel_cards: list[dict[str, str]] | None = None,
+    existing_post: str = "",
+    url_tags: str = "",
+    meta_enhancements: bool = False,
+) -> dict:
+    """Draft a new ad in a Meta ad set (preview only): one image, a video, a carousel or an existing page post. It is created paused.
+
+    Meta reviews the ad before it runs. Its automatic changes to pictures
+    and texts are switched off unless meta_enhancements is set, so the ad
+    runs as previewed. Needs a token with the ads_management,
+    pages_show_list and pages_read_engagement permissions.
+
+    Args:
+        ad_account_id: Meta ad account id. Empty uses the config default.
+        ad_set_id: The ad set (get_meta_ad_sets or draft_meta_ad_set).
+        name: Ad name, shown in Ads Manager only.
+        page_id: The Facebook page the ad speaks for (list_meta_pages).
+        instagram_account_id: The Instagram account shown there. Empty shows
+            the page.
+        message: Primary text, about 125 characters before Meta cuts it off.
+        headline: About 40 characters.
+        description: About 30 characters; not shown everywhere.
+        link: Landing page.
+        call_to_action: Button: LEARN_MORE (default), SHOP_NOW, SIGN_UP,
+            SUBSCRIBE, DOWNLOAD, GET_OFFER, GET_QUOTE, CONTACT_US, BOOK_NOW,
+            APPLY_NOW, ORDER_NOW, BUY_NOW or NO_BUTTON.
+        image: Public image URL or "upload:<upload_id>" from upload_images
+            (self-hosted also a file path). JPEG or PNG, 1080 pixels wide or
+            more; square or 4:5 fits most places. With a video: its cover.
+        video: Public https URL of a video file, sent to Meta when applied.
+        video_id: A video already in the ad account's library.
+        carousel_cards: 2 to 10 cards, e.g. [{"image": "https://...",
+            "headline": "...", "description": "...", "link": "..."}]. link
+            and call_to_action default to those of the ad.
+        existing_post: A published page post as "<page id>_<post id>"; it
+            brings its own text, picture and link.
+        url_tags: Tags added to every link, e.g.
+            "utm_source=meta&utm_medium=paid_social&utm_campaign=spring".
+        meta_enhancements: Allow Meta to adapt the ad and to show it next to
+            other advertisers' ads.
+    """
+    from adloop.meta_ads.create import draft_meta_ad as _impl
+
+    return _impl(current_config(), ad_account_id=ad_account_id, ad_set_id=ad_set_id, name=name, page_id=page_id,
+                 instagram_account_id=instagram_account_id, message=message, headline=headline,
+                 description=description, link=link, call_to_action=call_to_action, image=image, video=video,
+                 video_id=video_id, carousel_cards=carousel_cards, existing_post=existing_post, url_tags=url_tags,
+                 meta_enhancements=meta_enhancements)
 
 
 # ---------------------------------------------------------------------------

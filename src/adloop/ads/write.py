@@ -3439,6 +3439,23 @@ def confirm_and_apply(
                 validation = _validate_with_google(config, plan)
         except Exception as e:
             error_message = _extract_error_message(e)
+            from adloop.safety.outcomes import PartialApplyError
+
+            if isinstance(e, PartialApplyError):
+                # A platform's check-only mode created something after all: the
+                # plan must not run again, and "nothing was changed" is untrue.
+                _retire_plan(plan)
+                unlogged = _log_apply_outcome(config, plan, "partial_apply", error_message, names=names)
+                return {
+                    "status": "PARTIAL_APPLY",
+                    "plan_id": plan.plan_id,
+                    "operation": plan.operation,
+                    "error": error_message,
+                    "created": e.created,
+                    "message": "The dry run changed the account, so the plan was retired. Read the account back "
+                    "before drafting anything again.",
+                    **unlogged,
+                }
             # Google reports per-conversion errors by request index; the upload
             # appliers translate them into CSV lines before raising.
             from adloop.ads.conversion_actions import PartialUploadError
@@ -3533,6 +3550,15 @@ def confirm_and_apply(
             response["note"] = (
                 f"The dry run re-read the {platform_label} settings and re-checked "
                 "the change; nothing was changed."
+            )
+        elif preflight_checks is not None and "checked_by_meta" in preflight_checks:
+            response["checks"] = preflight_checks
+            response["note"] = (
+                "Meta checked this request in its check-only mode and created nothing."
+                + (" The pictures go to Meta only when you apply." if preflight_checks.get("images") else "")
+                if preflight_checks["checked_by_meta"]
+                else "AdLoop checked the ad set, the page and the video link again. The video goes to Meta only "
+                "when you apply, so Meta checks the ad itself then. Nothing was created."
             )
         elif preflight_checks is not None:
             response["checks"] = preflight_checks
