@@ -190,22 +190,22 @@ def _base(pid, dimensions, metrics, start, end, conversions) -> dict:
 def _left_out(rows: list[dict], response, limit: int) -> dict:
     """How many rows GA4 has for one model, and a note when ``limit`` left some out.
 
-    The total is None when GA4 gives none, or one smaller than the rows it
-    returned. ``truncated`` is None when that leaves open whether rows are missing.
+    Fewer rows than ``limit`` are all there are, unless GA4 counts more. When
+    ``limit`` rows came back and GA4 gives no total, or one smaller than that,
+    the total and ``truncated`` are None: there may be more.
     """
     shown, total = len(rows), getattr(response, "row_count", 0) or 0
-    result = {"total_row_count": total if total >= shown else None}
     if total > shown:
-        result.update(truncated=True, truncated_note=(
+        return {"total_row_count": total, "truncated": True, "truncated_note": (
             f"These are {shown} of {total} rows, so adding them up can fall short of the total for the report. Google "
             "documents no order for them: a row left out can be larger than one shown. For the others, raise limit."
-        ))
-    elif total < shown and shown >= limit:
-        result.update(truncated=None, truncated_note=(
+        )}
+    if total < shown and shown >= limit:
+        return {"total_row_count": None, "truncated": None, "truncated_note": (
             f"GA4 did not say how many rows there are. It returned {shown}, as many as limit allows, so there may "
             "be more, and adding these up can fall short of the total for the report. Raise limit to find out."
-        ))
-    return result
+        )}
+    return {"total_row_count": shown}
 
 
 def _all_read(rows: list[dict], response) -> bool:

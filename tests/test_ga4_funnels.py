@@ -469,11 +469,18 @@ class TestOneModelWithMoreRowsThanTheLimit:
         assert "did not say how many rows" in note and "returned 50" in note and "there may be more" in note
         assert "can fall short of the total" in note
 
-    @pytest.mark.parametrize("row_count", ["missing", None, 0])
-    def test_fewer_rows_than_the_limit_without_a_total(self, config, row_count):
+    # GA4 returned fewer rows than it was allowed to, so these are all of them,
+    # also when its own count is lower than the rows it returned.
+    @pytest.mark.parametrize("row_count", ["missing", None, 0, 48])
+    def test_fewer_rows_than_the_limit_are_complete_without_a_total(self, config, row_count):
         result = _one_model(config, _sources(49), row_count=row_count)
-        assert (result["row_count"], result["total_row_count"]) == (49, None)
+        assert (result["row_count"], result["total_row_count"]) == (49, 49)
         assert "truncated" not in result and "truncated_note" not in result
+
+    def test_a_total_above_the_rows_is_reported_also_below_the_limit(self, config):
+        result = _one_model(config, _sources(49), row_count=60)
+        assert (result["row_count"], result["total_row_count"], result["truncated"]) == (49, 60, True)
+        assert "49 of 60 rows" in result["truncated_note"]
 
     @pytest.mark.parametrize("row_count", ["missing", None, 0])
     def test_no_rows_and_no_total(self, config, row_count):
