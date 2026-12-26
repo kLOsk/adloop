@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from adloop.safety.card_pictures import PICTURE_TOOL, picture_rows
+
 if TYPE_CHECKING:
     from adloop.safety.preview import ChangePlan
 
@@ -217,6 +219,8 @@ def with_card(result: Any) -> Any:
     meta = {"plan_id": plan.plan_id, "code": approval_code(plan), "tool": APPROVE_TOOL}
     if (view := _card_view(plan)) is not None:
         meta["view"] = view
+        if any(row.get("kind") in ("feed", "pictures") for row in view["rows"]):
+            meta["picture_tool"] = PICTURE_TOOL
     return ToolResult(
         content=[TextContent(type="text", text=json.dumps(preview, default=str))],
         structured_content=preview,
@@ -406,8 +410,19 @@ def _card_view(plan: ChangePlan) -> dict | None:
     try:
         from adloop.safety.card_view import card_view
 
-        view = card_view(plan.changes, _AccountLookup(plan),
-                         operation=plan.operation, entity_type=plan.entity_type)
+        try:
+            pictures = picture_rows(plan)
+        except Exception:  # noqa: BLE001 - the rows without pictures still say what changes
+            pictures = []
+        changes = plan.changes
+        if pictures and changes.get("summary"):
+            # The pictures and the summary lines say what the files' raw data repeats.
+            changes = {k: v for k, v in changes.items() if k not in ("images", "field_types")}
+        view = card_view(changes, _AccountLookup(plan), operation=plan.operation, entity_type=plan.entity_type)
+        if any(row["kind"] == "feed" for row in pictures):
+            # The ad with its picture takes the place of the text-only one.
+            view["rows"] = [row for row in view["rows"] if row["kind"] != "ad"]
+        view["rows"] = pictures + view["rows"]
         json.dumps(view)
         return view
     except Exception:
