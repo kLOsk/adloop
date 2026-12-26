@@ -760,7 +760,7 @@ async def test_a_plan_the_view_cannot_describe_still_gets_its_card(config, monke
 
 def test_the_card_draws_every_kind_of_row_and_keeps_the_old_listing():
     html = card_html()
-    for kind in ("change", "list", "table", "stack", "group", "code", "unset", "ad"):
+    for kind in ("change", "list", "table", "stack", "group", "code", "unset", "ad", "feed", "pictures"):
         assert f'row.kind === "{kind}"' in html, kind
     assert "view: meta.view" in html
     assert "view.title" in html and "effect[lang]" in html

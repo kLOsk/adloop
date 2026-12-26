@@ -27,6 +27,7 @@ from adloop.safety.approval import (
     is_app_only,
     with_card,
 )
+from adloop.safety.card_pictures import PICTURE_TOOL
 
 # openWorldHint: every tool talks to an external service (Google, Reddit,
 # a live web page), which directories such as ChatGPT's require to be said.
@@ -283,6 +284,7 @@ mcp.add_transform(ViewMeta())
 # App-only tools and the card that calls each one.
 _APP_ONLY_TOOLS = {
     APPROVE_TOOL: "AdLoop approval card",
+    PICTURE_TOOL: "AdLoop approval card",
     STORE_UPLOAD_TOOL: "AdLoop upload card",
 }
 
@@ -296,10 +298,11 @@ class _AppOnlyToolsForCardClients(Middleware):
 
     Calls are a different matter. Some apps send a card's own click without
     the extension declaration (the Claude iOS app does), so refusing every
-    call from an "app without cards" breaks the card itself. approve_change
-    needs no such check: it only acts on the plan's one-time code, which
-    goes to the card and never into the model's context. The upload card's
-    tool passes with the declaration or its own code from upload_images.
+    call from an "app without cards" breaks the card itself. The approval
+    card's tools need no such check: they only act on the plan's one-time
+    code, which goes to the card and never into the model's context. The
+    upload card's tool passes with the declaration or its own code from
+    upload_images.
     """
 
     async def on_list_tools(self, context, call_next):
@@ -315,7 +318,7 @@ class _AppOnlyToolsForCardClients(Middleware):
 
             if upload_code_valid((context.message.arguments or {}).get("code", "")):
                 card = None
-        if card and context.message.name != APPROVE_TOOL and not client_shows_cards():
+        if card and context.message.name not in (APPROVE_TOOL, PICTURE_TOOL) and not client_shows_cards():
             from fastmcp.exceptions import ToolError
 
             raise ToolError(f"{context.message.name} can only be called from the {card}.")
@@ -8173,6 +8176,52 @@ def approve_change(
         }
     with card_click():
         return _impl(config, plan_id=plan_id, dry_run=action == "test")
+
+
+@_tool(
+    title="Load a picture for the approval card",
+    annotations=_READONLY,
+    tags={"core"},
+    meta={"ui": {"resourceUri": CARD_URI, "visibility": ["app"]}},
+)
+@_safe
+def load_card_picture(plan_id: str, code: str, picture: int = 0, offset: int = 0) -> dict:
+    """Load a picture of a previewed change for its approval card.
+
+    Called only by the AdLoop approval card, which shows the ad with its
+    picture; AI apps keep this tool out of the model's tool list. Returns the
+    picture in parts and changes nothing.
+
+    Args:
+        plan_id: The plan shown on the card.
+        code: The card's approval code for this plan.
+        picture: The picture's number on the card, from 0.
+        offset: Where the next part starts (next_offset of the last answer).
+    """
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+
+    from adloop.safety.approval import code_matches
+    from adloop.safety.card_pictures import PictureChangedError, PictureError, load_picture
+    from adloop.safety.preview import get_plan
+
+    plan = get_plan(plan_id)
+    if plan is None:
+        # Usual when an old chat is opened again, so not an error.
+        return {"status": "NOT_PENDING"}
+    if not code_matches(plan, code):
+        return {"error": "This card does not match the change. Draft the change again."}
+    try:
+        part = load_picture(current_config(), plan, picture, offset)
+    except PictureChangedError as exc:
+        return {"status": "CHANGED", "message": str(exc)}
+    except PictureError as exc:
+        return {"status": "UNAVAILABLE", "message": str(exc)}
+    # The text names the picture; the bytes travel once, in the structured part.
+    return ToolResult(
+        content=[TextContent(type="text", text=f"Picture {picture}: {part['mime_type']}, {part['bytes']} bytes")],
+        structured_content=part,
+    )
 
 
 # ---------------------------------------------------------------------------
