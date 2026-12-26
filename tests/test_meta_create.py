@@ -551,7 +551,7 @@ def test_the_card_shows_a_carousels_cards_and_a_video_without_a_picture(ads, con
     cards = [{"image": f"https://example.com/{i}.png", "headline": f"Card {i}"} for i in (1, 2, 3)]
     row, = _shown_ad(ad(config, image="", headline="", carousel_cards=cards))
     assert [(p["n"], p["headline"]) for p in row["pictures"]] == [(0, "Card 1"), (1, "Card 2"), (2, "Card 3")]
-    film, = _shown_ad(ad(config, image="", video_url="https://example.com/a.mp4"))
+    film, = _shown_ad(ad(config, image="", video="https://example.com/a.mp4"))
     assert film["video"] == 1 and "pictures" not in film
 
 

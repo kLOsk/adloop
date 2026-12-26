@@ -20,7 +20,7 @@ from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.auth import MetaAdsApiError
 from adloop.meta_ads.client import Rows, meta_get, meta_post, read_rows
-from adloop.meta_ads.read import _dict, _dicts, _list_cut, _metrics, _num, _numeric_id, _today, account_meta
+from adloop.meta_ads.read import _dict, _dicts, _list_cut, _metrics, _num, _numeric_id, account_meta
 
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
@@ -115,7 +115,7 @@ def _figures(config: AdLoopConfig, account: str, study: dict, zone: str) -> None
     """Add the figures of the test's own period to each version."""
     level = next((v["level"] for v in study["versions"] if v["level"]), None)
     start = (study["start"] or "")[:10]
-    today, _ = _today(zone)
+    today, _ = W._today(zone)
     if not level or not start or start > today.isoformat():
         return
     until = min((study["end"] or today.isoformat())[:10], today.isoformat())
@@ -156,7 +156,7 @@ def get_meta_ab_tests(config: AdLoopConfig, *, ad_account_id: str = "", ab_test_
     wanted = _numeric_id("ab_test_id", ab_test_id)
     meta = account_meta(config, ad_account_id)
     account, currency = meta["ad_account_id"], str(meta.get("currency") or "")
-    _day, zone = _today(meta.get("time_zone"))
+    _day, zone = W._today(meta.get("time_zone"))
     insights: list[str] = []
     if wanted:
         study = _own_test(config, account, wanted)
