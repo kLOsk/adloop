@@ -116,6 +116,16 @@ def _reddit_ad(plan: ChangePlan) -> list[dict]:
     return [picture({"link": str(link)}) for link in links if link]
 
 
+def _meta_ad(plan: ChangePlan) -> list[dict]:
+    creative = plan.apply_only_payload.get("creative")
+    return _files(creative.get("images")) if isinstance(creative, dict) else []
+
+
+def _meta_new_picture(plan: ChangePlan) -> list[dict]:
+    new = plan.apply_only_payload.get("picture")
+    return [picture(new, "New picture")] if isinstance(new, dict) else []
+
+
 _PICTURES: dict[str, Callable[[ChangePlan], list[dict]]] = {
     "create_image_assets": lambda plan: _files(plan.changes.get("images")),
     "create_library_image_assets": lambda plan: _files(plan.changes.get("images")),
@@ -125,6 +135,8 @@ _PICTURES: dict[str, Callable[[ChangePlan], list[dict]]] = {
     "create_demand_gen_ad": lambda plan: _asset_slots(plan.changes),
     "reddit_create_ad": _reddit_ad,
     "microsoft_add_image_extension": lambda plan: _files(plan.apply_only_payload.get("image_payloads")),
+    "meta_create_ad": _meta_ad,
+    "meta_update_ad": _meta_new_picture,
 }
 
 
@@ -203,11 +215,38 @@ def _reddit_example(plan: ChangePlan, pictures: list[dict]) -> dict | None:
     return row
 
 
+def _button(call_to_action: Any) -> str:
+    """'LEARN_MORE' -> 'Learn more'."""
+    return str(call_to_action or "").replace("_", " ").capitalize()
+
+
+def _meta_example(plan: ChangePlan, pictures: list[dict]) -> dict | None:
+    creative = plan.apply_only_payload.get("creative")
+    if not isinstance(creative, dict) or creative.get("existing_post"):
+        return None  # Meta shows the post as it is; the plan holds only its id
+    page = re.sub(r"\s*\(\d+\)$", "", str(plan.changes.get("page") or ""))
+    shared = {"name": page if not page.isdigit() else "", "message": creative.get("message")}
+    if creative.get("format") == "carousel":
+        cards = _dicts(creative.get("cards"))
+        return feed(**shared, pictures=[
+            _shown(pictures, n, headline=card.get("headline"), description=card.get("description"),
+                   button=_button(card.get("call_to_action")))
+            for n, card in enumerate(cards[: len(pictures)])
+        ])
+    row = feed(**shared, pictures=[_shown(pictures, 0)] if pictures else [], url=_host(creative.get("link")),
+               headline=creative.get("headline"), description=creative.get("description"),
+               button=_button(creative.get("call_to_action")))
+    if creative.get("format") == "video":
+        row["video"] = 1
+    return row
+
+
 _EXAMPLES: dict[str, Callable[[ChangePlan, list[dict]], dict | None]] = {
     "create_pmax_campaign": _google_example,
     "create_asset_group": _google_example,
     "create_demand_gen_ad": _google_example,
     "reddit_create_ad": _reddit_example,
+    "meta_create_ad": _meta_example,
 }
 
 

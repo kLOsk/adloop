@@ -220,3 +220,14 @@ def test_the_card_pairs_old_and_new(ready, config):  # noqa: F811
     view = card_view(draft["changes"], operation="meta_update_ad", entity_type="ad")
     row = next(r for r in view["rows"] if r["label"] == "Message")
     assert "Old text" in json.dumps(row) and "New text" in json.dumps(row) and view["title"] == "Update ad"
+
+
+def test_the_card_shows_the_new_picture(ready, config):  # noqa: F811
+    from adloop.safety.card_pictures import picture_rows
+    from adloop.safety.preview import get_plan
+
+    draft = E.draft_meta_ad_update(config, ad_id="30", image="https://example.com/b.png")
+    row, = picture_rows(get_plan(draft["plan_id"]))
+    assert row["kind"] == "pictures" and row["pictures"][0]["label"] == "New picture"
+    words = E.draft_meta_ad_update(config, ad_id="30", message="New text")
+    assert picture_rows(get_plan(words["plan_id"])) == []

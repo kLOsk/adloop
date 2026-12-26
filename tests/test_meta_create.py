@@ -17,6 +17,7 @@ from adloop.ads.write import confirm_and_apply
 from adloop.meta_ads import create as C
 from adloop.meta_ads import write as W
 from adloop.meta_ads.pages import list_meta_pages
+from adloop.safety.card_pictures import picture_rows
 from adloop.safety.card_view import _effect, card_view
 from adloop.safety.outcomes import PartialApplyError
 from adloop.safety.preview import get_plan
@@ -527,3 +528,35 @@ def test_the_card_names_metas_own_switches(ads, config):  # noqa: F811
     assert labels["Automatic changes by Meta"] == "No" and labels["Page"] == "Shop (700)" and labels["Headline"] == "Shop"
     labels = {r["label"] for r in card_view(ad_set(config)["changes"], operation="meta_create_ad_set")["rows"]}
     assert {"Advantage+ audience", "Targeting", "Daily budget"} <= labels
+
+
+# ---------------------------------------------------------------------------
+# The ad on its approval card
+# ---------------------------------------------------------------------------
+
+
+def _shown_ad(draft):
+    return picture_rows(get_plan(draft["plan_id"]))
+
+
+def test_the_card_shows_the_ad_with_its_page_and_picture(ads, config):  # noqa: F811
+    row, = _shown_ad(ad(config, call_to_action="LEARN_MORE", description="Free returns"))
+    assert row == {
+        "label": "Example", "kind": "feed", "text": "Hello · Shop · Free returns", "name": "Shop", "message": "Hello",
+        "pictures": [{"n": 0, "ratio": 1.0, "size": "1080x1080"}], "url": "example.com", "headline": "Shop",
+        "description": "Free returns", "button": "Learn more"}
+
+
+def test_the_card_shows_a_carousels_cards_and_a_video_without_a_picture(ads, config):  # noqa: F811
+    cards = [{"image": f"https://example.com/{i}.png", "headline": f"Card {i}"} for i in (1, 2, 3)]
+    row, = _shown_ad(ad(config, image="", headline="", carousel_cards=cards))
+    assert [(p["n"], p["headline"]) for p in row["pictures"]] == [(0, "Card 1"), (1, "Card 2"), (2, "Card 3")]
+    film, = _shown_ad(ad(config, image="", video_url="https://example.com/a.mp4"))
+    assert film["video"] == 1 and "pictures" not in film
+
+
+def test_an_existing_post_has_no_example(ads, config):  # noqa: F811
+    ads.on("700_55", {"id": "700_55", "is_eligible_for_promotion": True})
+    draft = C.draft_meta_ad(config, name="Post", ad_set_id="20", existing_post="700_55")
+    assert "plan_id" in draft, draft
+    assert _shown_ad(draft) == []
