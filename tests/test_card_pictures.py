@@ -190,6 +190,8 @@ def test_a_picture_arrives_in_parts_that_join_and_is_fetched_once(config, web):
     assert len(parts) == 3
     # The card joins the text, so no part but the last may be padded.
     assert base64.b64decode("".join(parts), validate=True) == data
+    # Drawing the card again within a minute asks the advertiser's server no second time.
+    cp.load_picture(config, plan, 0)
     assert asked == ["https://e.com/a.png"]
 
 

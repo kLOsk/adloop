@@ -259,12 +259,9 @@ class _Recent:
             if size <= self._limit:
                 self._entries[key] = (now + self._seconds, size, value)
 
-    def drop(self, key: tuple) -> None:
-        with self._lock:
-            self._entries.pop(key, None)
 
-
-# Pictures of more than one part, so the advertiser's server is asked once.
+# Pictures read a moment ago: the parts of one picture, or a card drawn again,
+# ask the advertiser's server only once.
 _loaded = _Recent(limit=3 * MAX_PICTURE_BYTES, seconds=60)
 # Where Google keeps the pictures of a plan's asset ids.
 _addresses = _Recent(limit=200, seconds=300)
@@ -330,8 +327,7 @@ def load_picture(config: AdLoopConfig, plan: ChangePlan, n: int, offset: int = 0
             raise
         except Exception as exc:  # noqa: BLE001 - a picture that cannot be read must not look like a broken card
             raise PictureError(str(exc)) from exc
-        if len(data) > CHUNK_BYTES:
-            _loaded.put(key, found, len(data))
+        _loaded.put(key, found, len(data))
     mime_type, data = found
     start = max(offset, 0)
     end = start + CHUNK_BYTES
@@ -341,6 +337,4 @@ def load_picture(config: AdLoopConfig, plan: ChangePlan, n: int, offset: int = 0
     }
     if end < len(data):
         part["next_offset"] = end
-    else:
-        _loaded.drop(key)
     return part
