@@ -26,7 +26,8 @@ _REDDIT_STATUS = {"PAUSED": "paused", "ACTIVE": "enabled", "ARCHIVED": "archived
 # update_campaign keys that change who sees the ads or how much they cost;
 # URL options and tracking templates do not move traffic.
 _TARGETING_KEYS = (
-    "geo_target_ids", "geo_exclude_ids", "language_ids", "location_option", "negative_location_option",
+    "geo_target_ids", "radius_targets", "geo_exclude_ids", "language_ids", "location_option",
+    "negative_location_option",
 )
 _NETWORK_KEYS = ("search_partners_enabled", "display_network_enabled")
 

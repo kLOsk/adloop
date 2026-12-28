@@ -207,12 +207,6 @@ SKILL_REPLACEMENTS: list[tuple[str, str]] = [
         "`get_gaql_reference`",
     ),
     (
-        "- Geo: `SELECT campaign_criterion.location.geo_target_constant FROM "
-        "campaign_criterion WHERE campaign.id = {id} AND "
-        "campaign_criterion.type = 'LOCATION'`",
-        "- Geo: the query for a campaign's locations in `get_gaql_reference`",
-    ),
-    (
         "- Language: `SELECT campaign_criterion.language.language_constant FROM "
         "campaign_criterion WHERE campaign.id = {id} AND "
         "campaign_criterion.type = 'LANGUAGE'`",

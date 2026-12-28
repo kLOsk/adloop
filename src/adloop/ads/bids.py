@@ -429,14 +429,18 @@ def _campaign_state(client: object, cid: str, campaign_id: str) -> dict | None:
     strategy = _enum_name(campaign.bidding_strategy_type)
     target_cpa = int(getattr(campaign.maximize_conversions, "target_cpa_micros", 0) or 0)
     criteria = []
+    from adloop.ads.gaql import _extract_field
+    from adloop.ads.locations import PROXIMITY_FIELDS, radius_from_row, radius_text
+
     for row in _search(client, cid, (
         "SELECT campaign_criterion.criterion_id, campaign_criterion.type, campaign_criterion.negative, "
         "campaign_criterion.bid_modifier, campaign_criterion.device.type, "
         "campaign_criterion.location.geo_target_constant, campaign_criterion.ad_schedule.day_of_week, "
         "campaign_criterion.ad_schedule.start_hour, campaign_criterion.ad_schedule.start_minute, "
-        "campaign_criterion.ad_schedule.end_hour, campaign_criterion.ad_schedule.end_minute "
+        "campaign_criterion.ad_schedule.end_hour, campaign_criterion.ad_schedule.end_minute, "
+        f"{', '.join(PROXIMITY_FIELDS)} "
         f"FROM campaign_criterion WHERE campaign.id = {campaign_id} "
-        "AND campaign_criterion.type IN ('DEVICE', 'LOCATION', 'AD_SCHEDULE') "
+        "AND campaign_criterion.type IN ('DEVICE', 'LOCATION', 'PROXIMITY', 'AD_SCHEDULE') "
         "AND campaign_criterion.status != 'REMOVED'"
     )):
         criterion = row.campaign_criterion
@@ -453,6 +457,9 @@ def _campaign_state(client: object, cid: str, campaign_id: str) -> dict | None:
         elif kind == "LOCATION":
             geo_id = str(criterion.location.geo_target_constant or "").rsplit("/", 1)[-1]
             entry.update(kind="location", target=geo_id)
+        elif kind == "PROXIMITY":
+            entry.update(kind="radius", target=str(criterion.criterion_id), area=radius_text(
+                radius_from_row({field: _extract_field(row, field) for field in PROXIMITY_FIELDS})))
         elif kind == "AD_SCHEDULE":
             entry.update(kind="schedule", target=str(criterion.criterion_id),
                          window=_window_text(criterion.ad_schedule))
@@ -535,7 +542,7 @@ def get_bid_adjustments(config: AdLoopConfig, *, customer_id: str = "", campaign
     used = _how_used(state)
     names = _location_names(
         config, customer_id, [c["target"] for c in state["criteria"] if c["kind"] == "location"])
-    device, locations, schedule = [], [], []
+    device, locations, radii, schedule = [], [], [], []
     for criterion in state["criteria"]:
         percent = _percent(criterion["bid_modifier"])
         if criterion["kind"] == "device":
@@ -546,6 +553,8 @@ def get_bid_adjustments(config: AdLoopConfig, *, customer_id: str = "", campaign
                 "name": names.get(criterion["target"], ""),
                 "adjustment_pct": percent,
             })
+        elif criterion["kind"] == "radius":
+            radii.append({"area": criterion["area"], "adjustment_pct": percent})
         else:
             schedule.append({
                 "schedule_id": criterion["criterion_id"],
@@ -573,7 +582,7 @@ def get_bid_adjustments(config: AdLoopConfig, *, customer_id: str = "", campaign
     if off:
         insights.append(f"No ads on: {', '.join(off)} (-100%).")
     stale = [
-        kind for kind, rows in (("location", locations), ("schedule", schedule))
+        kind for kind, rows in (("location", locations + radii), ("schedule", schedule))
         if used[kind] == _IGNORED and any(r["adjustment_pct"] for r in rows)
     ]
     if stale:
@@ -590,6 +599,7 @@ def get_bid_adjustments(config: AdLoopConfig, *, customer_id: str = "", campaign
         "adjustments_used": {kind: _APPLIES_TEXT[value] for kind, value in used.items()},
         "device": device,
         "locations": locations,
+        "radius_targets": radii,
         "schedule": schedule,
         "insights": insights,
     }

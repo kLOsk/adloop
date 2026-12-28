@@ -27,7 +27,7 @@ Request: $ARGUMENTS
 
 ## 4. Draft the campaign
 
-- `draft_campaign` with the campaign name, daily budget, bidding strategy, countries (`geo_target_ids`, required) and the first ad group with its keywords
+- `draft_campaign` with the campaign name, daily budget, bidding strategy, countries (`geo_target_ids`) or a radius around the business's address (`radius_targets`), one of them required, and the first ad group with its keywords
 - Review the warnings: budget, bidding, match types
 - The campaign is created paused
 

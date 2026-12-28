@@ -2222,6 +2222,7 @@ def draft_campaign(
     end_date: str = "",
     channels: list[str] | None = None,
     optimized_targeting: bool = False,
+    radius_targets: list[dict] | None = None,
 ) -> dict:
     """Draft a full campaign structure — returns preview, does NOT execute.
 
@@ -2231,7 +2232,9 @@ def draft_campaign(
     Ads are NOT included — use draft_responsive_search_ad separately.
 
     geo_target_ids: list of geo target constant IDs (e.g. ["2276"] for Germany,
-        ["2840"] for USA). REQUIRED — campaigns must target specific countries.
+        ["2840"] for USA). REQUIRED unless radius_targets is given: a campaign
+        without any location serves worldwide.
+    radius_targets: areas around an address or coordinate, see locations.py.
     language_ids: optional list of language constant IDs (e.g. ["1001"] for
         German, ["1000"] for English). Google retired manual language
         targeting for Search campaigns in late September 2026, so this is no
@@ -2261,6 +2264,7 @@ def draft_campaign(
         # from what was asked for (no exclusions, no schedule), so refuse it.
         search_only = {
             "keywords": keywords,
+            "radius_targets": radius_targets,
             "geo_exclude_ids": geo_exclude_ids,
             "ad_schedule": ad_schedule,
             "target_roas": target_roas,
@@ -2280,8 +2284,8 @@ def draft_campaign(
                 "details": [
                     f"{', '.join(passed)}: not supported when creating a Demand Gen campaign, and "
                     "dropping them would create a campaign that differs from what was asked for. "
-                    "Leave them out. Demand Gen has no keywords; exclusions, schedules and URL "
-                    "options are set in Google Ads after the campaign exists."
+                    "Leave them out. Demand Gen has no keywords; radius targets, exclusions, schedules "
+                    "and URL options are set in Google Ads after the campaign exists."
                 ],
             }
 
@@ -2302,6 +2306,7 @@ def draft_campaign(
             optimized_targeting=optimized_targeting,
         )
     from adloop.ads.assets import _account_settings, _time_zone_note, _validate_schedule
+    from adloop.ads.locations import new_campaign_warnings, normalize_radius_targets, radius_text
     from adloop.safety.guards import (
         SafetyViolation,
         check_blocked_operation,
@@ -2358,6 +2363,7 @@ def draft_campaign(
         return {"error": "Validation failed", "details": url_errors}
     # A new campaign has nothing to clear: only values that are set go in.
     url_options = {key: value for key, value in url_options.items() if value}
+    radii, radius_errors = normalize_radius_targets(radius_targets)
 
     errors, warnings = _validate_campaign(
         config,
@@ -2374,7 +2380,9 @@ def draft_campaign(
         search_partners_enabled=search_partners_enabled,
         display_network_enabled=normalized_display_network_enabled,
         max_cpc=max_cpc,
+        has_radius=bool(radius_targets),
     )
+    errors.extend(radius_errors)
     geo_exclude_ids, exclude_errors = _normalize_geo_exclude_ids(geo_exclude_ids, geo_target_ids)
     errors.extend(exclude_errors)
     schedule, schedule_errors = _validate_schedule(ad_schedule or [])
@@ -2388,7 +2396,10 @@ def draft_campaign(
         return {"error": str(e)}
 
     warnings.extend(_location_option_warnings(location_option, negative_location_option))
+    warnings.extend(new_campaign_warnings(geo_target_ids, radii, location_option))
     target_changes: dict = {}
+    if radii:
+        target_changes["radius_targets"] = [radius_text(target) for target in radii]
     if geo_exclude_ids:
         target_changes["geo_exclude_ids"] = geo_exclude_ids
     if schedule:
@@ -2430,6 +2441,7 @@ def draft_campaign(
             **url_options,
             **target_changes,
         },
+        apply_only_payload={"radius_create": radii} if radii else {},
     )
     store_plan(plan)
     preview = plan.to_preview()
@@ -2523,6 +2535,7 @@ def update_campaign(
     ad_schedule: list[dict] | None = None,
     end_date: str | None = None,
     start_date: str | None = None,
+    radius_targets: list[dict] | None = None,
 ) -> dict:
     """Draft an update to an existing campaign — returns preview, does NOT execute.
 
@@ -2536,6 +2549,10 @@ def update_campaign(
     geo_exclude_ids and ad_schedule REPLACE the campaign's exclusions and
     windows: None leaves them unchanged, [] clears them. The preview shows the
     current values, and apply refuses if those changed after the preview.
+    radius_targets REPLACES the areas around an address or coordinate the same
+    way. Places and radius targets are separate lists: replacing one leaves the
+    other active, and the preview says so. geo_target_ids=[] is allowed only
+    together with radius_targets, to move a campaign from places to a radius.
     start_date (YYYY-MM-DD, the first day the campaign runs, today or later):
     None leaves it unchanged. Google refuses it once the campaign has started.
     end_date (YYYY-MM-DD, the last day the campaign runs): None leaves it
@@ -2614,8 +2631,16 @@ def update_campaign(
         except SafetyViolation as e:
             errors.append(str(e))
 
-    if geo_target_ids is not None and len(geo_target_ids) == 0:
-        errors.append("geo_target_ids cannot be empty — provide at least one geo target")
+    from adloop.ads.locations import location_change, normalize_radius_targets
+
+    if geo_target_ids is not None and len(geo_target_ids) == 0 and not radius_targets:
+        errors.append(
+            "geo_target_ids cannot be empty — provide at least one geo target, or radius_targets "
+            "in the same call to serve only within a radius"
+        )
+    if radius_targets is not None:
+        radius_targets, radius_errors = normalize_radius_targets(radius_targets)
+        errors.extend(radius_errors)
     if geo_exclude_ids is not None:
         geo_exclude_ids, exclude_errors = _normalize_geo_exclude_ids(geo_exclude_ids, geo_target_ids)
         errors.extend(exclude_errors)
@@ -2671,6 +2696,7 @@ def update_campaign(
         ad_schedule is not None,
         end_date is not None,
         start_date is not None,
+        radius_targets is not None,
     ])
     if not has_any_change:
         errors.append("No changes specified — provide at least one parameter to update")
@@ -2721,6 +2747,13 @@ def update_campaign(
                 "negative exclusion, use remove_entity with "
                 'entity_type="campaign_criterion".'
             )
+
+    locations: dict = {"changes": {}, "payload": {}, "warnings": []}
+    if geo_target_ids is not None or radius_targets is not None:
+        locations = location_change(config, customer_id, campaign_id, geo_target_ids, radius_targets)
+        if "error" in locations:
+            return {"error": locations["error"]}
+        warnings.extend(locations["warnings"])
 
     current_locations: dict = {}
     if location_option or negative_location_option:
@@ -2955,8 +2988,7 @@ def update_campaign(
         changes["target_roas"] = target_roas
     if daily_budget:
         changes["daily_budget"] = daily_budget
-    if geo_target_ids is not None:
-        changes["geo_target_ids"] = geo_target_ids
+    changes.update(locations["changes"])
     if language_ids is not None:
         changes["language_ids"] = language_ids
     if search_partners_enabled is not None:
@@ -3000,9 +3032,10 @@ def update_campaign(
         customer_id=customer_id,
         changes=changes,
         # Apply refuses if a target was set or changed after the preview.
-        apply_only_payload=(
-            {"pinned_targets": {name: shared.get(name) or 0 for name in _TARGET_STRATEGIES}} if bs else {}
-        ),
+        apply_only_payload={
+            **({"pinned_targets": {name: shared.get(name) or 0 for name in _TARGET_STRATEGIES}} if bs else {}),
+            **locations["payload"],
+        },
         requires_double_confirm=requires_double_confirm,
     )
     store_plan(plan)
@@ -4847,6 +4880,7 @@ def _validate_campaign(
     search_partners_enabled: bool = False,
     display_network_enabled: bool = False,
     max_cpc: float = 0,
+    has_radius: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Validate campaign draft inputs. Returns (errors, warnings)."""
     errors = []
@@ -4856,10 +4890,11 @@ def _validate_campaign(
         errors.append("campaign_name is required")
     if daily_budget <= 0:
         errors.append("daily_budget must be greater than 0")
-    if not geo_target_ids:
+    if not geo_target_ids and not has_radius:
         errors.append(
             "geo_target_ids is required — campaigns must target at least one "
-            "country/region (e.g. ['2276'] for Germany, ['2840'] for USA)"
+            "country/region (e.g. ['2276'] for Germany, ['2840'] for USA), or an "
+            "area around an address with radius_targets"
         )
     if language_ids:
         warnings.append(_SEARCH_LANGUAGE_WARNING)
@@ -5529,6 +5564,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "create_structured_snippets": _apply_create_structured_snippets,
         "create_business_name_asset": _apply_create_business_name_asset,
         "link_asset_to_customer": _apply_link_asset_to_customer,
+        "link_assets": _apply_link_assets,
         "update_callout": _apply_update_callout,
         "update_sitelink": _apply_update_sitelink,
         "update_structured_snippet": _apply_update_structured_snippet,
@@ -5721,8 +5757,15 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
         )
         operations.append(lang_op)
 
-    # 7. Geo exclusions and ad schedule, in the same atomic mutate
+    # 7. Radius targets, geo exclusions and ad schedule, in the same atomic mutate
+    from adloop.ads.locations import radius_create
+
     campaign_path = campaign_service.campaign_path(cid, "-2")
+    radii = changes.get("radius_create") or []
+    if len(changes.get("radius_targets") or []) != len(radii):
+        raise RuntimeError("This plan is incomplete (its radius targets are missing). Draft the campaign again.")
+    for target in radii:
+        operations.append(radius_create(client, campaign_path, target))
     for geo_id in changes.get("geo_exclude_ids") or []:
         operations.append(_geo_exclude_create(client, campaign_path, geo_id))
     for window in changes.get("ad_schedule") or []:
@@ -5734,6 +5777,7 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     num_keywords = len(kw_list)
     num_geo = len(changes.get("geo_target_ids") or [])
     num_lang = len(changes.get("language_ids") or [])
+    num_radius = len(radii)
     num_exclude = len(changes.get("geo_exclude_ids") or [])
     for i, resp in enumerate(response.mutate_operation_responses):
         rn = _extract_resource_name(resp)
@@ -5750,7 +5794,9 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
                 results.setdefault("geo_targets", []).append(rn)
             elif i < 3 + num_keywords + num_geo + num_lang:
                 results.setdefault("language_targets", []).append(rn)
-            elif i < 3 + num_keywords + num_geo + num_lang + num_exclude:
+            elif i < 3 + num_keywords + num_geo + num_lang + num_radius:
+                results.setdefault("radius_targets", []).append(rn)
+            elif i < 3 + num_keywords + num_geo + num_lang + num_radius + num_exclude:
                 results.setdefault("geo_excludes", []).append(rn)
             else:
                 results.setdefault("ad_schedule", []).append(rn)
@@ -6044,16 +6090,25 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
     # gone until traffic from the excluded region started showing up in
     # reports (issue #32). Restrict the removal scope with
     # ``campaign_criterion.negative = FALSE`` so negatives survive.
+    # A place that stays is left alone: removing and adding it again would drop
+    # its bid adjustment.
     geo_ids = changes.get("geo_target_ids")
     if geo_ids is not None:
         existing_positive_geo = f"""
-            SELECT campaign_criterion.resource_name
+            SELECT campaign_criterion.resource_name,
+                   campaign_criterion.location.geo_target_constant
             FROM campaign_criterion
             WHERE campaign.id = {campaign_id}
               AND campaign_criterion.type = 'LOCATION'
               AND campaign_criterion.negative = FALSE
+              AND campaign_criterion.status != 'REMOVED'
         """
+        kept_geos = set()
         for row in service.search(customer_id=cid, query=existing_positive_geo):
+            geo_id = str(row.campaign_criterion.location.geo_target_constant).rsplit("/", 1)[-1]
+            if geo_id in {str(wanted) for wanted in geo_ids}:
+                kept_geos.add(geo_id)
+                continue
             rm_op = client.get_type("MutateOperation")
             rm_op.campaign_criterion_operation.remove = (
                 row.campaign_criterion.resource_name
@@ -6061,6 +6116,8 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
             operations.append(rm_op)
 
         for geo_id in geo_ids:
+            if str(geo_id) in kept_geos:
+                continue
             add_op = client.get_type("MutateOperation")
             criterion = add_op.campaign_criterion_operation.create
             criterion.campaign = resource_name
@@ -6068,6 +6125,14 @@ def _apply_update_campaign(client: object, cid: str, changes: dict) -> dict:
                 f"geoTargetConstants/{geo_id}"
             )
             operations.append(add_op)
+
+    # Radius targets: what differs is removed and added; what the preview said
+    # stays has to be there still.
+    from adloop.ads.locations import radius_replacement_ops
+
+    radius_removes, radius_creates = radius_replacement_ops(client, service, cid, changes, resource_name)
+    operations.extend(radius_removes)
+    operations.extend(radius_creates)
 
     # Language targeting — remove existing, add new
     lang_ids = changes.get("language_ids")
@@ -7449,6 +7514,7 @@ from adloop.ads.assets import (  # noqa: E402
     _apply_create_callouts,
     _apply_create_structured_snippets,
     _apply_link_asset_to_customer,
+    _apply_link_assets,
     _apply_update_call_asset,
     _apply_update_promotion,
     _apply_update_callout,

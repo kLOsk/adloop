@@ -472,3 +472,127 @@ def test_sitelink_edit_sets_and_clears_dates(config):
     op = client.assets.operations[0]
     assert list(op.update_mask.paths) == ["sitelink_asset.start_date", "sitelink_asset.end_date"]
     assert (op.update.sitelink_asset.start_date, op.update.sitelink_asset.end_date) == ("2099-12-01", "")
+
+
+# ---------------------------------------------------------------------------
+# Linking assets that exist to one campaign or ad group
+# ---------------------------------------------------------------------------
+
+PHONE = {"asset.id": 5, "asset.type": "CALL", "asset.name": "", "asset.call_asset.phone_number": "+49 30 1234"}
+PRICES = {"asset.id": 6, "asset.type": "SITELINK", "asset.name": "", "asset.sitelink_asset.link_text": "Prices"}
+BRAND = {"campaign.id": 1, "campaign.name": "Brand", "campaign.status": "PAUSED"}
+GENERIC = {"campaign.id": 2, "campaign.name": "Generic", "campaign.status": "ENABLED"}
+SHOES = {**BRAND, "ad_group.id": 11, "ad_group.name": "Shoes", "ad_group.status": "ENABLED"}
+
+
+def _links_account(monkeypatch, *, found=(PHONE, PRICES), places=(BRAND, GENERIC), linked=(), account=(), campaign=()):
+    """GAQL answers for draft_asset_links; ``linked`` are links that exist already."""
+    def execute_query(_config, _cid, query):
+        # Google refuses a filter on another resource's field that is not selected
+        # (EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE, seen live on campaign_asset).
+        selected, conditions = query.split(" FROM ")[0], query.split(" WHERE ")[1]
+        for field in ("campaign.id", "ad_group.id", "asset.id"):
+            assert field not in conditions or field in selected, query
+        if "FROM asset " in query:
+            return list(found)
+        if "FROM customer_asset" in query:
+            return [{"customer_asset.field_type": kind} for kind in account]
+        if "asset.id IN" in query:
+            return list(linked)
+        if "FROM campaign_asset" in query:
+            return [{"campaign_asset.field_type": kind} for kind in campaign]
+        return list(places)
+
+    monkeypatch.setattr("adloop.ads.gaql.execute_query", execute_query)
+
+
+def _link(config, **kwargs):
+    return assets.draft_asset_links(config, customer_id="1", **kwargs)
+
+
+def test_existing_assets_are_linked_to_campaigns_in_one_request(config, monkeypatch):
+    _links_account(monkeypatch)
+    preview = _link(config, asset_ids=["5", " 6 ", "5"], campaign_ids=["1", "2"])
+    assert preview["changes"]["assets"] == [
+        {"asset_id": "5", "type": "CALL", "text": "+49 30 1234"}, {"asset_id": "6", "type": "SITELINK", "text": "Prices"}]
+    assert preview["changes"]["campaigns"] == [
+        {"campaign_id": "1", "campaign_name": "Brand"}, {"campaign_id": "2", "campaign_name": "Generic"}]
+    assert "warnings" not in preview
+
+    client = _Client()
+    plan = preview_store.get_plan(preview["plan_id"])
+    result = write._dispatch_ads_plan(client, "1", plan)
+    created = [op.campaign_asset_operation.create for op in client.ads.operations]
+    kinds = client.enums.AssetFieldTypeEnum
+    assert [(link.campaign, link.asset, link.field_type) for link in created] == [
+        ("customers/1/campaigns/1", "customers/1/assets/5", kinds.CALL),
+        ("customers/1/campaigns/1", "customers/1/assets/6", kinds.SITELINK),
+        ("customers/1/campaigns/2", "customers/1/assets/5", kinds.CALL),
+        ("customers/1/campaigns/2", "customers/1/assets/6", kinds.SITELINK),
+    ]
+    assert result == {"links": ["res/campaign_asset_result"] * 4}
+
+
+def test_ad_group_links_name_the_campaign(config, monkeypatch):
+    _links_account(monkeypatch, places=[SHOES])
+    preview = _link(config, asset_ids=["5"], ad_group_ids=["11"])
+    assert preview["changes"]["ad_groups"] == [
+        {"ad_group_id": "11", "ad_group_name": "Shoes", "campaign_name": "Brand"}]
+    client = _Client()
+    result = write._dispatch_ads_plan(client, "1", preview_store.get_plan(preview["plan_id"]))
+    [operation] = client.ads.operations
+    assert operation.ad_group_asset_operation.create.ad_group == "customers/1/ad_groups/11"
+    assert result == {"links": ["res/ad_group_asset_result"]}
+
+
+def test_links_that_exist_are_left_alone_and_named(config, monkeypatch):
+    paused = {"campaign.id": 1, "asset.id": 5, "campaign_asset.field_type": "CALL", "campaign_asset.status": "PAUSED"}
+    _links_account(monkeypatch, linked=[paused])
+    preview = _link(config, asset_ids=["5"], campaign_ids=["1", "2"])
+    assert preview["changes"]["already_linked"] == ["+49 30 1234 on Brand (the link is paused)"]
+    client = _Client()
+    write._dispatch_ads_plan(client, "1", preview_store.get_plan(preview["plan_id"]))
+    assert [op.campaign_asset_operation.create.campaign for op in client.ads.operations] == ["customers/1/campaigns/2"]
+
+
+def test_nothing_left_to_link_is_an_error(config, monkeypatch):
+    there = {"campaign.id": 1, "asset.id": 5, "campaign_asset.field_type": "CALL", "campaign_asset.status": "ENABLED"}
+    _links_account(monkeypatch, places=[BRAND], linked=[there])
+    assert _link(config, asset_ids=["5"], campaign_ids=["1"])["error"] == (
+        "Nothing to link: already there. +49 30 1234 on Brand")
+
+
+def test_what_is_linked_further_up_is_explained_per_type(config, monkeypatch):
+    callout = {"asset.id": 7, "asset.type": "CALLOUT", "asset.callout_asset.callout_text": "Free returns"}
+    _links_account(monkeypatch, found=[PHONE, PRICES, callout], places=[SHOES],
+                   account=["CALL", "SITELINK", "SITELINK", "CALLOUT"], campaign=["CALL"])
+    warnings = _link(config, asset_ids=["5", "6", "7"], ad_group_ids=["11"])["warnings"]
+    by_type = {next(noun for noun in ("phone number", "sitelink", "callout") if noun in w): w for w in warnings}
+    assert "1 at account level and 1 at campaign level" in by_type["phone number"]
+    assert "no longer show" in by_type["phone number"]
+    assert "2 at account level" in by_type["sitelink"] and "together" in by_type["sitelink"]
+    assert "does not say clearly" in by_type["callout"]
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({"asset_ids": [], "campaign_ids": ["1"]}, "at least one asset"),
+    ({"asset_ids": ["5"]}, "campaign_ids or ad_group_ids"),
+    ({"asset_ids": ["5"], "campaign_ids": ["1"], "ad_group_ids": ["11"]}, "campaign_ids or ad_group_ids"),
+    ({"asset_ids": ["5; DROP"], "campaign_ids": ["1"]}, "must be numeric"),
+    ({"asset_ids": [str(i) for i in range(1, 102)], "campaign_ids": ["1", "2"]}, "At most 200 links"),
+    ({"asset_ids": ["99"], "campaign_ids": ["1"]}, "Asset 99 was not found"),
+    ({"asset_ids": ["8"], "campaign_ids": ["1"]}, "has the type IMAGE"),
+    ({"asset_ids": ["5"], "campaign_ids": ["77"]}, "Campaign 77 was not found"),
+    ({"asset_ids": ["5"], "campaign_ids": ["3"]}, "Campaign 3 is removed"),
+])
+def test_links_that_cannot_work_are_refused(config, monkeypatch, arguments, message):
+    _links_account(monkeypatch, found=[PHONE, {"asset.id": 8, "asset.type": "IMAGE"}],
+                   places=[BRAND, {"campaign.id": 3, "campaign.name": "Old", "campaign.status": "REMOVED"}])
+    assert message in str(_link(config, **arguments)["details"])
+
+
+def test_a_link_plan_without_its_links_is_not_sent():
+    client = _Client()
+    with pytest.raises(RuntimeError, match="Draft the links again"):
+        assets._apply_link_assets(client, "1", {"assets": []})
+    assert client.ads.operations is None
