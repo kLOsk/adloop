@@ -931,13 +931,20 @@ def draft_keywords(
     except SafetyViolation as e:
         return {"error": str(e)}
 
+    from adloop.ads.keyword_urls import other_site_warnings, with_checked_pages
+
     keywords = keywords or []
 
     errors = _validate_keywords(ad_group_id, keywords)
+    if not errors:
+        keywords, errors, page_warnings = with_checked_pages(keywords)
     if errors:
         return {"error": "Validation failed", "details": errors}
 
     warnings = _check_broad_match_safety(config, customer_id, ad_group_id, keywords)
+    warnings += page_warnings + other_site_warnings(
+        config, customer_id, {str(ad_group_id): [k["final_url"] for k in keywords if k.get("final_url")]}
+    )
 
     plan = ChangePlan(
         operation="add_keywords",
@@ -2387,6 +2394,11 @@ def draft_campaign(
     errors.extend(exclude_errors)
     schedule, schedule_errors = _validate_schedule(ad_schedule or [])
     errors.extend(schedule_errors)
+    if keywords and not errors:
+        from adloop.ads.keyword_urls import with_checked_pages
+
+        keywords, errors, page_warnings = with_checked_pages(keywords)
+        warnings.extend(page_warnings)
     if errors:
         return {"error": "Validation failed", "details": errors}
 
@@ -2491,6 +2503,12 @@ def draft_ad_group(
     )
     if preflight_errors:
         return {"error": "Pre-flight check failed", "details": preflight_errors}
+    from adloop.ads.keyword_urls import with_checked_pages
+
+    keywords, page_errors, page_warnings = with_checked_pages(keywords)
+    if page_errors:
+        return {"error": "Validation failed", "details": page_errors}
+    warnings = [*warnings, *page_warnings]
 
     plan = ChangePlan(
         operation="create_ad_group",
@@ -3285,6 +3303,8 @@ def _extract_error_message(exc: Exception) -> str:
     try:
         from google.ads.googleads.errors import GoogleAdsException
 
+        from adloop.ads.policy import findings_of, in_words
+
         if isinstance(exc, GoogleAdsException) and exc.failure:
             parts = []
             for error in exc.failure.errors:
@@ -3305,6 +3325,8 @@ def _extract_error_message(exc: Exception) -> str:
                     kind = pb.trigger.WhichOneof("value")
                     if kind:
                         line += f" (trigger: {getattr(pb.trigger, kind)})"
+                if findings := findings_of(pb):
+                    line += f" ({in_words(findings)})"
                 parts.append(line)
             if parts:
                 msg = "; ".join(parts)
@@ -3497,6 +3519,12 @@ def confirm_and_apply(
                 result="dry_run_failed",
                 error=error_message,
             )
+            # Kept on the plan, so an exception can be asked for exactly these.
+            from adloop.ads.policy import policy_findings, refusal_fields
+
+            refused_before, plan.policy_refusal = plan.policy_refusal, policy_findings(e)
+            if plan.policy_refusal or refused_before:
+                store_plan(plan)
             checked_against = (
                 "checked each step (Google Ads in validate-only mode, Google "
                 "Analytics by re-reading the property)"
@@ -3511,6 +3539,7 @@ def confirm_and_apply(
                 "operation": plan.operation,
                 "error": error_message,
                 **({"row_errors": row_errors} if row_errors else {}),
+                **refusal_fields(plan),
                 "message": (
                     f"The dry run {checked_against} and found a problem; "
                     "nothing was changed. "
@@ -3534,7 +3563,8 @@ def confirm_and_apply(
             names=names,
             result="dry_run_success",
         )
-        if plan.dry_run_result is None:
+        if plan.dry_run_result is None or plan.policy_refusal:
+            plan.policy_refusal = []  # Google accepts it now
             # Persist the dry-run pass on the plan; two-phase apply checks
             # this marker before allowing a real write. Re-storing
             # overwrites the pending plan (PlanStore.store is an upsert).
@@ -3752,6 +3782,9 @@ def confirm_and_apply(
                 ),
                 **unlogged,
             }
+        from adloop.ads.policy import policy_findings, refusal_fields
+
+        plan.policy_refusal = policy_findings(e)
         if not plan.operation.startswith("upload_") or nothing_written:
             store_plan(plan)
 
@@ -3800,6 +3833,7 @@ def confirm_and_apply(
         return {
             "error": error_message,
             "plan_id": plan.plan_id,
+            **refusal_fields(plan),
             **_log_apply_outcome(config, plan, "error", error_message, names=names),
         }
 
@@ -5436,6 +5470,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
     from adloop.ads.shopping_groups import apply_shopping_product_groups
     from adloop.ads.value_rules import OPERATIONS as _VALUE_RULE_OPERATIONS, apply_conversion_value_rule
     from adloop.ads.bids import apply_bid_adjustments, apply_keyword_bids
+    from adloop.ads.keyword_urls import apply_keyword_urls
     from adloop.ads.labels import (
         apply_attach_labels,
         apply_create_label,
@@ -5471,6 +5506,7 @@ def _dispatch_ads_plan(client: object, cid: str, plan: object) -> dict:
         "update_campaign": _apply_update_campaign,
         "update_ad_group": _apply_update_ad_group,
         "update_keyword_bids": apply_keyword_bids,
+        "update_keyword_urls": apply_keyword_urls,
         "update_bid_adjustments": apply_bid_adjustments,
         "update_ad_group_bid_adjustments": apply_ad_group_bid_adjustments,
         "create_asset_group": apply_create_asset_group,
@@ -5690,15 +5726,14 @@ def _apply_create_campaign(client: object, cid: str, changes: dict) -> dict:
     operations.append(ag_op)
 
     # 4. Keywords (reference ad_group -3)
+    from adloop.ads.keyword_urls import fill_keyword
+
     kw_list = changes.get("keywords") or []
     for kw in kw_list:
         kw_op = client.get_type("MutateOperation")
         criterion = kw_op.ad_group_criterion_operation.create
         criterion.ad_group = ad_group_service.ad_group_path(cid, "-3")
-        criterion.keyword.text = kw["text"]
-        criterion.keyword.match_type = getattr(
-            client.enums.KeywordMatchTypeEnum, kw["match_type"].upper()
-        )
+        fill_keyword(client, criterion, kw)
         operations.append(kw_op)
 
     # 5. Geo targeting (CampaignCriterion referencing campaign -2)
@@ -5865,15 +5900,14 @@ def _apply_create_ad_group(client: object, cid: str, changes: dict) -> dict:
     operations.append(ag_op)
 
     # 2. Keywords (reference ad_group -1)
+    from adloop.ads.keyword_urls import fill_keyword
+
     kw_list = changes.get("keywords") or []
     for kw in kw_list:
         kw_op = client.get_type("MutateOperation")
         criterion = kw_op.ad_group_criterion_operation.create
         criterion.ad_group = ad_group_service.ad_group_path(cid, "-1")
-        criterion.keyword.text = kw["text"]
-        criterion.keyword.match_type = getattr(
-            client.enums.KeywordMatchTypeEnum, kw["match_type"].upper()
-        )
+        fill_keyword(client, criterion, kw)
         operations.append(kw_op)
 
     response = service.mutate(customer_id=cid, mutate_operations=operations)
@@ -6177,6 +6211,9 @@ def _apply_create_rsa(client: object, cid: str, changes: dict) -> dict:
     if changes.get("path2"):
         ad.responsive_search_ad.path2 = changes["path2"]
 
+    from adloop.ads.policy import ask_for_ad
+
+    ask_for_ad(operation, changes)
     response = service.mutate_ad_group_ads(
         customer_id=cid, operations=[operation]
     )
@@ -6241,25 +6278,29 @@ def _apply_update_rsa(client: object, cid: str, changes: dict) -> dict:
         field_paths.append("responsive_search_ad.descriptions")
 
     operation.update_mask = field_mask_pb2.FieldMask(paths=field_paths)
+    from adloop.ads.policy import ask_for_ad
+
+    ask_for_ad(operation, changes)
     response = service.mutate_ads(customer_id=cid, operations=[operation])
     return {"resource_name": response.results[0].resource_name}
 
 
 def _apply_add_keywords(client: object, cid: str, changes: dict) -> dict:
+    from adloop.ads.keyword_urls import fill_keyword
+    from adloop.ads.policy import ask_for_keyword
+
     service = client.get_service("AdGroupCriterionService")
     ad_group_path = client.get_service("AdGroupService").ad_group_path(
         cid, changes["ad_group_id"]
     )
 
     operations = []
-    for kw in changes["keywords"]:
+    for index, kw in enumerate(changes["keywords"]):
         operation = client.get_type("AdGroupCriterionOperation")
         criterion = operation.create
         criterion.ad_group = ad_group_path
-        criterion.keyword.text = kw["text"]
-        criterion.keyword.match_type = getattr(
-            client.enums.KeywordMatchTypeEnum, kw["match_type"].upper()
-        )
+        fill_keyword(client, criterion, kw)
+        ask_for_keyword(client, operation, index, changes)
         operations.append(operation)
 
     response = service.mutate_ad_group_criteria(

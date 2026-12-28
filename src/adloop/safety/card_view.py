@@ -78,7 +78,8 @@ _LOOKUP_ID_LISTS = {
 # Fields whose API name says less than what they hold.
 _LABELS = {
     "geo_target_ids": "Locations", "radius_targets": "Radius", "kept_radius_targets": "Radius that stays active",
-    "geo_exclude_ids": "Excluded locations",
+    "geo_exclude_ids": "Excluded locations", "policy_exceptions": "Exception requested for",
+    "final_mobile_url": "Page on phones",
     "preserved_negative_geo_target_ids": "Excluded locations kept", "language_ids": "Languages",
 }
 # Fields that hold one of the platform's fixed values (PHRASE, MAXIMIZE_CONVERSIONS).
@@ -266,6 +267,10 @@ _EFFECTS: dict[str, tuple[str, str]] = {
         "freigegeben hat.",
     ),
     "add_keywords": _KEYWORDS_ENABLED,
+    "update_keyword_urls": (
+        "Clicks on these keywords go to the new page. The ads and their text stay as they are.",
+        "Klicks auf diese Keywords führen zur neuen Seite. Die Anzeigen und ihr Text bleiben, wie sie sind.",
+    ),
     "add_to_negative_keyword_list": _LIST_BLOCKS,
     "create_sitelinks": _ASSETS_REVIEWED,
     "create_library_image_assets": (
@@ -444,6 +449,8 @@ def _status_effect(platform: str, entity_type: str, changes: dict) -> tuple[str,
 
 def _effect(operation: str, entity_type: str, changes: dict) -> tuple[str, str] | None:
     """What applying does, where that is certain and the preview does not say it already."""
+    if _has_value(changes.get("policy_exceptions")):
+        return None  # its warnings say what Google does with it
     platform = (m.group(0).rstrip("_") if (m := _PLATFORM_PREFIX.match(operation or "")) else "")
     action = _PLATFORM_PREFIX.sub("", operation or "")
     if operation == "update_responsive_search_ad":

@@ -217,6 +217,56 @@ def _join_path(path: str) -> str:
     return path.split("?", 1)[0].rstrip("/") or "/"
 
 
+def _keyword_pages(
+    config: AdLoopConfig, customer_id: str, start: str, end: str
+) -> tuple[dict[str, list[dict]], dict[str, tuple[int, float]]]:
+    """Clicks that went to the landing page of a keyword instead of the ad's.
+
+    Returns the keywords per page path, and per ad ID the clicks and cost to
+    take off the ad's own page. Two reads: which clicked keywords have a page
+    of their own, then which ads those clicks came through.
+    """
+    from adloop.ads.gaql import execute_query
+    from adloop.ads.keyword_urls import first_url
+
+    dates = f"segments.date BETWEEN '{start}' AND '{end}' AND metrics.clicks > 0"
+    pages: dict[str, dict] = {}
+    for row in execute_query(config, customer_id, (
+        "SELECT ad_group_criterion.resource_name, ad_group_criterion.keyword.text, "
+        "ad_group_criterion.keyword.match_type, ad_group_criterion.final_urls, ad_group.name, "
+        f"campaign.name, metrics.clicks, metrics.cost_micros FROM keyword_view WHERE {dates}"
+    )):
+        if url := first_url(row.get("ad_group_criterion.final_urls")):
+            pages[row.get("ad_group_criterion.resource_name") or ""] = {"url": url, "row": row}
+    if not pages:
+        return {}, {}
+
+    by_path: dict[str, list[dict]] = {}
+    for page in pages.values():
+        row = page["row"]
+        by_path.setdefault(_join_path(urlparse(page["url"]).path), []).append({
+            "keyword": row.get("ad_group_criterion.keyword.text") or "",
+            "match_type": row.get("ad_group_criterion.keyword.match_type") or "",
+            "campaign": row.get("campaign.name") or "",
+            "ad_group": row.get("ad_group.name") or "",
+            "clicks": _safe_int(row.get("metrics.clicks", 0)),
+            "cost": round(_safe_int(row.get("metrics.cost_micros", 0)) / 1_000_000, 2),
+        })
+    moved: dict[str, tuple[int, float]] = {}
+    for row in execute_query(config, customer_id, (
+        "SELECT ad_group_ad.ad.id, segments.keyword.ad_group_criterion, metrics.clicks, "
+        f"metrics.cost_micros FROM ad_group_ad WHERE {dates}"
+    )):
+        if row.get("segments.keyword.ad_group_criterion") in pages:
+            ad_id = str(row.get("ad_group_ad.ad.id") or "")
+            clicks, cost = moved.get(ad_id, (0, 0.0))
+            moved[ad_id] = (
+                clicks + _safe_int(row.get("metrics.clicks", 0)),
+                cost + _safe_int(row.get("metrics.cost_micros", 0)) / 1_000_000,
+            )
+    return by_path, moved
+
+
 def landing_page_analysis(
     config: AdLoopConfig,
     *,
@@ -266,6 +316,9 @@ def landing_page_analysis(
     rows_total = ga4_result.get("total_row_count") or 0
     truncated = rows_total > rows_read
 
+    # Clicks on a keyword with a landing page of its own went there, whatever ad was shown.
+    keyword_pages, moved = _keyword_pages(config, customer_id, start, end)
+
     # Build map: path -> list of ads pointing there
     ads_by_path: dict[str, list[dict]] = {}
     for ad in ads_result.get("ads", []):
@@ -274,12 +327,14 @@ def landing_page_analysis(
             urls = [urls]
         for url in urls:
             path = _join_path(urlparse(url).path)
+            ad_id = str(ad.get("ad_group_ad.ad.id", ""))
+            clicks_elsewhere, cost_elsewhere = moved.get(ad_id, (0, 0.0))
             ads_by_path.setdefault(path, []).append({
-                "ad_id": str(ad.get("ad_group_ad.ad.id", "")),
+                "ad_id": ad_id,
                 "campaign": ad.get("campaign.name", ""),
                 "ad_group": ad.get("ad_group.name", ""),
-                "clicks": _safe_int(ad.get("metrics.clicks", 0)),
-                "cost": _safe_float(ad.get("metrics.cost", 0)),
+                "clicks": max(0, _safe_int(ad.get("metrics.clicks", 0)) - clicks_elsewhere),
+                "cost": round(max(0.0, _safe_float(ad.get("metrics.cost", 0)) - cost_elsewhere), 2),
             })
 
     # Build map: path -> GA4 paid metrics
@@ -298,7 +353,7 @@ def landing_page_analysis(
         bucket["conversions"] += _key_events(row)
         bucket["engaged"] += _safe_int(row.get("engagedSessions", 0))
 
-    all_paths = set(ads_by_path.keys()) | set(ga4_by_path.keys())
+    all_paths = set(ads_by_path.keys()) | set(ga4_by_path.keys()) | set(keyword_pages)
 
     landing_pages = []
     orphaned = []
@@ -308,8 +363,9 @@ def landing_page_analysis(
         ads_list = ads_by_path.get(path, [])
         ga4 = ga4_by_path.get(path, {"sessions": 0, "conversions": 0, "engaged": 0})
 
-        total_ad_clicks = sum(a["clicks"] for a in ads_list)
-        total_ad_cost = sum(a["cost"] for a in ads_list)
+        keyword_list = keyword_pages.get(path, [])
+        total_ad_clicks = sum(a["clicks"] for a in [*ads_list, *keyword_list])
+        total_ad_cost = sum(a["cost"] for a in [*ads_list, *keyword_list])
         ga4_sessions = ga4["sessions"]
         ga4_conversions = ga4["conversions"]
 
@@ -329,13 +385,15 @@ def landing_page_analysis(
             "bounce_rate": bounce,
             "engagement_rate": engagement,
         }
+        if keyword_list:
+            entry["keywords_pointing_here"] = keyword_list
         landing_pages.append(entry)
 
         if path == "(not set)":
             continue  # not a page, so no advice about its content
 
         # In a cut report, 0 sessions can also mean that the row was not read.
-        if ads_list and ga4_sessions == 0 and total_ad_clicks > 0 and not truncated:
+        if (ads_list or keyword_list) and ga4_sessions == 0 and total_ad_clicks > 0 and not truncated:
             orphaned.append(path)
             insights.append(
                 f"'{path}' receives ad clicks ({total_ad_clicks}) but has 0 GA4 paid sessions "

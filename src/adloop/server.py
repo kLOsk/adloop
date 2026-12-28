@@ -2454,7 +2454,8 @@ def get_keyword_performance(
     """Get keyword metrics including quality scores and competitive data.
 
     Returns keyword text, match type, quality score, impressions,
-    clicks, CTR, CPC, conversions for each keyword.
+    clicks, CTR, CPC, conversions for each keyword, and the final URL of
+    keywords that have a landing page of their own.
 
     Args:
         customer_id: Google Ads customer ID, digits with or without dashes
@@ -3049,7 +3050,8 @@ def landing_page_analysis(
 ) -> dict:
     """Analyze which landing pages convert and which don't.
 
-    Combines ad final URLs with GA4 landing page data. Returns paid traffic
+    Combines the final URLs of ads, and of keywords that have their own, with
+    GA4 landing page data. Returns paid traffic
     sessions, conversion rates, bounce rates, and engagement per landing page,
     and identifies pages that get ad clicks but zero conversions and orphaned
     URLs. A conversion counts for the page the visit started on, wherever on
@@ -4105,7 +4107,8 @@ def get_keyword_bids(ad_group_id: str = "", campaign_id: str = "", customer_id: 
     Each keyword carries its keyword_id, its own bid (max_cpc, null when it
     has none), the bid that applies (effective_max_cpc) and where it comes
     from (bid_source: keyword or ad_group), plus the ad group's bid and the
-    campaign's bidding strategy. keyword_bids_apply is false when the
+    campaign's bidding strategy. A keyword with a landing page of its own
+    also carries final_url. keyword_bids_apply is false when the
     strategy sets bids itself and ignores keyword bids.
 
     Queries the Google Ads API:
@@ -4158,6 +4161,67 @@ def update_keyword_bids(bids: _DictList, customer_id: str = "") -> dict:
         customer_id=customer_id or current_config().ads.customer_id,
         bids=bids,
     )
+
+
+@_tool(title="Draft landing pages for keywords", annotations=_WRITE, tags={"ads"})
+@_safe
+def update_keyword_urls(urls: _DictList, customer_id: str = "") -> dict:
+    """Draft the landing page of existing keywords — returns a PREVIEW.
+
+    A keyword with a final_url of its own sends its clicks there instead of
+    to the ad's page; sitelinks keep their own. The pages are checked like an
+    ad's and an unreachable one is refused. The preview shows the current and
+    the new page per keyword and returns a plan_id; nothing changes until
+    confirm_and_apply applies it, which refuses if a page changed meanwhile.
+    A separate address for phones on the keyword is removed with the change,
+    so phones go to the same page. For new keywords pass final_url in
+    draft_keywords.
+
+    Changes keywords through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        urls: [{"keyword_id", "final_url"}]. keyword_id is
+            "<ad group id>~<keyword id>" as get_keyword_bids returns it.
+            final_url "" removes the keyword's own page, so the ad's applies.
+            Up to 100 keywords.
+        customer_id: Google Ads customer ID (digits, dashes optional).
+            Defaults to the configured account.
+    """
+    from adloop.ads.keyword_urls import update_keyword_urls as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        urls=urls,
+    )
+
+
+@_tool(title="Draft a policy exception request", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_policy_exception(plan_id: str) -> dict:
+    """Draft an exception request for a change Google refused — returns a PREVIEW.
+
+    For new keywords (draft_keywords) and responsive search ads that a test
+    run or apply answered with policy_findings. The new plan is the same
+    change plus a request to review exactly those findings; it needs a double
+    confirmation. Google saves the ad or keyword but does not show it unless
+    a review, or a Google certificate where one is required, allows it.
+
+    Only on the user's explicit wish, after showing them the policy and the
+    words Google named and offering to change the text. Never for text that
+    does break the policy. Refused when Google marks a keyword finding as not
+    open to an exception, or when Google has not refused the plan.
+
+    Uses the policy exemption of the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/policy-exemption/overview
+
+    Args:
+        plan_id: The plan Google refused.
+    """
+    from adloop.ads.policy import draft_policy_exception as _impl
+
+    return _impl(current_config(), plan_id=plan_id)
 
 
 @_tool(title="Bid adjustments", annotations=_READONLY, tags={"ads"})
@@ -5942,7 +6006,8 @@ def draft_campaign(
             and PERFORMANCE_MAX are refused with the reason (see above).
         ad_group_name: Name of the initial ad group. Empty uses campaign_name.
         keywords: Optional list of {"text": "keyword", "match_type":
-            "EXACT|PHRASE|BROAD"} added to the initial ad group.
+            "EXACT|PHRASE|BROAD"} added to the initial ad group; an optional
+            "final_url" gives a keyword a landing page of its own.
         search_partners_enabled: Include ads on Search partners (SEARCH
             campaigns only).
         display_network_enabled: Enable Search campaign display expansion
@@ -6062,7 +6127,8 @@ def draft_ad_group(
             by get_campaign_performance).
         ad_group_name: Name for the new ad group.
         keywords: Optional list of {"text": "keyword", "match_type":
-            "EXACT|PHRASE|BROAD"}.
+            "EXACT|PHRASE|BROAD"}; an optional "final_url" gives a keyword a
+            landing page of its own.
         customer_id: Google Ads customer ID (digits, e.g. "1234567890"). Empty
             uses the configured default account.
         cpc_bid_micros: Optional ad group CPC bid in micros (1,000,000 = one
@@ -6400,7 +6466,9 @@ def draft_keywords(
     Args:
         ad_group_id: Numeric ID of the ad group that gets the keywords.
         keywords: List of {"text": "keyword phrase", "match_type":
-            "EXACT|PHRASE|BROAD"}; at least one is required.
+            "EXACT|PHRASE|BROAD"}; at least one is required. An optional
+            "final_url" gives a keyword a landing page of its own instead of
+            the ad's; it must be reachable.
         customer_id: Google Ads customer ID (digits, e.g. "1234567890"). Empty
             uses the configured default account.
     """
@@ -8134,6 +8202,10 @@ def confirm_and_apply(
 
     Reddit plans: Reddit has no validate-only mode, so the dry run re-reads
     the target entity and re-checks the safety caps (returned as `checks`).
+
+    When Google refuses an ad or a keyword for a policy reason, the answer
+    lists `policy_findings` (the policy, the words, whether an exception is
+    possible) and `policy_next_step`.
 
     A DRY_RUN_FAILED result means the change does not go through as previewed.
     The real apply fails the same way, unless Google rejected only part of the

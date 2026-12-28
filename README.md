@@ -178,7 +178,7 @@ These tools call both APIs internally and return unified results with auto-gener
 | Tool | What It Does |
 |------|-------------|
 | `analyze_campaign_conversions` | Maps Ads clicks → GA4 sessions → conversions per campaign. Detects GDPR consent gaps, computes real CPA, compares paid vs organic channels. |
-| `landing_page_analysis` | Joins ad final URLs with GA4 landing page data. Shows conversion rate, bounce rate, and engagement per landing page; a conversion counts for the page the visit started on. Flags pages with paid traffic but zero conversions. |
+| `landing_page_analysis` | Joins the final URLs of ads, and of keywords with their own, with GA4 landing page data. Shows conversion rate, bounce rate, and engagement per landing page; a conversion counts for the page the visit started on. Flags pages with paid traffic but zero conversions. |
 | `attribution_check` | Compares Ads-reported conversions vs GA4 events. Diagnoses whether discrepancies are from GDPR consent, attribution windows, or broken tracking. |
 
 ### Tracking Tools
@@ -401,6 +401,8 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_ad_group` | Create a paused SEARCH_STANDARD ad group inside an existing campaign, with optional MANUAL_CPC `max_cpc`. |
 | `update_ad_group` | Update an ad group name and/or MANUAL_CPC `max_cpc`. Use `pause_entity` / `enable_entity` for ad-group status changes. |
 | `update_keyword_bids` | Set max CPC bids on keywords (MANUAL_CPC campaigns); raises capped by `max_bid_increase_pct`, bids re-read before applying |
+| `update_keyword_urls` | Give keywords a landing page of their own instead of the ad's, or take it away again; pages are checked, current addresses re-read before applying |
+| `draft_policy_exception` | Ask Google to review keywords or a responsive search ad it refused for a policy reason. Only for a refused plan and exactly the findings Google reported; needs a double confirmation. Block it with `request_policy_exception` in `safety.blocked_operations` |
 | `draft_bid_adjustments` | Bid adjustments by device, targeted location or schedule window, or on an ad group by device and demographics (age, gender, parental status, income); refused where the bidding strategy ignores them, -100% on a device needs a double confirmation |
 | `draft_shared_budget` | Create, change or remove a shared budget, optionally moving campaigns onto it |
 | `draft_shared_budget_assignment` | Move campaigns onto a shared budget, or back to budgets of their own |
@@ -420,7 +422,7 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `draft_promotion` / `update_promotion` | Create a promotion asset, or edit one in place without losing the fields you don't pass; amounts in the account currency. |
 | `draft_price_asset` | Create a price asset with 3-8 offerings, in the account currency. |
 | `draft_image_assets` | Create campaign image assets from local files, public image URLs or uploads (PNG, JPEG, or GIF); a business logo can also go on the account. |
-| `draft_keywords` | Propose keyword additions with match types. Proactively checks bidding strategy — flags BROAD match on campaigns without Smart Bidding as dangerous in the preview. |
+| `draft_keywords` | Propose keyword additions with match types, optionally with a landing page per keyword. Proactively checks bidding strategy — flags BROAD match on campaigns without Smart Bidding as dangerous in the preview. |
 | `add_negative_keywords` | Propose negative keywords directly on a campaign |
 | `add_negative_locations` | Propose negative geo exclusions on a campaign — exclude cities/regions while keeping broader positive targets |
 | `draft_key_event` | Mark a GA4 event as a key event (conversion) — the fix for "fires but isn't tracked as a conversion" |
@@ -490,6 +492,7 @@ AdLoop manages real ad spend, so safety is not optional.
 - **Destructive ops are flagged for double confirmation.** Removing entities or large budget increases come back with extra warnings, and the AI is instructed to confirm twice.
 - **Broad Match without Smart Bidding caught.** The #1 cause of wasted ad spend: `draft_campaign` refuses BROAD keywords unless the campaign uses Smart Bidding, and `draft_keywords` / `draft_ad_group` mark them as dangerous in the preview, so the AI has to raise it before anything is applied.
 - **Pre-write validation.** Before any write, the AI checks bidding strategy, conversion tracking status, and quality scores. If the campaign is fundamentally broken, AdLoop warns you instead of making things worse.
+- **Policy refusals explained.** When Google refuses an ad or a keyword, the answer names the policy and the words. The AI is told to offer a changed text first and never to ask for an exception on its own.
 - **Structured error handling.** All tools return actionable error messages with hints instead of raw exceptions. Auth errors include specific re-authorization steps.
 - **API version pinning.** The Google Ads API version is pinned to prevent silent breaking changes from library updates. `health_check` warns when a newer version is available.
 - **Ask mode compatibility.** Read tools declare `readOnlyHint` so they work in Cursor's Ask mode without switching to Agent mode.

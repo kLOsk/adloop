@@ -36,6 +36,7 @@ import re
 from typing import TYPE_CHECKING
 
 from adloop.ads.currency import to_micros
+from adloop.ads.keyword_urls import first_url
 
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
@@ -95,7 +96,8 @@ _KEYWORD_FIELDS = (
     "ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, "
     "ad_group_criterion.keyword.match_type, ad_group_criterion.status, "
     "ad_group_criterion.cpc_bid_micros, ad_group_criterion.effective_cpc_bid_micros, "
-    "ad_group_criterion.effective_cpc_bid_source, ad_group.id, ad_group.name, "
+    "ad_group_criterion.effective_cpc_bid_source, ad_group_criterion.final_urls, "
+    "ad_group.id, ad_group.name, "
     "ad_group.status, ad_group.cpc_bid_micros, campaign.id, campaign.name, "
     "campaign.status, campaign.bidding_strategy_type"
 )
@@ -131,6 +133,9 @@ def _keyword_rows(config: AdLoopConfig, customer_id: str, where: str) -> list[di
             "campaign_status": row.get("campaign.status") or "",
             "bidding_strategy": row.get("campaign.bidding_strategy_type") or "",
         })
+        # Only keywords with a landing page of their own carry one.
+        if page := first_url(row.get("ad_group_criterion.final_urls")):
+            keywords[-1]["final_url"] = page
     return keywords
 
 

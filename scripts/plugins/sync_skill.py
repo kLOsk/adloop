@@ -468,6 +468,7 @@ SUBSECTION_ROUTES: list[tuple[str, str]] = [
     ("### When user asks to pause or enable something", KEEP),
     ("### When user asks about a GA4 funnel", ANALYTICS),
     ("### When user asks about landing page performance", ANALYTICS),
+    ("### When user wants a keyword to lead to its own page", ADS_PLAYBOOKS),
     ('### When user asks "is my tracking working"', ANALYTICS),
     ('### When user asks "paid vs organic"', ANALYTICS),
     ("### When user asks about Performance Max", ADS_PLAYBOOKS),

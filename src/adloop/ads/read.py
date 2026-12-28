@@ -601,6 +601,7 @@ def get_keyword_performance(
                ad_group_criterion.status,
                ad_group_criterion.keyword.text,
                ad_group_criterion.keyword.match_type,
+               ad_group_criterion.final_urls,
                ad_group_criterion.quality_info.quality_score,
                metrics.impressions, metrics.clicks, metrics.ctr,
                metrics.average_cpc, metrics.cost_micros,
@@ -615,6 +616,10 @@ def get_keyword_performance(
     )
     currency_code = get_currency_code(config, customer_id)
     _enrich_cost_fields(rows, currency_code)
+    for row in rows:
+        # Most keywords have no landing page of their own: an empty list on every row says nothing.
+        if not row.get("ad_group_criterion.final_urls"):
+            row.pop("ad_group_criterion.final_urls", None)
 
     if not compact:
         return {"keywords": rows, "total_keywords": len(rows)}
@@ -652,6 +657,7 @@ def get_keyword_performance(
             "cost": r.get("metrics.cost"),
             "clicks": r.get("metrics.clicks"),
             "conversions": r.get("metrics.conversions"),
+            **({"final_url": urls[0]} if (urls := r.get("ad_group_criterion.final_urls")) else {}),
         }
 
     insights: list[str] = []

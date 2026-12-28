@@ -66,6 +66,7 @@ LIMIT n
 - `ad_group_criterion.keyword.text`
 - `ad_group_criterion.keyword.match_type` (EXACT, PHRASE, BROAD)
 - `ad_group_criterion.quality_info.quality_score`
+- `ad_group_criterion.final_urls` — the keyword's own landing page, empty when the ad's applies (cannot be filtered with IS NOT NULL)
 
 **Metrics (available on most resources):**
 - `metrics.impressions`, `metrics.clicks`, `metrics.cost_micros`
