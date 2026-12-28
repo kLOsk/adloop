@@ -142,6 +142,13 @@ FROM campaign_criterion
 WHERE campaign.id = 12345678 AND campaign_criterion.type = 'LOCATION'
 ```
 
+**Radius targets of a campaign** (a separate criterion type: the query above does not return them):
+```sql
+SELECT campaign_criterion.proximity.radius, campaign_criterion.proximity.radius_units, campaign_criterion.proximity.address.city_name, campaign_criterion.proximity.address.postal_code
+FROM campaign_criterion
+WHERE campaign.id = 12345678 AND campaign_criterion.type = 'PROXIMITY'
+```
+
 **Languages a campaign targets** (the value is `languageConstants/<ID>`):
 ```sql
 SELECT campaign_criterion.language.language_constant

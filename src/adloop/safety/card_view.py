@@ -77,7 +77,8 @@ _LOOKUP_ID_LISTS = {
 }
 # Fields whose API name says less than what they hold.
 _LABELS = {
-    "geo_target_ids": "Locations", "geo_exclude_ids": "Excluded locations",
+    "geo_target_ids": "Locations", "radius_targets": "Radius", "kept_radius_targets": "Radius that stays active",
+    "geo_exclude_ids": "Excluded locations",
     "preserved_negative_geo_target_ids": "Excluded locations kept", "language_ids": "Languages",
 }
 # Fields that hold one of the platform's fixed values (PHRASE, MAXIMIZE_CONVERSIONS).
@@ -273,6 +274,11 @@ _EFFECTS: dict[str, tuple[str, str]] = {
     ),
     "create_callouts": _ASSETS_REVIEWED,
     "create_structured_snippets": _ASSETS_REVIEWED,
+    "link_assets": (
+        "Once applied, they can show with the ads there. You can remove a link again at any time; the asset stays.",
+        "Nach dem Anwenden können sie dort mit den Anzeigen erscheinen. Eine Verknüpfung lässt sich jederzeit wieder "
+        "entfernen, das Asset bleibt.",
+    ),
     "microsoft_add_sitelinks": _EXTENSIONS_REVIEWED,
     "microsoft_add_callouts": _EXTENSIONS_REVIEWED,
     "microsoft_add_structured_snippet": _EXTENSIONS_REVIEWED,

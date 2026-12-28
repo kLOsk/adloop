@@ -15,7 +15,8 @@ against the v25 ``campaign`` resource:
     campaign.bidding_strategy_type and the per-strategy targets
     campaign_budget.amount_micros, explicitly_shared
 
-The AI Max half comes from ``ai_max.read_ai_max_state`` unchanged, so both tools
+Where the ads show (places, excluded places, radius targets) comes from
+``locations.py``. The AI Max half comes from ``ai_max.read_ai_max_state`` unchanged, so both tools
 always agree. Read-only: nothing here mutates.
 """
 
@@ -56,6 +57,9 @@ _WHERE_ALL = f"campaign.status != 'REMOVED' AND {_SEARCH_ONLY}"
 # targeted locations.
 _WIDE_LOCATION_OPTIONS = {"PRESENCE_OR_INTEREST", "SEARCH_INTEREST"}
 
+# A list of thousands of excluded postal codes helps nobody; the total is given.
+_MAX_PLACES = 50
+
 
 def _money(micros: object) -> float | None:
     """Micros to account currency; 0 or missing means "not set"."""
@@ -91,6 +95,8 @@ def _custom_parameters(value: object) -> list[dict]:
 def _widening(campaign: dict) -> list[str]:
     """The settings on this campaign that let ads reach beyond what was chosen."""
     found: list[str] = []
+    if not (campaign["locations_total"] or campaign["radius_targets"] or campaign["location_groups"]):
+        found.append("no location targeted, so it serves worldwide")
     if campaign["search_partners"]:
         found.append("search partners on")
     if campaign["display_network"]:
@@ -105,6 +111,44 @@ def _widening(campaign: dict) -> list[str]:
         if status == "OPTED_IN":
             found.append(f"{automation} opted in")
     return found
+
+
+def _place_names(search, states: list[dict]) -> dict[str, str]:
+    """Names of the places shown; the IDs stand alone when they cannot be read."""
+    ids = sorted({
+        geo_id for state in states for key in ("places", "excluded_places")
+        for geo_id in state[key][:_MAX_PLACES] if geo_id.isdigit()
+    })
+    if not ids:
+        return {}
+    try:
+        rows = search(
+            "SELECT geo_target_constant.id, geo_target_constant.canonical_name "
+            f"FROM geo_target_constant WHERE geo_target_constant.id IN ({', '.join(ids)})"
+        )
+    except Exception:
+        return {}
+    return {
+        str(row.get("geo_target_constant.id")): str(row.get("geo_target_constant.canonical_name") or "")
+        for row in rows
+    }
+
+
+def _locations(state: dict, names: dict[str, str]) -> dict:
+    """A campaign's locations as the tool returns them."""
+    from adloop.ads.locations import radius_text
+
+    def places(ids: list[str]) -> list[dict]:
+        return [{"geo_target_id": geo_id, "name": names.get(geo_id, "")} for geo_id in ids[:_MAX_PLACES]]
+
+    return {
+        "locations": places(state["places"]),
+        "locations_total": len(state["places"]),
+        "excluded_locations": places(state["excluded_places"]),
+        "excluded_locations_total": len(state["excluded_places"]),
+        "radius_targets": [{"area": radius_text(target), **target} for target in state["radius_targets"]],
+        "location_groups": state["location_groups"],
+    }
 
 
 def get_campaign_settings(
@@ -129,8 +173,9 @@ def get_campaign_settings(
 
 
 def read_campaign_settings(client: object, cid: str, *, campaign_id: str = "") -> dict:
-    """Run both reads and merge them per campaign."""
+    """Run the reads and merge them per campaign."""
     from adloop.ads.ai_max import _search, read_ai_max_state
+    from adloop.ads.locations import empty_locations, read_all_locations
 
     if campaign_id and not str(campaign_id).isdigit():
         # The id goes into the query text; anything else must not reach GAQL.
@@ -138,9 +183,13 @@ def read_campaign_settings(client: object, cid: str, *, campaign_id: str = "") -
     # An explicit ID stays Search-only too: the AI Max and location settings
     # read here don't apply to Performance Max or Display campaigns.
     where = f"campaign.id = {campaign_id} AND {_SEARCH_ONLY}" if campaign_id else _WHERE_ALL
-    rows = _search(
-        client.get_service("GoogleAdsService"), cid, _SETTINGS_SELECT.format(where=where)
-    )
+
+    def search(query: str) -> list[dict]:
+        return _search(client.get_service("GoogleAdsService"), cid, query)
+
+    rows = search(_SETTINGS_SELECT.format(where=where))
+    located = read_all_locations(search, where) if rows else {}
+    place_names = _place_names(search, list(located.values()))
     ai_max = {
         c["campaign_id"]: c
         for c in read_ai_max_state(client, cid, campaign_id=campaign_id)["campaigns"]
@@ -197,6 +246,7 @@ def read_campaign_settings(client: object, cid: str, *, campaign_id: str = "") -
                 for g in ai.get("ad_groups", [])
                 if g.get("disable_search_term_matching") is False
             ] if ai.get("enable_ai_max") else [],
+            **_locations(located.get(key) or empty_locations(), place_names),
         }
         campaign["widening_settings"] = _widening(campaign)
         campaigns.append(campaign)

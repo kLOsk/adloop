@@ -190,8 +190,8 @@ def _build_orchestration_instructions() -> str:
         "`attribution_check` — they factor this in.\n"
         "- `cost_micros / 1,000,000` = actual currency. Read tools "
         "auto-compute `metrics.cost`; only `run_gaql` returns raw micros.\n"
-        "- New campaigns MUST have `geo_target_ids` set. Untargeted campaigns "
-        "waste budget. Search campaigns take no language targeting any more "
+        "- New campaigns MUST have `geo_target_ids` or `radius_targets` set. "
+        "Untargeted campaigns waste budget. Search campaigns take no language targeting any more "
         "(Google retired it in late September 2026): write the ads and landing "
         "page in the language you want to reach."
     )
@@ -4170,7 +4170,8 @@ def get_bid_adjustments(campaign_id: str = "", customer_id: str = "", ad_group_i
     income adjustments, with how each dimension is targeted today.
 
     Each entry carries adjustment_pct (20 is +20%, -30 is -30%, 0 is no
-    adjustment, -100 on a device means no ads there). adjustments_used says
+    adjustment, -100 on a device means no ads there). `radius_targets` lists
+    the areas around an address; their adjustments are changed in Google Ads. adjustments_used says
     what Google does with each kind under the campaign's bidding strategy:
     manual bidding and Maximize clicks use all of them, Smart Bidding uses
     only a device adjustment of -100%, and a target CPA treats device
@@ -5857,7 +5858,7 @@ def draft_campaign(
     campaign_name: str,
     daily_budget: float,
     bidding_strategy: str,
-    geo_target_ids: _StrList,
+    geo_target_ids: _StrListOpt = None,
     language_ids: _StrListOpt = None,
     customer_id: str = "",
     target_cpa: float = 0,
@@ -5880,12 +5881,14 @@ def draft_campaign(
     end_date: str = "",
     channels: _StrListOpt = None,
     optimized_targeting: bool = False,
+    radius_targets: _DictListOpt = None,
 ) -> dict:
     """Draft a full campaign structure — returns a PREVIEW, does NOT create anything.
 
     Creates: CampaignBudget + Campaign (PAUSED) + AdGroup + optional Keywords
-    + geo targeting + language targeting + optional geo exclusions and ad
-    schedule, all in one atomic request.
+    + geo targeting (places, or a radius around an address) + language
+    targeting + optional geo exclusions and ad schedule, all in one atomic
+    request.
     Ads are NOT included — draft_responsive_search_ad adds them once the
     campaign exists. SEARCH and DEMAND_GEN campaigns can be created:
     Performance Max needs an asset group with all its assets in one request,
@@ -5916,7 +5919,8 @@ def draft_campaign(
             MAXIMIZE_CONVERSION_VALUE | TARGET_SPEND | MANUAL_CPC. BROAD
             keywords require a Smart Bidding strategy (MAXIMIZE_CONVERSIONS,
             MAXIMIZE_CONVERSION_VALUE, TARGET_CPA, TARGET_ROAS).
-        geo_target_ids: REQUIRED list of geo target constant IDs.
+        geo_target_ids: REQUIRED list of geo target constant IDs, unless
+            radius_targets is given.
             Common: "2276" Germany, "2040" Austria, "2756" Switzerland, "2840" USA,
             "2826" UK, "2250" France. Full list: Google Ads API geo target constants.
         language_ids: Optional list of language constant IDs. Google retired
@@ -5967,6 +5971,15 @@ def draft_campaign(
         url_custom_parameters: List of {"key": "grp", "value": "b2c"}, used as
             {_grp} in the template. Keys alphanumeric, max 8 characters; values
             up to 250.
+        radius_targets: Areas around a point, for a business that serves its
+            surroundings: list of {"radius": 20, "unit": "km" (default) or
+            "miles", and either "city" and/or "postal_code" with
+            "country_code" (two letters), optionally "street_address" and
+            "province_code", or "latitude" and "longitude"}. 1 km to 800 km
+            (500 miles). Take the address from the user or their website,
+            never guess it. Places and radius targets add up, so leave
+            geo_target_ids out to serve only within the radius. A radius
+            cannot be excluded. SEARCH only.
         geo_exclude_ids: Geo target constant IDs to exclude (negative location
             criteria), e.g. a city inside a targeted state. May not overlap
             geo_target_ids.
@@ -6020,6 +6033,7 @@ def draft_campaign(
         end_date=end_date,
         channels=channels,
         optimized_targeting=optimized_targeting,
+        radius_targets=radius_targets,
     )
 
 
@@ -6092,13 +6106,14 @@ def update_campaign(
     ad_schedule: _DictListOpt = None,
     end_date: str | None = None,
     start_date: str | None = None,
+    radius_targets: _DictListOpt = None,
 ) -> dict:
     """Draft an update to an existing campaign — returns a PREVIEW, does NOT apply.
 
     Only the parameters passed are changed; omitted ones stay as they are, and at
     least one change is required. Replacing geo targets keeps the campaign's
     negative geo exclusions (the preview lists them) unless geo_exclude_ids is
-    passed too. A budget change shows the current amount; when the budget is
+    passed too, and its radius targets unless radius_targets is passed. A budget change shows the current amount; when the budget is
     shared with other campaigns, the preview names them and needs a double
     confirmation, because the new amount covers all of them. A bidding change
     on a campaign in a portfolio bid strategy takes it out of the portfolio,
@@ -6125,8 +6140,10 @@ def update_campaign(
         daily_budget: New daily budget in the account's currency (not micros),
             at most the config's max_daily_budget. 0 leaves it unchanged. On a
             shared budget it is the amount for every campaign sharing it.
-        geo_target_ids: REPLACES all positive geo targets; must not be empty
-            when given. Common IDs: "2276" Germany, "2040" Austria, "2756"
+        geo_target_ids: REPLACES all targeted places; the preview shows the
+            current ones (current_geo_target_ids). A place that stays keeps
+            its bid adjustment. [] only together with radius_targets, to serve
+            only within the radius. Common IDs: "2276" Germany, "2040" Austria, "2756"
             Switzerland, "2840" USA, "2826" UK.
         language_ids: REPLACES all campaign-level language targets; []
             removes them. Not for Search campaigns: Google retired manual
@@ -6201,6 +6218,14 @@ def update_campaign(
             "Today" and "in the past" mean the date in the account time zone
             for both dates. A start after the campaign's end date, or an end
             before its start date, is refused.
+        radius_targets: REPLACES the campaign's radius targets (shape as in
+            draft_campaign): pass the full list you want. Omitted leaves them
+            active, also when geo_target_ids changes; [] removes them, which
+            is refused when no other location would be left. The preview shows
+            the current ones (current_radius_targets) or those that stay
+            (kept_radius_targets), and apply refuses if they changed since.
+            Places and radius targets add up: to move a campaign from a
+            country to a radius, pass geo_target_ids=[] in the same call.
     """
     from adloop.ads.write import update_campaign as _impl
 
@@ -6228,6 +6253,7 @@ def update_campaign(
         ad_schedule=ad_schedule,
         end_date=end_date,
         start_date=start_date,
+        radius_targets=radius_targets,
     )
 
 
@@ -6826,14 +6852,18 @@ def get_campaign_settings(
 
     Returns one flat record per campaign: status, bidding strategy and its
     target or CPC ceiling, daily budget and whether it is shared, the Google
-    Search / search partner / Display network flags, the location option
+    Search / search partner / Display network flags, where it shows
+    (`locations`, `excluded_locations`, `radius_targets` with the point Google
+    found for an address, `location_groups` for areas around the business's
+    own locations), the location option
     (positive_geo_target_type) and its negative counterpart, campaign-level
     broad match (keyword_match_type), the tracking template, final URL suffix
     and custom parameters, and the AI Max state get_ai_max_settings reports
     (enable_ai_max, asset automation per type). Money is in the account
     currency (`currency`).
 
-    Each campaign lists its `widening_settings`: search partners or Display on,
+    Each campaign lists its `widening_settings`: no location at all (it serves
+    worldwide), search partners or Display on,
     a presence-or-interest location option, broad match on, AI Max on, an
     automation opted in. `insights[]` names the campaigns that have any. Made
     for recurring audits: the same call every week diffs cleanly.
@@ -7579,6 +7609,52 @@ def link_asset_to_customer(
         current_config(),
         customer_id=customer_id or current_config().ads.customer_id,
         links=links,
+    )
+
+
+@_tool(title="Draft asset links", annotations=_WRITE, tags={"ads"})
+@_safe
+def draft_asset_links(
+    asset_ids: _StrList,
+    campaign_ids: _StrListOpt = None,
+    ad_group_ids: _StrListOpt = None,
+    customer_id: str = "",
+) -> dict:
+    """Draft linking existing assets to campaigns or ad groups — returns a PREVIEW.
+
+    For a phone number, sitelink, callout, structured snippet, price or
+    promotion that is already in the account: links it instead of creating a
+    copy. Every asset is linked to every campaign (or ad group) given; links
+    that exist are left alone and named. The preview shows what each asset
+    says and warns about assets of the same type linked further up, which
+    may stop showing there. Returns a plan_id; nothing changes until
+    confirm_and_apply applies it, in one request.
+
+    For the whole account use link_asset_to_customer. Undo with
+    remove_entity(entity_type="campaign_asset", entity_id="<campaign id>~<asset
+    id>~<TYPE>"), or "ad_group_asset" with the ad group's ID.
+
+    Changes assets through the Google Ads API:
+    https://developers.google.com/google-ads/api/docs/start
+
+    Args:
+        asset_ids: Numeric IDs of existing assets. Find them with run_gaql:
+            "SELECT asset.id, asset.type, asset.call_asset.phone_number FROM
+            asset WHERE asset.type = 'CALL'" (types CALL, CALLOUT, PRICE,
+            PROMOTION, SITELINK, STRUCTURED_SNIPPET).
+        campaign_ids: Campaigns to link them to. Pass these or ad_group_ids.
+        ad_group_ids: Ad groups to link them to.
+        customer_id: Google Ads customer ID (digits, dashes optional). Defaults to
+            the configured account.
+    """
+    from adloop.ads.assets import draft_asset_links as _impl
+
+    return _impl(
+        current_config(),
+        customer_id=customer_id or current_config().ads.customer_id,
+        asset_ids=asset_ids,
+        campaign_ids=campaign_ids,
+        ad_group_ids=ad_group_ids,
     )
 
 

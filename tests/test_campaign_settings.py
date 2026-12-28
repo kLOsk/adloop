@@ -78,13 +78,26 @@ def _ad_group_row(campaign_id, group_id, *, name, disable=False):
     }
 
 
-def _patch(monkeypatch, settings, ai_campaigns, ad_groups=()):
+def _place(campaign_id, geo_id="2276", *, negative=False):
+    return {"campaign.id": campaign_id, "campaign_criterion.type": "LOCATION",
+            "campaign_criterion.negative": negative,
+            "campaign_criterion.location.geo_target_constant": f"geoTargetConstants/{geo_id}"}
+
+
+def _patch(monkeypatch, settings, ai_campaigns, ad_groups=(), locations=None):
+    """GAQL answers; without ``locations`` every campaign targets Germany."""
     queries: list[str] = []
+    if locations is None:
+        locations = [_place(row["campaign.id"]) for row in settings]
 
     def fake_search(_service, _cid, query):
         queries.append(query)
         if "geo_target_type_setting" in query:
             return list(settings)
+        if "'PROXIMITY'" in query:
+            return list(locations)
+        if "FROM geo_target_constant" in query:
+            return [{"geo_target_constant.id": 2276, "geo_target_constant.canonical_name": "Germany"}]
         if "FROM campaign" in query:
             return list(ai_campaigns)
         return list(ad_groups)

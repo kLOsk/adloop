@@ -151,6 +151,10 @@ def _account(monkeypatch, *, windows=(), excludes=(), targets=(), status="ENABLE
             return list(windows)
         if "campaign_criterion.negative = TRUE" in query:
             return [{"campaign_criterion.location.geo_target_constant": f"geoTargetConstants/{g}"} for g in excludes]
+        if "'PROXIMITY'" in query:
+            return [{"campaign_criterion.type": "LOCATION", "campaign_criterion.negative": negative,
+                     "campaign_criterion.location.geo_target_constant": f"geoTargetConstants/{g}"}
+                    for negative, ids in ((False, targets), (True, excludes)) for g in ids]
         if "campaign_criterion.negative = FALSE" in query:
             return [{"campaign_criterion.location.geo_target_constant": f"geoTargetConstants/{g}"} for g in targets]
         if "FROM campaign WHERE campaign.id" in query:
@@ -448,9 +452,7 @@ class TestOneRequestOrder:
         _apply_check(config, preview)
         assert client.order() == [
             ("remove", "111"),  # the exclusion
-            ("remove", "2840"),  # positive targets are replaced as a whole
-            ("target", "2840"),
-            ("target", "111"),
+            ("target", "111"),  # 2840 stays and keeps its bid adjustment
         ]
 
     def test_a_location_moving_from_targeted_to_excluded_is_removed_first(self, config, client, monkeypatch):
@@ -458,9 +460,7 @@ class TestOneRequestOrder:
         client.target_rows = [_location_row("111"), _location_row("2840")]
         _apply_check(config, _update(config, geo_target_ids=["2840"], geo_exclude_ids=["111"]))
         assert client.order() == [
-            ("remove", "111"),  # the positive target
-            ("remove", "2840"),
-            ("target", "2840"),
+            ("remove", "111"),  # the positive target; 2840 stays
             ("exclude", "111"),
         ]
 
@@ -497,8 +497,6 @@ class TestOneRequestOrder:
         assert client.order() == [
             ("campaign", "keyword_match_type"),
             ("remove", "111"),
-            ("remove", "2840"),
-            ("target", "2840"),
             ("target", "111"),
             ("exclude", "222"),
             ("remove", "5"),

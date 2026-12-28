@@ -602,7 +602,8 @@ def test_apply_update_campaign_geo_replace_excludes_negative_criteria():
             return [
                 SimpleNamespace(
                     campaign_criterion=SimpleNamespace(
-                        resource_name=positive_geo_resource
+                        resource_name=positive_geo_resource,
+                        location=SimpleNamespace(geo_target_constant="geoTargetConstants/2840"),
                     )
                 )
             ]

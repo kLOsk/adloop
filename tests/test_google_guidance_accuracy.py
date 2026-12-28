@@ -116,6 +116,15 @@ class TestSearchLanguageDraft:
         assert any("geo_target_ids is required" in d for d in result["details"])
         assert not any("language_ids" in d for d in result["details"])
 
+    def test_the_server_tool_needs_a_location_too(self, config, monkeypatch):
+        from adloop import server
+
+        monkeypatch.setattr(server, "current_config", lambda: config)
+        tool = getattr(server.draft_campaign, "fn", server.draft_campaign)
+        result = tool(campaign_name="C", daily_budget=5, bidding_strategy="MAXIMIZE_CONVERSIONS")
+
+        assert any("geo_target_ids is required" in d for d in result["details"])
+
     def test_server_tool_makes_language_ids_optional(self):
         from adloop import server
 
@@ -123,7 +132,8 @@ class TestSearchLanguageDraft:
         params = inspect.signature(tool).parameters
 
         assert params["language_ids"].default is None
-        assert params["geo_target_ids"].default is inspect.Parameter.empty
+        # Optional since a radius can take its place; a draft with neither is refused.
+        assert params["geo_target_ids"].default is None
 
     def test_update_draft_accepts_an_empty_language_list(self, config, no_queries):
         result = write.update_campaign(

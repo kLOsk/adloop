@@ -496,7 +496,188 @@ def link_asset_to_customer(
     preview["warnings"] = [(
         "Account-level assets serve on every eligible campaign that has no asset of "
         "the same type linked at campaign or ad-group level."
+        + (" Sitelinks can also show together with those linked further down."
+           if any(link["field_type"] == "SITELINK" for link in validated) else "")
     )]
+    return preview
+
+
+# Asset types that exist once and can be linked at every level. The asset type
+# is also the field type of the link; the value is what a person knows it by.
+LINKABLE_TYPES = {
+    "CALL": ("phone number", "asset.call_asset.phone_number"),
+    "CALLOUT": ("callout", "asset.callout_asset.callout_text"),
+    "PRICE": ("price list", "asset.price_asset.type"),
+    "PROMOTION": ("promotion", "asset.promotion_asset.promotion_target"),
+    "SITELINK": ("sitelink", "asset.sitelink_asset.link_text"),
+    "STRUCTURED_SNIPPET": ("structured snippet", "asset.structured_snippet_asset.header"),
+}
+MAX_ASSET_LINKS = 200
+
+# What Google's help pages say about the same asset type linked further up
+# (answers 2453991, 7367521, 6280012 and 2375416). For callouts the pages
+# contradict each other, for prices they say nothing.
+_MOST_SPECIFIC_WINS = frozenset({"CALL", "PROMOTION", "STRUCTURED_SNIPPET"})
+_LEVELS_COMBINE = frozenset({"SITELINK"})
+
+
+def _higher_level_warnings(config: AdLoopConfig, customer_id: str, field_types: list[str],
+                           campaign_ids: list[str], *, include_campaigns: bool) -> list[str]:
+    """What happens to assets of the same type linked at a level above the new links."""
+    from adloop.ads.gaql import execute_query
+
+    wanted = ", ".join(f"'{field_type}'" for field_type in field_types)
+    above: dict[str, dict[str, int]] = {}
+    # Google wants campaign.id selected when campaign_asset is filtered by it.
+    reads = [("account", "customer_asset", "", "")]
+    if include_campaigns:
+        reads.append((
+            "campaign", "campaign_asset", "campaign.id, ", f" AND campaign.id IN ({', '.join(campaign_ids)})"))
+    for level, resource, select, extra in reads:
+        for row in execute_query(config, customer_id, (
+            f"SELECT {select}{resource}.field_type, asset.id FROM {resource} "
+            f"WHERE {resource}.field_type IN ({wanted}) AND {resource}.status = 'ENABLED'{extra}"
+        )):
+            counts = above.setdefault(str(row.get(f"{resource}.field_type")), {})
+            counts[level] = counts.get(level, 0) + 1
+
+    warnings = []
+    for field_type, counts in sorted(above.items()):
+        noun = LINKABLE_TYPES[field_type][0]
+        where = " and ".join(f"{count} at {level} level" for level, count in counts.items())
+        if field_type in _MOST_SPECIFIC_WINS:
+            effect = (
+                "Google uses the most specific level, so where you link this one, "
+                "those no longer show."
+            )
+        elif field_type in _LEVELS_COMBINE:
+            effect = "Google can show those together with the new ones."
+        else:
+            effect = "Google does not say clearly whether those still show next to the new ones; expect that they do not."
+        warnings.append(f"Already linked further up as {noun}: {where}. {effect}")
+    return warnings
+
+
+def draft_asset_links(
+    config: AdLoopConfig,
+    *,
+    customer_id: str = "",
+    asset_ids: list[str] | None = None,
+    campaign_ids: list[str] | None = None,
+    ad_group_ids: list[str] | None = None,
+) -> dict:
+    """Draft linking assets that already exist to campaigns or ad groups."""
+    from adloop.ads.gaql import execute_query
+    from adloop.safety.preview import ChangePlan, store_plan
+
+    if blocked := _blocked("link_assets", config):
+        return blocked
+
+    errors: list[str] = []
+
+    def ids(name: str, values: list[str] | None) -> list[str]:
+        cleaned = list(dict.fromkeys(_clean(value) for value in values or [] if _clean(value)))
+        if bad := [value for value in cleaned if not _is_numeric_id(value)]:
+            errors.append(f"{name} must be numeric, got {bad}")
+        return cleaned
+
+    asset_ids = ids("asset_ids", asset_ids)
+    campaign_ids = ids("campaign_ids", campaign_ids)
+    ad_group_ids = ids("ad_group_ids", ad_group_ids)
+    if not asset_ids:
+        errors.append("asset_ids needs at least one asset")
+    if bool(campaign_ids) == bool(ad_group_ids):
+        errors.append(
+            "Pass campaign_ids or ad_group_ids, one of them: link_asset_to_customer links to the whole account"
+        )
+    targets = campaign_ids or ad_group_ids
+    if len(asset_ids) * len(targets) > MAX_ASSET_LINKS:
+        errors.append(f"At most {MAX_ASSET_LINKS} links per change, got {len(asset_ids) * len(targets)}")
+    if errors:
+        return {"error": "Validation failed", "details": errors}
+
+    fields = ", ".join(field for _, field in LINKABLE_TYPES.values())
+    found = {str(row.get("asset.id")): row for row in execute_query(config, customer_id, (
+        f"SELECT asset.id, asset.type, asset.name, {fields} FROM asset WHERE asset.id IN ({', '.join(asset_ids)})"
+    ))}
+    assets: list[dict] = []
+    for asset_id in asset_ids:
+        row = found.get(asset_id)
+        if row is None:
+            errors.append(f"Asset {asset_id} was not found in this account")
+            continue
+        kind = str(row.get("asset.type"))
+        if kind not in LINKABLE_TYPES:
+            errors.append(
+                f"Asset {asset_id} has the type {kind}; this links {', '.join(sorted(LINKABLE_TYPES))}"
+            )
+            continue
+        text = row.get(LINKABLE_TYPES[kind][1])
+        assets.append({"asset_id": asset_id, "type": kind, "text": str(text or row.get("asset.name") or "")})
+
+    level = "campaign" if campaign_ids else "ad_group"
+    select = "campaign.id, campaign.name, campaign.status"
+    if level == "ad_group":
+        select += ", ad_group.id, ad_group.name, ad_group.status"
+    known = {str(row.get(f"{level}.id")): row for row in execute_query(
+        config, customer_id, f"SELECT {select} FROM {level} WHERE {level}.id IN ({', '.join(targets)})"
+    )}
+    places: list[dict] = []
+    noun = level.replace("_", " ")
+    for target_id in targets:
+        row = known.get(target_id)
+        if row is None:
+            errors.append(f"{noun.capitalize()} {target_id} was not found in this account")
+        elif "REMOVED" in (row.get("campaign.status"), row.get(f"{level}.status")):
+            errors.append(f"{noun.capitalize()} {target_id} is removed")
+        else:
+            place = {f"{level}_id": target_id, f"{level}_name": str(row.get(f"{level}.name") or "")}
+            if level == "ad_group":
+                place["campaign_name"] = str(row.get("campaign.name") or "")
+            places.append(place)
+    if errors:
+        return {"error": "Validation failed", "details": errors}
+
+    resource = LINK_RESOURCE[level]
+    linked = {(str(row.get(f"{level}.id")), str(row.get("asset.id")), str(row.get(f"{resource}.field_type"))):
+              str(row.get(f"{resource}.status")) for row in execute_query(config, customer_id, (
+                  f"SELECT {level}.id, asset.id, {resource}.field_type, {resource}.status FROM {resource} "
+                  f"WHERE {level}.id IN ({', '.join(targets)}) AND asset.id IN ({', '.join(asset_ids)}) "
+                  f"AND {resource}.status != 'REMOVED'"))}
+    links: list[dict] = []
+    already: list[str] = []
+    for place in places:
+        target_id = place[f"{level}_id"]
+        for asset in assets:
+            status = linked.get((target_id, asset["asset_id"], asset["type"]))
+            if status is None:
+                links.append({"asset_id": asset["asset_id"], "field_type": asset["type"], f"{level}_id": target_id})
+            else:
+                note = "" if status == "ENABLED" else f" (the link is {status.lower()})"
+                already.append(f"{asset['text'] or asset['asset_id']} on {place[f'{level}_name'] or target_id}{note}")
+    if not links:
+        return {"error": f"Nothing to link: already there. {'; '.join(already[:20])}"}
+
+    warnings = _higher_level_warnings(
+        config, customer_id, sorted({link["field_type"] for link in links}),
+        sorted({str(row.get("campaign.id")) for row in known.values()}), include_campaigns=level == "ad_group",
+    )
+    changes: dict = {"assets": assets, f"{level}s": places}
+    if already:
+        changes["already_linked"] = already
+        warnings.append(f"{len(already)} of these links exist already and are left as they are.")
+    plan = ChangePlan(
+        operation="link_assets",
+        entity_type=resource,
+        entity_id=targets[0] if len(targets) == 1 else "",
+        customer_id=customer_id,
+        changes=changes,
+        apply_only_payload={"links": links},
+    )
+    store_plan(plan)
+    preview = plan.to_preview()
+    if warnings:
+        preview["warnings"] = warnings
     return preview
 
 
@@ -823,6 +1004,28 @@ def _apply_link_asset_to_customer(client, cid: str, changes: dict) -> dict:
     response = googleads_service.mutate(customer_id=cid, mutate_operations=operations)
     return {"customer_assets": [r.customer_asset_result.resource_name
                                 for r in response.mutate_operation_responses]}
+
+
+def _apply_link_assets(client, cid: str, changes: dict) -> dict:
+    """All links in one request: either every one is made or none."""
+    links = changes.get("links")
+    if not links:
+        raise RuntimeError("This plan is incomplete (its links are missing). Draft the links again.")
+    asset_service = client.get_service("AssetService")
+    operations = [
+        _link_operation(
+            client, cid, asset_service.asset_path(cid, link["asset_id"]),
+            getattr(client.enums.AssetFieldTypeEnum, link["field_type"]),
+            "ad_group" if link.get("ad_group_id") else "campaign",
+            link.get("campaign_id", ""), link.get("ad_group_id", ""),
+        )
+        for link in links
+    ]
+    response = client.get_service("GoogleAdsService").mutate(customer_id=cid, mutate_operations=operations)
+    return {"links": [
+        (r.ad_group_asset_result if links[i].get("ad_group_id") else r.campaign_asset_result).resource_name
+        for i, r in enumerate(response.mutate_operation_responses)
+    ]}
 
 
 def _current_values(client, cid: str, asset_id: str, fields: dict) -> dict:
