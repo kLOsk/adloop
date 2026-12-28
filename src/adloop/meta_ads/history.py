@@ -83,6 +83,8 @@ def _value(value: Any, side: str, currency: str | None, money: bool) -> str | No
     if isinstance(value, list):
         return _lines(value) if _dicts(value) else _cut(", ".join(str(v) for v in value))
     if isinstance(value, dict):
+        if "time_start" in value or "time_stop" in value:  # A schedule, already in words.
+            return _cut(f"{value.get('time_start') or 'no start'} to {value.get('time_stop') or 'no end date'}")
         if value.get("type") != "payment_amount":
             return None
         unit = str(value.get("currency") or currency or "")
