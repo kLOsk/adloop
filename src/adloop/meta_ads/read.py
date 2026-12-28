@@ -515,8 +515,14 @@ def _advantage_audience(targeting: Any) -> bool | None:
 _WINDOW_EVENTS = {"CLICK_THROUGH": "click", "VIEW_THROUGH": "view", "ENGAGED_VIDEO_VIEW": "engaged view"}
 
 
-def _attribution(spec: Any) -> str | None:
-    """``7-day click, 1-day view`` from an attribution_spec."""
+def _optimization_window(spec: Any) -> str | None:
+    """``7-day click, 1-day view`` from an attribution_spec.
+
+    Meta optimizes delivery on this window. It is not the one results are
+    counted in (Insights' attribution_setting): an ad set that optimizes for
+    clicks can only have 1-day click here, or nothing, while its results are
+    reported with 7-day click and 1-day view.
+    """
     parts = [
         f"{w.get('window_days')}-day {_WINDOW_EVENTS.get(str(w.get('event_type')), str(w.get('event_type')).lower())}"
         for w in _dicts(spec)
@@ -549,7 +555,7 @@ def _ad_set_row(s: dict, currency: str | None, *, include_targeting: bool) -> di
         "start": _day(s.get("start_time")),
         "end": _day(s.get("end_time")),
         "destination": s.get("destination_type"),
-        "attribution_setting": _attribution(s.get("attribution_spec")),
+        "optimization_window": _optimization_window(s.get("attribution_spec")),
         "learning_stage": learning.get("status"),
         "targeting_summary": targeting_summary(s.get("targeting")),
         "advantage_audience": _advantage_audience(s.get("targeting")),
@@ -610,7 +616,8 @@ def get_meta_ad_sets(
         "insights": insights,
         "note": (
             "budget_level campaign means the campaign holds the budget and Meta spreads it over the ad sets. "
-            "attribution_setting is the window in which a click or view counts for this ad set's results."
+            "optimization_window is the window Meta optimizes delivery on, not the one results are counted in; "
+            "that one is attribution_setting in get_meta_performance."
         ),
     }
     return _finish(result, found, "ad sets", "pass campaign_id")

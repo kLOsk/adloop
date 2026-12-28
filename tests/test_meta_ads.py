@@ -591,13 +591,26 @@ def test_ad_sets_that_share_their_budget_do_not_look_used_up(graph, config):
     assert row["budget_remaining"] == 16.0 and row["ad_sets_share_budget"] is True
 
 
+def test_the_window_for_delivery_is_not_passed_off_as_the_one_for_results(graph, config):
+    """Meta allows an ad set that optimizes for clicks 1-day click only, while
+    its results are counted with 7-day click and 1-day view."""
+    clicks = {"optimization_goal": "LANDING_PAGE_VIEWS", "promoted_object": None}
+    graph.on("act_100/adsets", {"data": [
+        ad_set(attribution_spec=[{"event_type": "CLICK_THROUGH", "window_days": 1}], **clicks),
+        ad_set(id="12", attribution_spec=None, **clicks)]})
+    result = meta_read.get_meta_ad_sets(config)
+    assert [r["optimization_window"] for r in result["ad_sets"]] == ["1-day click", None]
+    assert not any("attribution_setting" in r for r in result["ad_sets"])
+    assert "get_meta_performance" in result["note"]
+
+
 def test_ad_sets_in_words(graph, config):
     graph.on("act_100/adsets", {"data": [ad_set(), ad_set(id="12", name="No budget", daily_budget="0",
                                                           learning_stage_info={"status": "FAIL"}, targeting=None)]})
     result = meta_read.get_meta_ad_sets(config)
     row, other = result["ad_sets"]
     assert row["daily_budget"] == 30.0 and row["bid"] == 9.0 and row["conversion_event"] == "PURCHASE"
-    assert row["attribution_setting"] == "7-day click, 1-day view"
+    assert row["optimization_window"] == "7-day click, 1-day view"
     assert row["targeting_summary"] == (
         "Locations: DE, AT. Age 25 to 65+. Only women. Interests and behaviors: Yoga. "
         "Placements: chosen by Meta. Excluding: Buyers.")

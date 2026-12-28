@@ -10363,7 +10363,7 @@ def get_meta_ad_sets(
     include_archived: bool = False,
     include_targeting: bool = False,
 ) -> dict:
-    """List Meta ad sets with optimization goal, conversion event, budget, bid, dates, attribution setting, learning stage and who they target, in words.
+    """List Meta ad sets with optimization goal, conversion event, budget, bid, dates, optimization window, learning stage and who they target, in words.
 
     The targeting summary names locations, ages, genders, custom audiences,
     interests, placements and exclusions. Insights flag delivery issues,
