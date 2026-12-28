@@ -69,8 +69,10 @@ class _Client:
         return _Service(self)
 
     def operations(self):
-        assert len(self.sent) == 1 and self.sent[0].validate_only is True
-        return list(self.sent[0].mutate_operations)
+        # Sitelinks are checked at the draft and again in the test run: same request, never a real one.
+        assert self.sent and all(request.validate_only is True for request in self.sent)
+        assert all(str(request) == str(self.sent[0]) for request in self.sent)
+        return list(self.sent[-1].mutate_operations)
 
 
 @pytest.fixture

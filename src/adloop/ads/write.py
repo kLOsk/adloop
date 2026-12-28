@@ -3177,6 +3177,7 @@ def draft_sitelinks(
         - start_date / end_date (str, optional, YYYY-MM-DD) — first and last day it shows
     campaign_id: the campaign to attach sitelinks to
     """
+    from adloop.ads.early_check import refused_by_google
     from adloop.ads.assets import (
         _account_scope_warning,
         _past_end_date_warning,
@@ -3279,6 +3280,8 @@ def draft_sitelinks(
         customer_id=customer_id,
         changes={"scope": scope, "campaign_id": campaign_id, "sitelinks": validated},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     if warnings:
@@ -3680,10 +3683,10 @@ def confirm_and_apply(
                 f"never succeed while the flag is on."
             )
         else:
+            from adloop.safety.approval import how_to_apply
+
             response["message"] = (
-                f"Dry run completed — no changes were made to your {platform_label} "
-                "account. To apply for real, call confirm_and_apply again with "
-                "dry_run=false."
+                f"Test run passed. Nothing was changed in your {platform_label} account. {how_to_apply()}"
             )
         return response
 

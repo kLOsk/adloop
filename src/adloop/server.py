@@ -22,6 +22,7 @@ from adloop.safety.approval import (
     APPROVE_TOOL,
     CARD_MIME_TYPE,
     CARD_URI,
+    STATE_TOOL,
     card_html,
     client_shows_cards,
     is_app_only,
@@ -285,6 +286,7 @@ mcp.add_transform(ViewMeta())
 _APP_ONLY_TOOLS = {
     APPROVE_TOOL: "AdLoop approval card",
     PICTURE_TOOL: "AdLoop approval card",
+    STATE_TOOL: "AdLoop approval card",
     STORE_UPLOAD_TOOL: "AdLoop upload card",
 }
 
@@ -318,7 +320,7 @@ class _AppOnlyToolsForCardClients(Middleware):
 
             if upload_code_valid((context.message.arguments or {}).get("code", "")):
                 card = None
-        if card and context.message.name not in (APPROVE_TOOL, PICTURE_TOOL) and not client_shows_cards():
+        if card and context.message.name not in (APPROVE_TOOL, PICTURE_TOOL, STATE_TOOL) and not client_shows_cards():
             from fastmcp.exceptions import ToolError
 
             raise ToolError(f"{context.message.name} can only be called from the {card}.")
@@ -510,7 +512,7 @@ _API_DOCS: dict[str, str] = {
 
 
 # Write tools that do not produce a preview of their own.
-_NO_CARD_TOOLS = frozenset({"confirm_and_apply", APPROVE_TOOL, STORE_UPLOAD_TOOL})
+_NO_CARD_TOOLS = frozenset({"confirm_and_apply", "discard_change", APPROVE_TOOL, STORE_UPLOAD_TOOL})
 
 
 def _with_approval_card(fn: Callable) -> Callable:
@@ -8261,6 +8263,44 @@ def confirm_and_apply(
     return result
 
 
+@_tool(title="Discard a previewed change", annotations=_WRITE, tags={"core"})
+@_safe
+def discard_change(plan_id: str) -> dict:
+    """Discard a previewed change so that nobody can apply it any more.
+
+    Removes AdLoop's own draft and touches no ad account. Use it when the
+    user drops a change, when a preview was only a test, and for your own
+    earlier draft of the same change after you drafted it again; not for a
+    draft the user may still want. Its approval card then shows that the
+    change is no longer open. One plan per call.
+
+    Returns DISCARDED, or NOT_PENDING when no such draft is open: it was
+    applied, discarded or expired. An applied change is not undone by this.
+
+    Args:
+        plan_id: The plan_id of the preview.
+    """
+    from adloop.safety.approval import discard_plan
+
+    plan_id = plan_id.strip()
+    plan = discard_plan(current_config(), plan_id)
+    if plan is None:
+        return {
+            "status": "NOT_PENDING",
+            "plan_id": plan_id,
+            "message": (
+                "There is no open draft with this plan_id: it was applied, discarded or expired. "
+                "If it was applied, that change is still in the account."
+            ),
+        }
+    return {
+        "status": "DISCARDED",
+        "plan_id": plan_id,
+        "operation": plan.operation,
+        "message": "The draft is gone and nobody can apply it any more. Nothing was changed in the ad account.",
+    }
+
+
 @_tool(
     title="Approve a change on its card",
     annotations=_DESTRUCTIVE,
@@ -8287,9 +8327,8 @@ def approve_change(
             plan that needs double confirmation.
     """
     from adloop.ads.write import confirm_and_apply as _impl
-    from adloop.safety.approval import card_click, code_matches, plan_names
-    from adloop.safety.audit import log_mutation
-    from adloop.safety.preview import get_plan, remove_plan
+    from adloop.safety.approval import card_click, code_matches, discard_plan
+    from adloop.safety.preview import get_plan
 
     if action not in {"test", "apply", "discard"}:
         return {"error": "action must be test, apply or discard."}
@@ -8306,18 +8345,8 @@ def approve_change(
         return {"error": "This card does not match the change. Draft the change again."}
     config = current_config()
     if action == "discard":
-        remove_plan(plan_id)
-        log_mutation(
-            config.safety.log_file,
-            operation=plan.operation,
-            customer_id=plan.customer_id,
-            entity_type=plan.entity_type,
-            entity_id=plan.entity_id,
-            changes=plan.changes,
-            dry_run=True,
-            result="discarded",
-            names=plan_names(config, plan),
-        )
+        if discard_plan(config, plan_id) is None:
+            return {"status": "NOT_PENDING", "error": f"No pending plan '{plan_id}': it is no longer pending."}
         return {"status": "DISCARDED", "plan_id": plan_id, "operation": plan.operation}
     if action == "apply" and plan.requires_double_confirm and not acknowledged:
         return {
@@ -8326,6 +8355,35 @@ def approve_change(
         }
     with card_click():
         return _impl(config, plan_id=plan_id, dry_run=action == "test")
+
+
+@_tool(
+    title="Check whether a card's change is still open",
+    annotations=_READONLY,
+    tags={"core"},
+    meta={"ui": {"resourceUri": CARD_URI, "visibility": ["app"]}},
+)
+@_safe
+def check_card(plan_id: str, code: str) -> dict:
+    """Say whether the change on an approval card can still be applied.
+
+    Called only by the AdLoop approval card, so that an older card stops
+    offering buttons for a change that was applied or discarded elsewhere;
+    AI apps keep this tool out of the model's tool list. Changes nothing.
+
+    Args:
+        plan_id: The plan shown on the card.
+        code: The card's approval code for this plan.
+    """
+    from adloop.safety.approval import code_matches
+    from adloop.safety.preview import get_plan
+
+    plan = get_plan(plan_id)
+    if plan is None:
+        return {"status": "NOT_PENDING"}
+    if not code_matches(plan, code):
+        return {"error": "This card does not match the change. Draft the change again."}
+    return {"status": "PENDING"}
 
 
 @_tool(
