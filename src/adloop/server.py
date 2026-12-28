@@ -1705,8 +1705,9 @@ def run_ga4_attribution(
     and last click side by side and returns each row's share of the credit
     under both and the shift in percentage points, with insights naming the
     channels that gain or lose most. Shares cover every row GA4 has, also
-    those beyond limit (total_row_count, truncated); null means not known,
-    not 0. Conversions can be named by key event
+    those beyond limit. Under every model total_row_count says how many rows
+    there are, and truncated with truncated_note that some are left out; null
+    means not known, not 0. Conversions can be named by key event
     name; empty means all. Uses the GA4 Data API v1alpha (runReport with a
     conversion spec), which Google is still rolling out: a property without
     it gets an explanation and the fallback. Ad cost and ROAS need Google
@@ -1732,7 +1733,8 @@ def run_ga4_attribution(
             action IDs ("conversionActions/123"); empty for all.
         attribution_model: DATA_DRIVEN (default), LAST_CLICK, or COMPARE.
         limit: Maximum rows returned. COMPARE keeps the rows whose share of
-            the credit differs most.
+            the credit differs most; under one model GA4 picks the rows, in
+            no documented order.
         property_id: GA4 property as "properties/123456789" or the bare
             numeric ID. If empty, uses the default from config.
     """
