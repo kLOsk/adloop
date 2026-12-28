@@ -135,7 +135,7 @@ Google accepts a wrong language ID silently, so confirm anything not listed here
 3. Use `run_gaql` to find ad group IDs: `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}`
    - Check existing ad groups via `run_gaql`: `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}` — avoid duplicate ad group names
    - For an ad group: `run_gaql` with `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = {campaign_id}` (or filter by name)
-   - Geo: `SELECT campaign_criterion.location.geo_target_constant FROM campaign_criterion WHERE campaign.id = {id} AND campaign_criterion.type = 'LOCATION'`
+   - Geo: `get_campaign_settings` with the campaign ID (`locations` and `radius_targets`)
    - Language: `SELECT campaign_criterion.language.language_constant FROM campaign_criterion WHERE campaign.id = {id} AND campaign_criterion.type = 'LANGUAGE'`
 - Ads read tools automatically compute `metrics.cost` and `metrics.cpa` from `metrics.cost_micros` — no manual division needed.
 - `get_recommendations` returns each recommendation's `recommendation.id` (what `draft_dismiss_recommendations` takes).
@@ -400,7 +400,7 @@ def test_the_query_reference_stays_off_the_branch(repo, build):
     assert "spend (`cost`), clicks, conversions, CPA (`cpa`), CTR" in reference
     assert "find the right campaign ID" in reference
     assert "ad group IDs (the query for a campaign's ad groups is in `get_gaql_reference`)" in reference
-    assert "- Geo: the query for a campaign's locations in `get_gaql_reference`" in reference
+    assert "- Geo: `get_campaign_settings` with the campaign ID" in reference
     assert "- Language: the query for a campaign's languages in `get_gaql_reference`" in reference
     assert "each recommendation's `id` (what" in reference
 
