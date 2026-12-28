@@ -134,7 +134,7 @@
 <div class="card hidden" id="card">
   <div class="head">
     <svg width="18" height="18" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#09090b"/><path d="M16 16 C 13.5 11.5, 6.5 11.5, 6.5 16 C 6.5 20.5, 13.5 20.5, 16 16 C 18.5 11.5, 25.5 11.5, 25.5 16 C 25.5 20.5, 18.5 20.5, 16 16 Z" stroke="#60a5fa" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
-    <span data-t="brand">AdLoop · approval required</span>
+    <span id="brand" data-t="brand">AdLoop · approval required</span>
     <span class="badge" id="platform"></span>
   </div>
   <h1 id="title"></h1>
@@ -142,7 +142,7 @@
   <dl id="changes"></dl>
   <div id="warnings"></div>
   <label class="ack hidden" id="ackRow"><input type="checkbox" id="ack"> <span data-t="ack">I understand that this cannot be undone.</span></label>
-  <div class="steps"><span id="stepTest" data-t="stepTest">1 · Test run</span><span>→</span><span id="stepApply" data-t="stepApply">2 · Apply</span></div>
+  <div class="steps" id="steps"><span id="stepTest" data-t="stepTest">1 · Test run</span><span>→</span><span id="stepApply" data-t="stepApply">2 · Apply</span></div>
   <div id="status"></div>
   <div class="actions" id="actions">
     <button id="discard" data-t="discard">Discard</button>
@@ -156,7 +156,7 @@
   const META_KEY = "adloop/approval";
   const STRINGS = {
     en: {
-      brand: "AdLoop · approval required", ack: "I understand that this cannot be undone.",
+      brand: "AdLoop · approval required", brandDone: "AdLoop", ack: "I understand that this cannot be undone.",
       stepTest: "1 · Test run", stepApply: "2 · Apply", discard: "Discard", test: "Test run", apply: "Apply",
       running: "Running the test…", applying: "Applying…",
       testOk: "Test run passed. Nothing was changed yet. Apply makes the change live.",
@@ -177,7 +177,7 @@
       msgUnknown: "Outcome unknown on the AdLoop approval card: {op} (plan {id}). The platform did not answer. Read the account back before drafting it again.",
     },
     de: {
-      brand: "AdLoop · Freigabe nötig", ack: "Mir ist klar, dass sich das nicht rückgängig machen lässt.",
+      brand: "AdLoop · Freigabe nötig", brandDone: "AdLoop", ack: "Mir ist klar, dass sich das nicht rückgängig machen lässt.",
       stepTest: "1 · Testlauf", stepApply: "2 · Anwenden", discard: "Verwerfen", test: "Testlauf", apply: "Anwenden",
       running: "Testlauf läuft…", applying: "Wird angewendet…",
       testOk: "Testlauf bestanden. Noch ist nichts geändert. Anwenden macht die Änderung live.",
@@ -208,7 +208,7 @@
     window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   let nextId = 1;
   const pending = new Map();
-  let plan = null; // { planId, code, tool, pictureTool, preview, view }
+  let plan = null; // { planId, code, tool, pictureTool, stateTool, draftedAt, preview, view }
   let busy = false;
 
   const $ = (id) => document.getElementById(id);
@@ -612,10 +612,10 @@
     const list = [].concat(p.warnings || [], (p.changes && p.changes.warnings) || []);
     for (const w of list) note(warnings, "warn", typeof w === "string" ? w : JSON.stringify(w));
 
-    $("ackRow").classList.toggle("hidden", !p.requires_double_confirm);
     $("card").classList.remove("hidden");
     updateButtons();
     loadPictures();
+    watchState();
   }
 
   let tested = false;
@@ -624,6 +624,7 @@
   // card is finished too, and must not look applied.
   let applied = false;
   function updateButtons() {
+    $("ackRow").classList.toggle("hidden", finished || !plan.preview.requires_double_confirm);
     const needsAck = plan.preview.requires_double_confirm && !$("ack").checked;
     $("test").classList.toggle("hidden", tested || finished);
     $("apply").classList.toggle("hidden", !tested || finished);
@@ -633,6 +634,11 @@
     $("test").disabled = busy;
     $("apply").disabled = busy || needsAck;
     $("discard").disabled = busy;
+    // Nothing left to approve: no steps to follow, and the title says so too.
+    $("actions").classList.toggle("hidden", finished);
+    $("steps").classList.toggle("hidden", finished && !applied);
+    $("brand").dataset.t = finished ? "brandDone" : "brand";
+    $("brand").textContent = t($("brand").dataset.t);
     $("stepTest").classList.toggle("done", tested);
     $("stepApply").classList.toggle("done", applied);
     reportSize();
@@ -652,9 +658,59 @@
     try { return JSON.parse(text); } catch (_) { return { message: text }; }
   }
 
+  // A change can be discarded or applied elsewhere (in the chat, on another
+  // device), and an old chat still shows its card. So the card asks quietly
+  // whether its change is still open: when an older card is opened, when it
+  // comes back into view or under the pointer, and a few times while it stays
+  // on screen. A click is checked by the server in any case.
+  const STATE_CHECKS = [20000, 60000, 180000];
+  const STATE_PAUSE = 15000;
+  let checking = false;
+  let checkedAt = 0;
+  let clicks = 0; // an answer asked for before a click says nothing about after it
+  let inView = true;
+  async function checkState() {
+    if (!plan || !plan.stateTool || busy || finished || checking || document.hidden || !inView) return;
+    if (Date.now() - checkedAt < STATE_PAUSE) return;
+    checking = true;
+    checkedAt = Date.now();
+    const before = clicks;
+    try {
+      const r = resultPayload(await request("tools/call", {
+        name: plan.stateTool,
+        arguments: { plan_id: plan.planId, code: plan.code },
+      }));
+      if (r.status === "NOT_PENDING" && before === clicks && !finished) {
+        finished = true;
+        setStatus("info", t("gone"));
+        updateButtons();
+      }
+    } catch (_) {
+      // The app or the server did not answer: the buttons stay, a click tells.
+    } finally {
+      checking = false;
+    }
+  }
+
+  function watchState() {
+    if (!plan.stateTool) return;
+    if (Date.now() - Date.parse(plan.draftedAt || "") < STATE_PAUSE) checkedAt = Date.now();
+    checkState();
+    for (const delay of STATE_CHECKS) setTimeout(checkState, delay);
+    document.addEventListener("visibilitychange", checkState);
+    document.documentElement.addEventListener("pointerenter", checkState);
+    if (window.IntersectionObserver) {
+      new IntersectionObserver((entries) => {
+        inView = entries[entries.length - 1].isIntersecting;
+        checkState();
+      }).observe($("card"));
+    }
+  }
+
   async function act(action) {
     if (busy || !plan) return;
     busy = true;
+    clicks += 1;
     setStatus("info", action === "test" ? t("running") : action === "apply" ? t("applying") : "");
     updateButtons();
     try {
@@ -717,7 +773,7 @@
     const meta = (result._meta && result._meta[META_KEY]) || null;
     if (!meta || !meta.code || !meta.plan_id) { reportSize(); return; }
     const preview = resultPayload(result);
-    plan = { planId: meta.plan_id, code: meta.code, tool: meta.tool || "approve_change", pictureTool: meta.picture_tool, preview, view: meta.view };
+    plan = { planId: meta.plan_id, code: meta.code, tool: meta.tool || "approve_change", pictureTool: meta.picture_tool, stateTool: meta.state_tool, draftedAt: meta.drafted_at, preview, view: meta.view };
     render();
   }
 

@@ -463,6 +463,7 @@ All write operations follow a **draft → preview → confirm** workflow. Nothin
 | `enable_entity` | Re-enable a paused entity |
 | `remove_entity` | Permanently remove an entity (irreversible — prefers pause). Supports keywords, negative keywords, ads, ad groups, campaigns. |
 | `confirm_and_apply` | Execute a previously previewed change |
+| `discard_change` | Discard a previewed change so that nobody can apply it any more |
 
 ### Orchestration Rules
 
@@ -498,6 +499,7 @@ AdLoop manages real ad spend, so safety is not optional.
 <p align="center"><img src="https://raw.githubusercontent.com/kLOsk/adloop/main/assets/approval-card.gif" alt="An AdLoop approval card in an AI chat: the user clicks Test run, Google validates the change, then Apply makes it live and the card reports back to the chat" width="760"></p>
 
 - **Approval cards.** In apps that show MCP Apps (Claude, ChatGPT, VS Code and others), every change appears as a card with Test run and Apply. Only the click applies it: the AI's own `confirm_and_apply(dry_run=false)` is refused with `APPROVE_ON_CARD`, whatever it was told in the chat.
+- **Drafts can be taken back.** Discard a preview on its card or tell the AI to: it can no longer be applied, and an old card shows that instead of its buttons.
 - **Confirmation dialogs.** Apps without cards that support elicitation (Claude Code, for example) get a dialog from AdLoop itself before every real change. The AI cannot answer it; declining changes nothing.
 - **Two-step writes.** Every mutation returns a preview first. A separate `confirm_and_apply` call is required to execute.
 - **Dry-run by default.** Even `confirm_and_apply` defaults to `dry_run=true`. Real changes require explicit `dry_run=false`.
@@ -508,6 +510,7 @@ AdLoop manages real ad spend, so safety is not optional.
 - **Destructive ops are flagged for double confirmation.** Removing entities or large budget increases come back with extra warnings, and the AI is instructed to confirm twice.
 - **Broad Match without Smart Bidding caught.** The #1 cause of wasted ad spend: `draft_campaign` refuses BROAD keywords unless the campaign uses Smart Bidding, and `draft_keywords` / `draft_ad_group` mark them as dangerous in the preview, so the AI has to raise it before anything is applied.
 - **Pre-write validation.** Before any write, the AI checks bidding strategy, conversion tracking status, and quality scores. If the campaign is fundamentally broken, AdLoop warns you instead of making things worse.
+- **Limits before the preview.** Google limits how many callouts, sitelinks and other assets a campaign can carry. AdLoop asks Google while it prepares the change and tells you when the campaign is full, instead of showing a preview that could never be applied.
 - **Policy refusals explained.** When Google refuses an ad or a keyword, the answer names the policy and the words. The AI is told to offer a changed text first and never to ask for an exception on its own.
 - **Structured error handling.** All tools return actionable error messages with hints instead of raw exceptions. Auth errors include specific re-authorization steps.
 - **API version pinning.** The Google Ads API version is pinned to prevent silent breaking changes from library updates. `health_check` warns when a newer version is available.
@@ -732,7 +735,7 @@ Google Ads can be narrowed further. Use one of these instead of `ads`:
 | `ads:write` | Ads drafts and changes; turns on `ads:read` too, because a draft needs the reads first (IDs, bidding strategy) |
 | `ads:plan` | Keyword ideas and budget forecasts (`discover_keywords`, `estimate_budget`) |
 
-`health_check` and `confirm_and_apply` are always included, whatever you select. Unset = the full catalog; unknown names fail at startup with the valid list. The effect is real: `ads:read,ga4` costs about 40% of `ads,ga4` for audits and diagnosis, and an `ads:plan`-only client for keyword research pays about 5% of the full catalog. Toolsets are per *client*, not per install: one AdLoop config can serve a trimmed Cursor and a full-catalog Claude Code side by side.
+`health_check`, `confirm_and_apply` and `discard_change` are always included, whatever you select. Unset = the full catalog; unknown names fail at startup with the valid list. The effect is real: `ads:read,ga4` costs about 40% of `ads,ga4` for audits and diagnosis, and an `ads:plan`-only client for keyword research pays about 5% of the full catalog. Toolsets are per *client*, not per install: one AdLoop config can serve a trimmed Cursor and a full-catalog Claude Code side by side.
 
 Without `ADLOOP_TOOLSETS`, a platform you haven't set up stays out of the list: with no Reddit app in the config, the Reddit Ads tools are hidden (the same goes for Microsoft Advertising, LinkedIn Ads and Meta Ads), and `health_check` lists them under `hidden_toolsets` with the setup step. Set the platform up and restart the server to get its tools, or name it in `ADLOOP_TOOLSETS` to show them anyway. Google's toolsets are always listed, because Google can sign in through Application Default Credentials with nothing in the config.
 

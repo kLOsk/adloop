@@ -464,8 +464,9 @@ class TestToolsets:
             assert "draft_campaign" not in tools
             assert "discover_keywords" not in tools
             assert "run_ga4_report" not in tools
-            writes = [n for n, t in tools.items() if not t.annotations.readOnlyHint and n != "confirm_and_apply"]
-            assert writes == []
+            writes = {n for n, t in tools.items() if not t.annotations.readOnlyHint}
+            # Core tools: they act on a draft, and this selection has none to make.
+            assert writes == {"confirm_and_apply", "discard_change"}
         finally:
             server.mcp._transforms[:] = saved
 

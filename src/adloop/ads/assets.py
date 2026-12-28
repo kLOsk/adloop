@@ -22,6 +22,8 @@ import re
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING
 
+from adloop.ads.early_check import refused_by_google
+
 if TYPE_CHECKING:
     from adloop.config import AdLoopConfig
 
@@ -306,6 +308,8 @@ def draft_callouts(
         changes={"scope": scope, "campaign_id": campaign_id, "ad_group_id": ad_group_id,
                  "callouts": validated, **{k: v for k, v in dates.items() if v}},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     warnings = _past_end_date_warning(config, customer_id, "", dates["end_date"])
@@ -345,6 +349,8 @@ def draft_structured_snippets(
         changes={"scope": scope, "campaign_id": campaign_id, "ad_group_id": ad_group_id,
                  "snippets": validated},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     if scope == "account":
@@ -383,6 +389,8 @@ def draft_business_name_asset(
         customer_id=customer_id,
         changes={"scope": scope, "campaign_id": campaign_id, "business_name": text},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     if scope == "account":
@@ -491,6 +499,8 @@ def link_asset_to_customer(
         customer_id=customer_id,
         changes={"links": validated},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     preview["warnings"] = [(
@@ -674,6 +684,8 @@ def draft_asset_links(
         changes=changes,
         apply_only_payload={"links": links},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     if warnings:
@@ -1382,6 +1394,8 @@ def draft_call_asset(
                  "phone_number": e164, "country_code": _clean(country_code).upper(),
                  "call_conversion_action_id": conversion_id, "ad_schedule": schedule},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     preview["warnings"] = warnings
@@ -1838,6 +1852,8 @@ def draft_promotion(
         customer_id=customer_id,
         changes={"scope": scope, "campaign_id": campaign_id, "ad_group_id": ad_group_id, "promotion": fields},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     preview["warnings"] = [*warnings, *_promotion_warnings(config, customer_id, fields), *url_warnings] + (
@@ -2154,6 +2170,8 @@ def draft_price_asset(
                  "price": {"price_type": ptype, "price_qualifier": qualifier, "language_code": language,
                            "currency_code": currency, "offerings": cleaned}},
     )
+    if refused := refused_by_google(config, plan):
+        return refused
     store_plan(plan)
     preview = plan.to_preview()
     preview["warnings"] = [

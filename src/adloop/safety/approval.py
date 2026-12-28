@@ -48,6 +48,7 @@ CARD_URI = "ui://adloop/approval-card.html"
 CARD_MIME_TYPE = "text/html;profile=mcp-app"
 META_KEY = "adloop/approval"
 APPROVE_TOOL = "approve_change"
+STATE_TOOL = "check_card"
 
 _secret: bytes = secrets.token_bytes(32)
 _card_click: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -167,6 +168,48 @@ def chat_apply_refusal(plan_id: str) -> dict | None:
     }
 
 
+def how_to_apply() -> str:
+    """What makes a tested change real in this app, for a test run's answer.
+
+    Naming confirm_and_apply everywhere sent the AI of a card app into a
+    refusal, or had it tell the user something the card contradicts.
+    """
+    from adloop.runtime import current_config
+
+    call = "call confirm_and_apply again with dry_run=false"
+    if not client_shows_cards():
+        return f"To apply it for real after the user's go-ahead, {call}."
+    if current_config().safety.allow_chat_approval:
+        return f"The user applies it on the approval card; or, if they explicitly say so in the chat, {call}."
+    return "Only the user can apply it, on the approval card shown with the preview: Test run, then Apply."
+
+
+def discard_plan(config: AdLoopConfig, plan_id: str) -> ChangePlan | None:
+    """Take a pending plan out so nobody can apply it; None when none is pending.
+
+    Claimed in one step: while an apply of the same plan is running there is
+    nothing left to discard, and the caller must not say that there was.
+    """
+    from adloop.safety.audit import log_mutation
+    from adloop.safety.preview import claim_plan
+
+    plan = claim_plan(plan_id)
+    if plan is None:
+        return None
+    log_mutation(
+        config.safety.log_file,
+        operation=plan.operation,
+        customer_id=plan.customer_id,
+        entity_type=plan.entity_type,
+        entity_id=plan.entity_id,
+        changes=plan.changes,
+        dry_run=True,
+        result="discarded",
+        names=plan_names(config, plan),
+    )
+    return plan
+
+
 def _instructions(plan_id: str) -> str:
     from adloop.runtime import current_config
 
@@ -216,7 +259,10 @@ def with_card(result: Any) -> Any:
     from mcp.types import TextContent
 
     preview = {**result, "approval": "card", "instructions": _instructions(plan.plan_id)}
-    meta = {"plan_id": plan.plan_id, "code": approval_code(plan), "tool": APPROVE_TOOL}
+    meta = {
+        "plan_id": plan.plan_id, "code": approval_code(plan), "tool": APPROVE_TOOL,
+        "state_tool": STATE_TOOL, "drafted_at": plan.created_at,
+    }
     if (view := _card_view(plan)) is not None:
         meta["view"] = view
         if any(row.get("kind") in ("feed", "pictures") for row in view["rows"]):

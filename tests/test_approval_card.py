@@ -12,6 +12,7 @@ from adloop.safety.approval import (
     APPROVE_TOOL,
     CARD_URI,
     META_KEY,
+    STATE_TOOL,
     UI_EXTENSION_ID,
     approval_code,
     card_html,
@@ -212,6 +213,97 @@ async def test_discard_removes_the_plan():
     assert get_plan(plan_id) is None
 
 
+def _log() -> list[dict]:
+    import json
+    from pathlib import Path
+
+    return [json.loads(line) for line in Path(runtime.current_config().safety.log_file).read_text().splitlines()]
+
+
+@pytest.mark.parametrize("extensions", [CARDS, []])
+async def test_a_draft_can_be_discarded_from_the_chat(extensions):
+    plan = _plan(customer_id="1234567890")
+    async with Client(server.mcp, extensions=extensions) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        done = (await client.call_tool("discard_change", {"plan_id": f" {plan.plan_id} "})).structured_content
+        again = (await client.call_tool("discard_change", {"plan_id": plan.plan_id})).structured_content
+
+    # Its own result, no card: there is nothing to approve about it.
+    assert "ui" not in (tools["discard_change"].meta or {})
+    assert tools["discard_change"].annotations.readOnlyHint is False
+    assert tools["discard_change"].annotations.destructiveHint is False
+    assert done["status"] == "DISCARDED" and done["operation"] == "pause_entity"
+    assert get_plan(plan.plan_id) is None
+    assert again["status"] == "NOT_PENDING" and "still in the account" in again["message"]
+    assert [entry["result"] for entry in _log()] == ["discarded"]
+
+
+async def test_a_discarded_draft_cannot_be_applied_from_its_card():
+    async with Client(server.mcp, extensions=CARDS) as client:
+        plan_id, code, _ = await _draft(client)
+        await client.call_tool("discard_change", {"plan_id": plan_id})
+        result = await client.call_tool(
+            APPROVE_TOOL, {"plan_id": plan_id, "code": code, "action": "apply"}, raise_on_error=False)
+    assert result.structured_content["status"] == "NOT_PENDING"
+
+
+async def test_a_plan_being_applied_is_not_reported_as_discarded():
+    """The apply claims the plan first; a discard that comes a moment later
+    must not tell the user that nothing will happen."""
+    from adloop.safety import approval, preview
+
+    plan = _plan()
+    assert preview.claim_plan(plan.plan_id) is not None
+    assert approval.discard_plan(runtime.current_config(), plan.plan_id) is None
+
+
+async def test_the_card_asks_whether_its_change_is_still_open():
+    async with Client(server.mcp, extensions=CARDS) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        plan_id, code, result = await _draft(client)
+        ask = {"plan_id": plan_id, "code": code}
+        still_open = await client.call_tool(STATE_TOOL, ask)
+        wrong_code = await client.call_tool(STATE_TOOL, {"plan_id": plan_id, "code": "x"}, raise_on_error=False)
+        await client.call_tool("discard_change", {"plan_id": plan_id})
+        closed = await client.call_tool(STATE_TOOL, ask)
+
+    assert tools[STATE_TOOL].meta["ui"]["visibility"] == ["app"]
+    assert tools[STATE_TOOL].annotations.readOnlyHint is True
+    meta = result.meta[META_KEY]
+    assert meta["state_tool"] == STATE_TOOL and meta["drafted_at"]
+    assert still_open.structured_content == {"status": "PENDING"}
+    assert "does not match" in wrong_code.structured_content["error"]
+    assert closed.structured_content == {"status": "NOT_PENDING"}
+
+
+async def test_apps_without_cards_are_not_offered_the_cards_question():
+    async with Client(server.mcp) as client:
+        names = [tool.name for tool in await client.list_tools()]
+    assert STATE_TOOL not in names and "discard_change" in names
+    assert STATE_TOOL not in server._offered_tool_names()
+
+
+async def test_a_passed_test_run_says_how_this_app_applies(tmp_path):
+    """In an app with cards only the card applies, so sending the AI back to
+    confirm_and_apply would end in a refusal."""
+    async def message(extensions):
+        async with Client(server.mcp, extensions=extensions) as client:
+            plan_id = _plan(customer_id="1234567890").plan_id
+            tested = await client.call_tool("confirm_and_apply", {"plan_id": plan_id, "dry_run": True})
+            assert tested.structured_content["status"] == "DRY_RUN_SUCCESS"
+            return tested.structured_content["message"]
+
+    with_card, without = await message(CARDS), await message([])
+    assert "Nothing was changed in your Google Ads account" in with_card
+    assert "Only the user can apply it, on the approval card" in with_card
+    assert "confirm_and_apply" not in with_card
+    assert "call confirm_and_apply again with dry_run=false" in without and "card" not in without
+
+    runtime.set_default_config(_config(tmp_path, allow_chat_approval=True))
+    both = await message(CARDS)
+    assert "on the approval card" in both and "call confirm_and_apply again" in both
+
+
 def test_health_check_does_not_offer_the_app_only_tool():
     assert APPROVE_TOOL not in server._offered_tool_names()
     assert "confirm_and_apply" in server._offered_tool_names()
@@ -233,6 +325,9 @@ def test_the_card_marks_the_apply_step_only_for_an_applied_change():
     html = resources.files("adloop.safety").joinpath("approval_card.html").read_text(encoding="utf-8")
 
     assert '$("stepApply").classList.toggle("done", applied);' in html
+    # A closed card asks for nothing any more: no steps, no "approval required".
+    assert '$("steps").classList.toggle("hidden", finished && !applied);' in html
+    assert '$("brand").dataset.t = finished ? "brandDone" : "brand";' in html
     assert "finished && tested" not in html
     applied_branch = html.split('if (status === "APPLIED" || status === "PARTIAL_UPLOAD") {', 1)[1]
     assert "applied = true;" in applied_branch.split("} else {", 1)[0]
