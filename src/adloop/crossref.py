@@ -253,9 +253,18 @@ def landing_page_analysis(
         date_range_start=start,
         date_range_end=end,
         limit=1000,
+        # Without this, unpaid rows use up the limit and paid ones are cut.
+        # Same letter case as the check below, which would drop other spellings.
+        dimension_filter=[
+            {"field": "sessionSource", "value": "google", "case_sensitive": True},
+            {"field": "sessionMedium", "value": "cpc", "case_sensitive": True},
+        ],
     )
     if "error" in ga4_result:
         return ga4_result
+    rows_read = len(ga4_result.get("rows", []))
+    rows_total = ga4_result.get("total_row_count") or 0
+    truncated = rows_total > rows_read
 
     # Build map: path -> list of ads pointing there
     ads_by_path: dict[str, list[dict]] = {}
@@ -325,7 +334,8 @@ def landing_page_analysis(
         if path == "(not set)":
             continue  # not a page, so no advice about its content
 
-        if ads_list and ga4_sessions == 0 and total_ad_clicks > 0:
+        # In a cut report, 0 sessions can also mean that the row was not read.
+        if ads_list and ga4_sessions == 0 and total_ad_clicks > 0 and not truncated:
             orphaned.append(path)
             insights.append(
                 f"'{path}' receives ad clicks ({total_ad_clicks}) but has 0 GA4 paid sessions "
@@ -346,12 +356,19 @@ def landing_page_analysis(
 
     landing_pages.sort(key=lambda p: -(p["ga4_paid_sessions"] or 0))
 
-    return {
+    result = {
         "landing_pages": landing_pages,
         "orphaned_ad_urls": orphaned,
         "insights": insights,
         "date_range": {"start": start, "end": end},
     }
+    if truncated:
+        result.update(truncated=True, truncated_note=(
+            f"GA4 has {rows_total:,} rows of google / cpc traffic and {rows_read:,} were read, so sessions and "
+            "conversions can be too low. A page with ad clicks and 0 sessions may be in a row that was not read, "
+            "so no page is listed as orphaned. A shorter date range can give fewer rows."
+        ))
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -252,6 +252,100 @@ def test_sessions_without_a_landing_page_are_kept_but_not_judged(config):
     assert all(i.startswith("'/pricing'") for i in result["insights"])
 
 
+class _FakeDataClient:
+    """Stands in for GA4 behind the real run_ga4_report: filters, then cuts at the limit."""
+
+    def __init__(self, rows):
+        self.rows = rows  # (landingPage, source, medium, sessions, keyEvents, engagedSessions)
+
+    def _matches(self, expression, row):
+        if "and_group" in expression:
+            return all(self._matches(e, row) for e in expression.and_group.expressions)
+        flt = expression.filter
+        assert flt.string_filter.match_type.name == "EXACT"
+        have, want = row[flt.field_name], flt.string_filter.value
+        return have == want if flt.string_filter.case_sensitive else have.lower() == want.lower()
+
+    def run_report(self, request):
+        from google.analytics.data_v1beta.types import (
+            DimensionHeader, DimensionValue, MetricHeader, MetricValue, Row, RunReportResponse,
+        )
+
+        dims, metrics = [d.name for d in request.dimensions], [m.name for m in request.metrics]
+        assert dims == ["landingPage", "sessionSource", "sessionMedium"]
+        assert metrics == ["sessions", "keyEvents", "engagedSessions"]
+        rows = [dict(zip(dims + metrics, r)) for r in self.rows]
+        if "dimension_filter" in request:
+            rows = [r for r in rows if self._matches(request.dimension_filter, r)]
+        return RunReportResponse(
+            dimension_headers=[DimensionHeader(name=d) for d in dims],
+            metric_headers=[MetricHeader(name=m) for m in metrics],
+            rows=[Row(
+                dimension_values=[DimensionValue(value=r[d]) for d in dims],
+                metric_values=[MetricValue(value=str(r[m])) for m in metrics],
+            ) for r in rows[:request.limit]],
+            row_count=len(rows),
+        )
+
+
+PAID_PRICING = ("/pricing", "google", "cpc", 40, 8, 25)
+
+
+def _landing_pages_from_rows(config, rows, *ads):
+    with (
+        patch("adloop.ga4.client.get_data_client", return_value=_FakeDataClient(rows)),
+        patch("adloop.ads.read.get_ad_performance", return_value={"ads": list(ads)}),
+    ):
+        result = crossref.landing_page_analysis(config, property_id="properties/123456")
+    return {p["page_path"]: p for p in result["landing_pages"]}, result
+
+
+@pytest.mark.parametrize("position", [0, 999, 1000, 1499])
+@pytest.mark.parametrize("other", [
+    ("google", "organic"), ("bing", "cpc"), ("(direct)", "(none)"),
+    # Not counted as paid before either, so these must not use up the limit.
+    ("Google", "cpc"), ("google", "CPC"),
+])
+def test_landing_page_paid_rows_are_read_wherever_they_come(config, other, position):
+    rows = [(f"/blog/{i}", *other, 3, 1, 2) for i in range(1499)]
+    rows.insert(position, PAID_PRICING)
+    pages, result = _landing_pages_from_rows(config, rows, _ad("https://example.com/pricing"))
+
+    assert list(pages) == ["/pricing"]
+    assert pages["/pricing"]["total_ad_clicks"] == 44
+    assert pages["/pricing"]["ga4_paid_sessions"] == 40
+    assert pages["/pricing"]["ga4_paid_conversions"] == 8
+    assert pages["/pricing"]["conversion_rate"] == 0.2  # 8 / 40
+    assert result["orphaned_ad_urls"] == []
+    assert result["insights"] == []
+    assert "truncated" not in result
+
+
+def test_landing_page_says_when_paid_rows_are_cut(config):
+    rows = [(f"/p/{i}", "google", "cpc", 3, 1, 2) for i in range(1000)] + [PAID_PRICING]
+    pages, result = _landing_pages_from_rows(config, rows, _ad("https://example.com/pricing"))
+
+    assert len(pages) == 1001
+    assert result["truncated"] is True
+    assert "1,001 rows" in result["truncated_note"]
+    assert "1,000 were read" in result["truncated_note"]
+    # /pricing has 40 sessions in the row that was cut: nothing may call it untracked.
+    assert result["orphaned_ad_urls"] == []
+    assert result["insights"] == []
+
+
+def test_landing_page_without_paid_sessions_is_still_orphaned(config):
+    # Exactly 1,000 paid rows: a full page of results, but nothing is missing.
+    rows = [(f"/p/{i}", "google", "cpc", 3, 1, 2) for i in range(1000)]
+    rows += [("/pricing", "google", "organic", 40, 8, 25)]
+    pages, result = _landing_pages_from_rows(config, rows, _ad("https://example.com/pricing"))
+
+    assert pages["/pricing"]["ga4_paid_sessions"] == 0
+    assert result["orphaned_ad_urls"] == ["/pricing"]
+    assert len(result["insights"]) == 1
+    assert "truncated" not in result
+
+
 def test_attribution_check_reads_key_events(config):
     report = _FakeReport({
         ("eventName",): [{"eventName": "sign_up", "eventCount": "9"}],
