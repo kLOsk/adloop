@@ -31,6 +31,10 @@ class ChangePlan:
     # the dialog but never answers it would otherwise leave every retry
     # waiting until its own timeout; see approval.confirm_in_dialog.
     dialog_requested_at: str = ""
+    # The policy findings Google refused this plan for, from its last test run
+    # or apply (ads/policy.py). draft_policy_exception asks for an exception
+    # for exactly these and nothing else.
+    policy_refusal: list[dict[str, Any]] = field(default_factory=list)
 
     # Payload the applier needs but a preview must never show: an upload's rows
     # (the caller id cannot be hashed, so call uploads carry raw phone numbers),

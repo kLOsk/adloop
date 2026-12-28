@@ -589,7 +589,9 @@ Conversions that happen offline (a sales call, a lead that turned into a deal) g
 | `draft_image_assets` | Create image assets for a campaign from local files, public image URLs or uploads (does NOT publish); a business logo can also go on the account | `campaign_id` or `scope="account"`, `field_types` (one per image: AD_IMAGE, the campaign default, or BUSINESS_LOGO; account level takes BUSINESS_LOGO only, one per account: to replace it, remove the current link with `remove_entity` first; the draft names it), `image_paths` (local PNG/JPEG/GIF files; not on a hosted server), `image_urls` (public http(s) image links, ≤5120 KB; re-checked at apply — if the image changed since the preview, draft again) and/or `upload_ids` (`up_...` from `upload_images` / `list_uploads`) |
 | `draft_library_image_assets` | Upload images and logos to the asset library without linking them to a campaign; the applied result returns each `asset_id` for ads that reference library assets | `image_paths`, `image_urls` and/or `upload_ids`. The preview classes each image: landscape 1.91:1, square 1:1, portrait 4:5, tall portrait 9:16, other, and warns below the minimum sizes |
 | `draft_sitelinks` | Create sitelink extensions for a campaign or the account (does NOT publish) | `campaign_id` or `scope="account"`, `sitelinks` list of {link_text ≤25 chars, final_url, description1 ≤35 chars, description2 ≤35 chars, optional start_date / end_date} |
-| `draft_keywords` | Propose keyword additions (does NOT add) | Each keyword needs `text` and `match_type` (EXACT/PHRASE/BROAD) |
+| `draft_keywords` | Propose keyword additions (does NOT add) | Each keyword needs `text` and `match_type` (EXACT/PHRASE/BROAD); optional `final_url` gives it a landing page of its own (also in `draft_campaign` and `draft_ad_group`) |
+| `update_keyword_urls` | Landing page of existing keywords: a keyword's own `final_url` wins over the ad's; sitelinks keep theirs | `urls` [{`keyword_id` from `get_keyword_bids`, `final_url`}], ≤100; `final_url: ""` removes it, so the ad's page applies again. Pages are checked like an ad's |
+| `draft_policy_exception` | Ask Google to review keywords or a responsive search ad it refused for a policy reason. See "Policy findings" below before using it | `plan_id` of the refused plan |
 | `add_negative_keywords` | Propose negative keywords directly on a campaign (does NOT add) | `campaign_id`, keyword list, `match_type` |
 | `add_negative_locations` | Propose negative geo exclusions on a campaign (does NOT add) — exclude cities/regions while keeping broader positive targets | `campaign_id`, `geo_target_ids` (numeric geo target constant IDs) |
 | `propose_negative_keyword_list` | Draft a shared negative keyword list and attach it to a campaign (does NOT create) | `campaign_id`, `list_name`, keyword list, `match_type` |
@@ -674,6 +676,7 @@ Same draft → preview → `confirm_and_apply` gate; the plan carries `platform:
 - `remove_entity` is IRREVERSIBLE — always prefer `pause_entity` unless the user explicitly wants permanent removal. Removal triggers double confirmation in the safety layer.
 - `remove_entity` supports `entity_type` values: "campaign", "ad_group", "ad", "keyword", "negative_keyword", "shared_criterion", "ad_group_criterion", "campaign_criterion", "campaign_asset", "ad_group_asset", "asset", "customer_asset". Use "negative_keyword" to remove campaign-level negative keywords. Use "shared_criterion" to remove a keyword from a shared negative keyword list — the `entity_id` format is "sharedSetId~criterionId" (use the `resource_id` field from `get_negative_keyword_list_keywords`). Use "ad_group_criterion" or "campaign_criterion" to remove demographic targeting (age/gender/parental/income) or an attached audience or audience exclusion — pass the `remove_id` returned by `get_demographic_targeting` or `get_audience_targeting`. Use "campaign_asset" to remove sitelinks and other asset links from a campaign, "ad_group_asset" (`adGroupId~assetId~fieldType`) for links on an ad group. Use "asset" to remove a standalone asset. Use "customer_asset" to remove a customer-level asset link.
 - A Google Ads `dry_run=true` sends the exact change to Google with `validate_only` — Google checks it and executes nothing. `DRY_RUN_FAILED` carries Google's error and means the real apply would fail the same way; fix the cause and draft again. Steps that build on an object an earlier step would create (e.g. keywords for a new negative list) are counted in `checks.skipped_calls` instead of validated.
+- **Policy findings.** When Google refuses an ad or a keyword for a policy reason, the answer carries `policy_findings` (the policy, the words, for keywords whether an exception is possible) and `policy_next_step`. Tell the user which policy and which words it is about, and offer a changed text first: that is almost always the better way. NEVER ask for an exception on your own initiative. `draft_policy_exception` is only for a user who has seen the finding and says that the text follows the policy; it repeats the same change with a review request for exactly these findings. Google then saves the ad or keyword but does not show it until a review, or a Google certificate where the policy needs one, allows it. If the test run refuses again, the finding accepts no exception: change the text or the page. Do not send the same request repeatedly.
 - `max_bid_increase_pct` (default 100) applies to Google Ads bid raises too: `update_ad_group` max_cpc on MANUAL_CPC, `update_keyword_bids` (against the bid that applies now, the keyword's own or its ad group's), each raise in `draft_bid_adjustments` (against the current adjustment), and `update_campaign` max_cpc on an existing Maximize Clicks ceiling. A first-time ceiling has no baseline and is not capped.
 - Keyword bids and bid adjustments are read again right before they are applied: if someone changed one in Google Ads after the preview, the apply refuses instead of overwriting it. Draft again.
 - New Google Ads ad groups are created enabled; they cannot serve until one of their ads (created PAUSED) is enabled.
@@ -979,10 +982,17 @@ Reddit's structure is campaign → ad group (budget, bid, pixel, targeting) → 
 
 ### When user asks about landing page performance
 
-1. Call `landing_page_analysis` — it combines ad final URLs with GA4 page data in one call
+1. Call `landing_page_analysis` — it combines the final URLs of ads and keywords with GA4 page data in one call
 2. Review the `insights[]` for pages with traffic but zero conversions, high bounce rates, or orphaned URLs
 3. If the codebase is accessible, read the flagged landing pages to identify UX or content issues
 4. Present the results sorted by paid sessions, highlighting problem pages
+
+### When user wants a keyword to lead to its own page ("send this keyword to the pricing page")
+
+1. `get_keyword_bids` for the ad group or campaign returns the `keyword_id`s, whatever the bidding strategy; a keyword with a page of its own shows it as `final_url`.
+2. Check that the page exists and answers what the keyword asks for, then `update_keyword_urls`. New keywords take `final_url` in `draft_keywords`.
+3. The ad's text stays the same for every keyword of the ad group. When the new page is about something else than the ads, propose an ad group of its own with a matching ad instead.
+4. `landing_page_analysis` counts clicks on such keywords for the keyword's page (`keywords_pointing_here`), not for the ad's.
 
 ### When user asks "is my tracking working" or "are conversions set up correctly"
 
@@ -1179,6 +1189,7 @@ LIMIT n
 - `ad_group_criterion.keyword.text`
 - `ad_group_criterion.keyword.match_type` (EXACT, PHRASE, BROAD)
 - `ad_group_criterion.quality_info.quality_score`
+- `ad_group_criterion.final_urls` — the keyword's own landing page, empty when the ad's applies (cannot be filtered with IS NOT NULL)
 
 **Metrics (available on most resources):**
 - `metrics.impressions`, `metrics.clicks`, `metrics.cost_micros`

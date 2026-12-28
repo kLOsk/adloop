@@ -779,3 +779,27 @@ def test_the_card_script_parses(tmp_path):
     path.write_text(script, encoding="utf-8")
     result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
+
+
+def test_a_policy_exception_shows_what_it_asks_for_first():
+    """The card says which text and which policy, and drops "can trigger ads right away", which would be wrong."""
+    changes = {
+        "policy_exceptions": [{"keyword": "ketamine therapy", "policy": "Healthcare and medicines",
+                               "text": "ketamine therapy"}],
+        "ad_group_id": "5", "keywords": [{"text": "ketamine therapy", "match_type": "EXACT"}],
+    }
+    view = card_view(changes, operation="add_keywords", entity_type="keyword")
+    first = view["rows"][0]
+    assert first["label"] == "Exception requested for"
+    assert first["rows"] == [["ketamine therapy", "Healthcare and medicines", "ketamine therapy"]]
+    assert "effect" not in view
+    changes.pop("policy_exceptions")
+    assert "right away" in card_view(changes, operation="add_keywords", entity_type="keyword")["effect"]["en"]
+
+
+def test_new_keyword_pages_say_what_happens_to_the_clicks():
+    changes = {"keywords": [{"keyword": "ga4 mcp", "match_type": "PHRASE", "current_final_url": "none (the page of the ad applies)",
+                             "final_url": "https://example.com/ga4", "keyword_id": "2~3"}]}
+    view = card_view(changes, operation="update_keyword_urls", entity_type="keyword")
+    assert "go to the new page" in view["effect"]["en"]
+    assert "https://example.com/ga4" in json.dumps(view["rows"])

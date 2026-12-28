@@ -121,6 +121,8 @@ def _headline(plan: ChangePlan) -> tuple[str, str] | None:
         return "Google Ads", f"{label}: {_SHARED_HEADLINES[op]}"
     if op == "update_bid_adjustments":
         return "Google Ads", f"{name}: bid adjustments changed"
+    if op == "update_keyword_urls":
+        return "Google Ads", f"{name}: landing pages of {changes.get('count')} keyword(s) changed"
     if op == "update_ad_group_bid_adjustments":
         return "Google Ads", f"{changes.get('campaign_name') or ''} / {changes.get('ad_group_name') or plan.entity_id}: ad group bid adjustments changed".lstrip(" /")
     if op == "update_shopping_product_groups":

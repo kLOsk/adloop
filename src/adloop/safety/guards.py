@@ -98,6 +98,10 @@ def blocked_plan_refusal(
     if plan.operation == SETUP:
         # The setup bundles steps that are operations of their own.
         operations += step_operations((plan.apply_only_payload or {}).get("actions") or [])
+    if plan.changes.get("policy_exceptions"):
+        from adloop.ads.policy import BLOCK_NAME
+
+        operations.append(BLOCK_NAME)
     error = next(
         (e for e in (blocked_operation_error(op, config.safety) for op in operations) if e is not None),
         None,

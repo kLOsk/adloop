@@ -36,6 +36,17 @@ def config() -> AdLoopConfig:
     return AdLoopConfig(ga4=GA4Config(property_id="properties/123456"))
 
 
+@pytest.fixture(autouse=True)
+def keyword_rows(monkeypatch):
+    """No keyword has a landing page of its own, unless a test puts rows in here."""
+    rows: dict[str, list[dict]] = {"keyword_view": [], "ad_group_ad": []}
+    monkeypatch.setattr(
+        "adloop.ads.gaql.execute_query",
+        lambda _config, _cid, query: next(v for k, v in rows.items() if f"FROM {k} " in query),
+    )
+    return rows
+
+
 class _FakeReport:
     """Records every run_ga4_report call and answers by requested dimensions."""
 
@@ -100,6 +111,44 @@ def test_landing_page_analysis_reads_key_events(config):
     _assert_no_legacy_metric(report)
     page = next(p for p in result["landing_pages"] if p["page_path"] == "/pricing")
     assert page["ga4_paid_conversions"] == 2
+
+
+def test_clicks_on_a_keyword_with_its_own_page_count_for_that_page(config, keyword_rows):
+    """The ad's page is the fallback: a keyword's final URL decides where its clicks went."""
+    own = "customers/1/adGroupCriteria/9~5"
+    keyword_rows["keyword_view"] = [
+        {"ad_group_criterion.resource_name": own, "ad_group_criterion.keyword.text": "adloop agency",
+         "ad_group_criterion.keyword.match_type": "EXACT",
+         "ad_group_criterion.final_urls": ["https://example.com/agency/?x=1"],
+         "ad_group.name": "Core", "campaign.name": "Brand",
+         "metrics.clicks": 12, "metrics.cost_micros": 30_000_000},
+        {"ad_group_criterion.resource_name": "customers/1/adGroupCriteria/9~6",
+         "ad_group_criterion.keyword.text": "adloop", "ad_group_criterion.final_urls": [],
+         "metrics.clicks": 28, "metrics.cost_micros": 70_000_000},
+    ]
+    keyword_rows["ad_group_ad"] = [
+        {"ad_group_ad.ad.id": 1, "segments.keyword.ad_group_criterion": own,
+         "metrics.clicks": 12, "metrics.cost_micros": 30_000_000},
+        {"ad_group_ad.ad.id": 1, "segments.keyword.ad_group_criterion": "customers/1/adGroupCriteria/9~6",
+         "metrics.clicks": 28, "metrics.cost_micros": 70_000_000},
+    ]
+    report = _FakeReport({("landingPage", "sessionSource", "sessionMedium"): [
+        {"landingPage": path, "sessionSource": "google", "sessionMedium": "cpc",
+         "sessions": "10", "keyEvents": "1", "engagedSessions": "5"} for path in ("/pricing", "/agency")
+    ]})
+    p1, p2, p3, p4 = _patched(report)
+    with p1, p2, p3, p4:
+        result = crossref.landing_page_analysis(config, property_id="properties/123456")
+
+    pages = {p["page_path"]: p for p in result["landing_pages"]}
+    assert (pages["/pricing"]["total_ad_clicks"], pages["/pricing"]["total_ad_cost"]) == (28, 70.0)
+    assert "keywords_pointing_here" not in pages["/pricing"]
+    assert (pages["/agency"]["total_ad_clicks"], pages["/agency"]["total_ad_cost"]) == (12, 30.0)
+    assert pages["/agency"]["ads_pointing_here"] is None
+    assert pages["/agency"]["keywords_pointing_here"] == [{
+        "keyword": "adloop agency", "match_type": "EXACT", "campaign": "Brand", "ad_group": "Core",
+        "clicks": 12, "cost": 30.0,
+    }]
 
 
 class _FakeGA4:
