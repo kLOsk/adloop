@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Literal
 
 from adloop import __version__
+from adloop.private_files import make_folder
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -440,7 +441,7 @@ def _apply_to_clients(
         _remove_if_ours(home / _LEGACY_LAZY_RULES_RELATIVE)
         lazy_rules_file = home / LAZY_RULES_RELATIVE
         if resolved_mode == "lazy":
-            lazy_rules_file.parent.mkdir(parents=True, exist_ok=True)
+            make_folder(lazy_rules_file.parent)
             lazy_rules_file.write_text(_read_bundled_rules())
         else:
             _remove_if_ours(lazy_rules_file)

@@ -594,6 +594,19 @@ def _discover_ads_accounts(config: object) -> list[tuple[str, str]]:
     return accounts
 
 
+def _write_config(text: str) -> None:
+    """Write the config owner-only: it holds developer tokens, API keys and app secrets.
+
+    Through a link, if the config is one, so that a config kept in another
+    folder stays there.
+    """
+    from adloop.private_files import protect_adloop_home, write_private_text
+
+    protect_adloop_home()
+    path = _CONFIG_PATH.resolve() if _CONFIG_PATH.is_symlink() else _CONFIG_PATH
+    write_private_text(path, text)
+
+
 def run_init_wizard() -> None:
     """Interactive setup wizard for AdLoop."""
     _print()
@@ -641,7 +654,6 @@ def run_init_wizard() -> None:
 
     # Write a temporary config for OAuth + discovery.  If the wizard is
     # interrupted after this point, _cleanup_on_cancel restores the original.
-    _ADLOOP_DIR.mkdir(parents=True, exist_ok=True)
     temp_config_yaml = _generate_config_yaml(
         project_id=project_id,
         credentials_path=credentials_path,
@@ -652,7 +664,7 @@ def run_init_wizard() -> None:
         max_daily_budget=50.0,
         require_dry_run=True,
     )
-    _CONFIG_PATH.write_text(temp_config_yaml)
+    _write_config(temp_config_yaml)
 
     # Everything below uses the temp config for OAuth and discovery.
     # If the wizard is interrupted, restore the original config (or remove
@@ -669,7 +681,7 @@ def run_init_wizard() -> None:
         )
     except KeyboardInterrupt:
         if _original_config_backup is not None:
-            _CONFIG_PATH.write_text(_original_config_backup)
+            _write_config(_original_config_backup)
         elif _CONFIG_PATH.exists():
             _CONFIG_PATH.unlink()
         raise
@@ -761,9 +773,9 @@ def _run_wizard_post_config(
             if _prompt_bool(
                 f"Copy {creds_expanded.name} to {_ADLOOP_DIR}?", default=True
             ):
-                import shutil
+                from adloop.private_files import copy_private
 
-                shutil.copy2(creds_expanded, adloop_creds)
+                copy_private(creds_expanded, adloop_creds)
                 _print(f"  ✓ Credentials copied to {adloop_creds}")
 
     oauth_ok = False
@@ -970,7 +982,7 @@ def _wizard_finish(
         reddit_username=reddit_values["username"],
         kept_sections=_kept_sections(_existing),
     )
-    _CONFIG_PATH.write_text(config_yaml)
+    _write_config(config_yaml)
     _print(f"  ✓ Config written to {_CONFIG_PATH}")
 
     # Toolset subset (optional, client-side env)

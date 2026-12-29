@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
+from adloop.private_files import make_folder
+
 
 class AuditSink(Protocol):
     """Destination for audit records.
@@ -29,7 +31,7 @@ class FileAuditSink:
 
     def record(self, entry: dict[str, Any], *, log_file: str) -> None:
         path = Path(log_file).expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(path.parent)
         with open(path, "a") as f:
             f.write(json.dumps(entry) + "\n")
 

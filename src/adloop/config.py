@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from adloop.private_files import protect_adloop_home
+
 
 @dataclass
 class GoogleConfig:
@@ -337,6 +339,8 @@ def load_config(config_path: str | None = None) -> AdLoopConfig:
     2. ``ADLOOP_CONFIG`` environment variable
     3. ``~/.adloop/config.yaml`` default
     """
+    protect_adloop_home()
+
     if config_path is None:
         config_path = os.environ.get("ADLOOP_CONFIG", "~/.adloop/config.yaml")
 
