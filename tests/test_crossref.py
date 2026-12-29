@@ -423,3 +423,198 @@ def test_key_events_helper_tolerates_missing_and_garbage_values():
     assert crossref._key_events({"keyEvents": "n/a"}) == 0
     assert crossref._key_events({"keyEvents": "7"}) == 7
     assert crossref._key_events({"keyEvents": "2.345"}) == 2.35
+
+
+class _FakeSourceClient:
+    """GA4 behind the real run_ga4_report for the source/medium and campaign
+    reports: answers by requested dimensions, then cuts the rows at the limit
+    while reporting the true total, as GA4 does."""
+
+    def __init__(self, rows_by_dims):
+        self.rows_by_dims = rows_by_dims  # tuple(dims) -> list[dict]
+
+    def run_report(self, request):
+        from google.analytics.data_v1beta.types import (
+            DimensionHeader, DimensionValue, MetricHeader, MetricValue, Row, RunReportResponse,
+        )
+
+        dims = [d.name for d in request.dimensions]
+        metrics = [m.name for m in request.metrics]
+        assert "dimension_filter" not in request  # these reports ask for every source
+        rows = self.rows_by_dims.get(tuple(dims), [])
+        return RunReportResponse(
+            dimension_headers=[DimensionHeader(name=d) for d in dims],
+            metric_headers=[MetricHeader(name=m) for m in metrics],
+            rows=[Row(
+                dimension_values=[DimensionValue(value=str(r.get(d, ""))) for d in dims],
+                metric_values=[MetricValue(value=str(r.get(m, 0))) for m in metrics],
+            ) for r in rows[:request.limit]],
+            row_count=len(rows),
+        )
+
+
+def _attribution(config, source_rows, *, campaigns, event_rows=(), conversion_events=None):
+    """Run attribution_check through the real run_ga4_report, with the given
+    source/medium rows (and optional eventName rows)."""
+    client = _FakeSourceClient({
+        ("eventName",): list(event_rows),
+        ("sessionSource", "sessionMedium"): source_rows,
+    })
+    with (
+        patch("adloop.ga4.client.get_data_client", return_value=client),
+        patch("adloop.ads.read.get_campaign_performance", return_value={"campaigns": campaigns}),
+        patch("adloop.ads.currency.get_currency_code", return_value="EUR"),
+    ):
+        return crossref.attribution_check(
+            config, property_id="properties/123456", conversion_events=conversion_events,
+        )
+
+
+# One campaign reporting 100 Ads conversions; GA4 has a single google / cpc row
+# worth 95 key events, plus 240 other source/medium rows. Read in full: a healthy
+# 5.0% gap. The source report's limit is 200, so when the paid row sits past row
+# 200 it is cut and paid conversions read 0 — a false "GA4 shows 0 from paid" alarm.
+ADS_100 = [{"campaign.name": "Brand", "campaign.status": "ENABLED",
+            "metrics.clicks": 50, "metrics.cost": 500.0, "metrics.conversions": 100}]
+PAID_95 = {"sessionSource": "google", "sessionMedium": "cpc", "sessions": 1900, "keyEvents": 95}
+
+
+def _filler(n):
+    return [{"sessionSource": f"ref{i}.example", "sessionMedium": "referral",
+             "sessions": 5, "keyEvents": 0} for i in range(n)]
+
+
+def test_attribution_paid_row_cut_is_not_called_broken(config):
+    # 241 rows, the google / cpc row last at index 240: limit=200 cuts it.
+    rows = _filler(240) + [PAID_95]
+    result = _attribution(config, rows, campaigns=ADS_100)
+
+    assert result["truncated"] is True
+    assert "241 source / medium rows" in result["truncated_note"]
+    assert "200 were read" in result["truncated_note"]
+    # Paid conversions are unknown, not 0: no false alarm, no made-up discrepancy.
+    assert result["discrepancy_pct"] is None
+    assert not any("GA4 shows 0" in i for i in result["insights"])
+    assert not any("discrepancy" in i.lower() for i in result["insights"])
+    assert result["by_source"]  # the rows that were read are still returned
+
+
+def test_attribution_full_report_with_no_paid_still_warns(config):
+    # Exactly 200 rows and none of them google / cpc: the report is complete,
+    # so GA4 genuinely has 0 paid conversions and the alarm must still fire.
+    rows = _filler(200)
+    result = _attribution(config, rows, campaigns=ADS_100)
+
+    assert "truncated" not in result
+    assert result["discrepancy_pct"] == 100.0
+    assert any("GA4 shows 0" in i for i in result["insights"])
+
+
+def test_attribution_paid_row_read_gives_exact_gap_under_truncation(config):
+    # The paid row is read (first), so paid conversions are exact even though
+    # later rows are cut: a true 5.0% gap, no false alarm.
+    rows = [PAID_95] + _filler(240)
+    result = _attribution(config, rows, campaigns=ADS_100)
+
+    assert result["truncated"] is True          # other rows were cut
+    assert result["ga4_paid_conversions"] == 95
+    assert result["discrepancy_pct"] == 5.0
+    assert not any("GA4 shows 0" in i for i in result["insights"])
+
+
+def _campaign_conversions(config, ga4_rows, *, campaigns):
+    client = _FakeSourceClient({
+        ("sessionCampaignName", "sessionSource", "sessionMedium"): ga4_rows,
+    })
+    with (
+        patch("adloop.ga4.client.get_data_client", return_value=client),
+        patch("adloop.ads.read.get_campaign_performance", return_value={"campaigns": campaigns}),
+        patch("adloop.ads.currency.get_currency_code", return_value="EUR"),
+    ):
+        return crossref.analyze_campaign_conversions(config, property_id="properties/123456")
+
+
+BRAND_PAID = {"sessionCampaignName": "Brand", "sessionSource": "google", "sessionMedium": "cpc",
+              "sessions": 300, "keyEvents": 12, "engagedSessions": 200, "totalUsers": 280}
+ADS_BRAND = [{"campaign.name": "Brand", "campaign.status": "ENABLED",
+              "metrics.clicks": 400, "metrics.cost": 500.0, "metrics.conversions": 10}]
+
+
+def _camp_filler(n):
+    return [{"sessionCampaignName": f"Other {i}", "sessionSource": "google", "sessionMedium": "cpc",
+             "sessions": 3, "keyEvents": 1, "engagedSessions": 2, "totalUsers": 3} for i in range(n)]
+
+
+def test_campaign_paid_row_cut_is_not_flagged(config):
+    # 1,001 rows, Brand's paid row last at index 1000: limit=1000 cuts it.
+    rows = _camp_filler(1000) + [BRAND_PAID]
+    result = _campaign_conversions(config, rows, campaigns=ADS_BRAND)
+
+    assert result["truncated"] is True
+    assert "1,001 campaign / source / medium rows" in result["truncated_note"]
+    assert "1,000 were read" in result["truncated_note"]
+    # Brand's paid data was not read: do not warn that GA4 shows 0 for it.
+    assert result["insights"] == []
+
+
+def test_campaign_full_report_with_no_paid_still_warns(config):
+    # Exactly 1,000 rows, none of them Brand: the report is complete, so Brand
+    # really has 0 GA4 paid conversions and the mismatch must still surface.
+    rows = _camp_filler(1000)
+    result = _campaign_conversions(config, rows, campaigns=ADS_BRAND)
+
+    assert "truncated" not in result
+    assert any("but GA4 shows 0" in i for i in result["insights"])
+
+
+def test_campaign_paid_row_read_counts_exactly_under_truncation(config):
+    # Brand's paid row is read (first); later rows are cut. Its conversions are
+    # exact, so no mismatch warning for Brand.
+    rows = [BRAND_PAID] + _camp_filler(1000)
+    result = _campaign_conversions(config, rows, campaigns=ADS_BRAND)
+
+    assert result["truncated"] is True
+    brand = next(c for c in result["campaigns"] if c["campaign_name"] == "Brand")
+    assert brand["ga4_paid_conversions"] == 12
+    assert not any("but GA4 shows 0" in i for i in result["insights"])
+
+
+ADS_0CONV = [{"campaign.name": "Brand", "campaign.status": "ENABLED",
+              "metrics.clicks": 50, "metrics.cost": 500.0, "metrics.conversions": 0}]
+
+
+def test_attribution_cut_paid_does_not_claim_tracking_unconfigured(config):
+    # Paid row cut, Ads also reports 0 conversions but has spend: the "tracking
+    # not configured" alarm rests on an unread paid 0, so it must be held back.
+    rows = _filler(240) + [PAID_95]
+    result = _attribution(config, rows, campaigns=ADS_0CONV)
+
+    assert result["truncated"] is True
+    assert result["discrepancy_pct"] is None
+    assert not any("ad spend" in i for i in result["insights"])
+
+
+def test_attribution_cut_paid_does_not_claim_event_misses_paid(config):
+    # Paid row cut, a requested event fires 9x: "fires Nx but none from paid"
+    # rests on the unread paid 0, so it must be held back.
+    rows = _filler(240) + [PAID_95]
+    result = _attribution(
+        config, rows, campaigns=ADS_100,
+        event_rows=[{"eventName": "sign_up", "eventCount": 9}],
+        conversion_events=["sign_up"],
+    )
+
+    assert result["truncated"] is True
+    assert not any("none from paid" in i for i in result["insights"])
+
+
+def test_campaign_cut_paid_does_not_claim_zero_despite_spend(config):
+    # Brand's paid row cut, Ads also reports 0 conversions with spend: the
+    # "zero conversions despite spend" warning must be held back.
+    rows = _camp_filler(1000) + [BRAND_PAID]
+    result = _campaign_conversions(config, rows, campaigns=[
+        {"campaign.name": "Brand", "campaign.status": "ENABLED",
+         "metrics.clicks": 400, "metrics.cost": 500.0, "metrics.conversions": 0}])
+
+    assert result["truncated"] is True
+    assert result["insights"] == []
