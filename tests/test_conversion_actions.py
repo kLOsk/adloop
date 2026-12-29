@@ -229,6 +229,28 @@ class TestDraftCreateConversionActionValidation:
         assert plan.changes["always_use_default_value"] is True
         assert "warnings" not in result
 
+    @pytest.mark.parametrize("primary", [True, False])
+    def test_include_in_conversions_metric_false_is_refused(self, config, primary):
+        """The apply cannot send it, so the preview must not promise it."""
+        result = conversion_actions.draft_create_conversion_action(
+            config,
+            **self._ok_args(primary_for_goal=primary, include_in_conversions_metric=False),
+        )
+        assert result["error"] == "Validation failed"
+        details = " ".join(result["details"])
+        assert "IMMUTABLE_FIELD" in details
+        assert "primary_for_goal=False" in details
+        assert "plan_id" not in result
+
+    @pytest.mark.parametrize("extra", [{}, {"include_in_conversions_metric": True}])
+    def test_the_preview_leaves_include_in_conversions_metric_out(self, config, extra):
+        result = conversion_actions.draft_create_conversion_action(
+            config, **self._ok_args(primary_for_goal=False, **extra)
+        )
+        assert result["changes"]["primary_for_goal"] is False
+        assert "include_in_conversions_metric" not in result["changes"]
+        assert "include_in_conversions_metric" not in _stored_plan(result).changes
+
 
 # ---------------------------------------------------------------------------
 # draft_update_conversion_action
@@ -5190,3 +5212,46 @@ class TestUpdateCategory:
         properties = tools["draft_update_conversion_action"].parameters["properties"]
         assert properties["category"].get("description")
         assert "IMMUTABLE_FIELD" in properties["include_in_conversions_metric"]["description"]
+
+
+class TestCreatePlanIncludeInConversionsMetric:
+    """From the stored plan to the mutate: what the dry run and the apply send."""
+
+    @pytest.fixture
+    def live(self, tmp_path):
+        """require_dry_run off, so dry_run=False really applies."""
+        return AdLoopConfig(
+            ads=AdsConfig(customer_id="123-456-7890"),
+            safety=SafetyConfig(require_dry_run=False, log_file=str(tmp_path / "audit.log")),
+        )
+
+    def _confirm(self, config, monkeypatch, dry_run, **older_plan):
+        """Draft a create, add what an older version stored, and confirm it."""
+        client = _CategoryClient()
+        monkeypatch.setattr("adloop.ads.client.get_ads_client", lambda _cfg: client)
+        monkeypatch.setattr(
+            write, "_validate_with_google",
+            lambda cfg, plan: write._execute_plan(cfg, plan, validate_only=True),
+        )
+        draft = conversion_actions.draft_create_conversion_action(
+            config, customer_id="1", name="Calls", type_="AD_CALL", category="PHONE_CALL_LEAD"
+        )
+        _stored_plan(draft).changes.update(older_plan)
+        return client, write.confirm_and_apply(config, plan_id=draft["plan_id"], dry_run=dry_run)
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_an_older_plan_with_false_sends_nothing(self, live, monkeypatch, dry_run):
+        client, result = self._confirm(
+            live, monkeypatch, dry_run, include_in_conversions_metric=False
+        )
+        assert client.sent == []
+        assert "primary_for_goal=False" in result["error"]
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize("older_plan", [{}, {"include_in_conversions_metric": True}])
+    def test_other_plans_are_sent_without_the_field(self, live, monkeypatch, dry_run, older_plan):
+        client, result = self._confirm(live, monkeypatch, dry_run, **older_plan)
+        assert result["status"] == ("DRY_RUN_SUCCESS" if dry_run else "APPLIED"), result
+        [(validate_only, [operation])] = client.sent
+        assert validate_only is dry_run
+        assert not operation.create._pb.HasField("include_in_conversions_metric")
