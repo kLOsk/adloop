@@ -15,6 +15,7 @@ the test run reports the problem.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -68,24 +69,73 @@ def _place_name(plan: ChangePlan, level: str, place_id: str) -> str:
     return f"{level} {place_id}" if place_id else f"this {level}"
 
 
-def _limit_reached(plan: ChangePlan, error: object) -> str:
-    """The limit in words, or "" when the error does not carry one we can name."""
+def _limit_reached(error: object) -> tuple[str, str, int, str] | None:
+    """``(asset type, level, limit, id of the place)``, or None when the error names no limit we can put in words."""
     if not error.HasField("details") or not error.details.HasField("resource_count_details"):
-        return ""
+        return None
     details = error.details.resource_count_details
     kind = details.DESCRIPTOR.fields_by_name["limit_type"].enum_type.values_by_number.get(details.limit_type)
     match = _ASSET_LIMIT.match(kind.name if kind else "")
     if not match or not details.limit:
-        return ""
-    noun = _NOUNS.get(match["kind"], f"{match['kind'].lower().replace('_', ' ')} assets")
-    level = _LEVELS[match["level"]]
-    text = f"Google allows at most {details.limit} {noun} per {level}"
-    if details.existing_count:
-        text += f"; {_place_name(plan, level, details.enclosing_id)} has {details.existing_count}"
-    return (
-        f"{text}. To make room, remove a link the user no longer wants first (remove_entity with "
-        f"entity_type=\"{match['level'].lower()}_asset\"), or add fewer."
+        return None
+    return match["kind"], match["level"], details.limit, details.enclosing_id
+
+
+def _linked_now(
+    config: AdLoopConfig, customer_id: str, kind: str, level: str, place_ids: list[str]
+) -> Counter | None:
+    """How many links of the type each place has, read from the account; None when that could not be read.
+
+    The error carries a count too, but Google counts the links of the refused
+    request in it: 21 callouts for an empty campaign come back as "20 exist".
+    """
+    from adloop.ads.gaql import execute_query
+
+    if kind not in _NOUNS or not all(place_id.isdigit() for place_id in place_ids):
+        return None
+    resource, place = f"{level.lower()}_asset", f"{level.lower()}.id"
+    query = (
+        f"SELECT {place}, {resource}.resource_name FROM {resource} "
+        f"WHERE {resource}.field_type = '{kind}' AND {resource}.status != 'REMOVED'"
     )
+    if level != "CUSTOMER":
+        query += f" AND {place} IN ({', '.join(place_ids)})"
+    try:
+        return Counter(str(row.get(place)) for row in execute_query(config, customer_id, query))
+    except Exception:  # noqa: BLE001 - the limit is worth saying without the count
+        return None
+
+
+def _limit_texts(config: AdLoopConfig, plan: ChangePlan, errors: list[tuple[str, object]]) -> list[str]:
+    """Each limit the change runs into, with what the place has now and what still fits."""
+    reached: dict[tuple[str, str, int], list[str]] = {}
+    for _, error in errors:
+        if found := _limit_reached(error):
+            places = reached.setdefault(found[:3], [])
+            if found[3] not in places:
+                places.append(found[3])
+    texts = []
+    for (kind, level, limit), place_ids in reached.items():
+        noun = _NOUNS.get(kind, f"{kind.lower().replace('_', ' ')} assets")
+        linked = _linked_now(config, plan.customer_id, kind, level, place_ids)
+        make_room = (
+            "remove a link the user no longer wants first (remove_entity with "
+            f'entity_type="{level.lower()}_asset")'
+        )
+        for place_id in place_ids:
+            name = _place_name(plan, _LEVELS[level], place_id)
+            rule = f"Google allows at most {limit} {noun} per {_LEVELS[level]}"
+            if linked is None:
+                texts.append(f"{rule}, and with this change {name} would have more. Add fewer, or {make_room}.")
+                continue
+            count = sum(linked.values()) if level == "CUSTOMER" else linked[place_id]
+            room = limit - count
+            if room <= 0:
+                texts.append(f"{rule}; {name} has {count}. To make room, {make_room}.")
+            else:
+                advice = f"Add fewer, or {make_room}." if count else "Add fewer."
+                texts.append(f"{rule}; {name} has {count}, so {room} more {'fits' if room == 1 else 'fit'}. {advice}")
+    return texts
 
 
 def refused_by_google(config: AdLoopConfig, plan: ChangePlan) -> dict | None:
@@ -100,7 +150,7 @@ def refused_by_google(config: AdLoopConfig, plan: ChangePlan) -> dict | None:
         errors = _errors(exc)
         if not errors or any(family in _NOT_ABOUT_THE_CHANGE for family, _ in errors):
             return None
-        limits = list(dict.fromkeys(text for _, error in errors if (text := _limit_reached(plan, error))))
+        limits = _limit_texts(config, plan, errors)
         plan.policy_refusal = policy_findings(exc)
         return {
             "error": "Google refuses this change, so there is no preview. Nothing was changed.",
