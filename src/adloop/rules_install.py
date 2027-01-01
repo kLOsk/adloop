@@ -88,6 +88,10 @@ update, run `adloop uninstall-rules` or `adloop update-rules`.
 """
 
 
+class RulesFileError(Exception):
+    """The user's CLAUDE.md cannot be edited safely. The message is for the user."""
+
+
 # ---------------------------------------------------------------------------
 # Dataclasses
 # ---------------------------------------------------------------------------
@@ -221,6 +225,21 @@ def rules_token_estimate() -> int:
     """
     size = len(_read_bundled_rules_body().encode("utf-8"))
     return max(1000, round(size / 4 / 1000) * 1000)
+
+
+def _read_claude_md(path: Path) -> str:
+    """The user's CLAUDE.md, refused when it is not UTF-8.
+
+    Both callers read it before they change anything, so a refusal leaves
+    every file as it was.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RulesFileError(
+            f"{path} is not saved as UTF-8, so AdLoop did not change it. "
+            "Save it as UTF-8 in your editor and run the command again."
+        ) from exc
 
 
 def _home_of(rules_target: Path) -> Path:
@@ -368,7 +387,7 @@ def uninstall_rules(
 
         # Remove sentinel block from CLAUDE.md
         if client.rules_target.exists():
-            existing = client.rules_target.read_text(encoding="utf-8")
+            existing = _read_claude_md(client.rules_target)
             cleaned = _strip_block(existing)
             if cleaned != existing:
                 if cleaned.strip() == "":
@@ -421,7 +440,7 @@ def _apply_to_clients(
         rules_target = client.rules_target
         rules_target.parent.mkdir(parents=True, exist_ok=True)
 
-        existing = rules_target.read_text(encoding="utf-8") if rules_target.exists() else ""
+        existing = _read_claude_md(rules_target) if rules_target.exists() else ""
         had_block = bool(_SENTINEL_BLOCK_RE.search(existing))
 
         # Resolve mode: explicit > existing-mode-detection > inline default.

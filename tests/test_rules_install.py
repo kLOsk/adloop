@@ -585,3 +585,39 @@ def test_install_and_uninstall_keep_utf8_content_on_a_non_utf8_locale(tmp_path, 
     assert mine.strip() in target.read_bytes().decode("utf-8")
     rules_install.uninstall_rules(home=tmp_path)
     assert mine.strip() in target.read_bytes().decode("utf-8")
+
+
+@pytest.mark.parametrize("command", ["install-rules", "update-rules", "uninstall-rules"])
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_a_claude_md_in_another_encoding_is_refused_and_left_alone(
+    tmp_path, monkeypatch, capsys, command, encoding
+):
+    from adloop import cli
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    target = tmp_path / ".claude" / "CLAUDE.md"
+    target.parent.mkdir()
+    mine = "Gr\u00fc\u00dfe\n".encode(encoding)
+    target.write_bytes(mine)
+
+    assert cli.run_rules_command(command, ["--lazy"]) == 1
+
+    assert "Save it as UTF-8" in capsys.readouterr().out
+    assert target.read_bytes() == mine
+    assert sorted(p.name for p in tmp_path.rglob("*")) == [".claude", "CLAUDE.md"]
+
+
+def test_the_wizard_goes_on_when_claude_md_is_in_another_encoding(tmp_path, monkeypatch, capsys):
+    from adloop import cli
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(cli, "_prompt_bool", lambda *_a, **_k: True)
+    monkeypatch.setattr("builtins.input", lambda *_a: "")
+    target = tmp_path / ".claude" / "CLAUDE.md"
+    target.parent.mkdir()
+    target.write_bytes("Gr\u00fc\u00dfe\n".encode("cp1252"))
+
+    cli._maybe_offer_global_rules_install()
+
+    out = capsys.readouterr().out
+    assert "Save it as UTF-8" in out and "adloop install-rules --lazy" in out

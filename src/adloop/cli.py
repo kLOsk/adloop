@@ -1037,7 +1037,12 @@ def _wizard_finish(
 
 def _maybe_offer_global_rules_install() -> None:
     """If Claude is detected, offer to install rules globally during init."""
-    from adloop.rules_install import detect_clients, install_rules, rules_token_estimate
+    from adloop.rules_install import (
+        RulesFileError,
+        detect_clients,
+        install_rules,
+        rules_token_estimate,
+    )
 
     clients = detect_clients()
     if not clients:
@@ -1074,7 +1079,13 @@ def _maybe_offer_global_rules_install() -> None:
     mode = "inline" if raw == "2" else "lazy"
 
     _print()
-    results = install_rules(mode=mode)
+    try:
+        results = install_rules(mode=mode)
+    except RulesFileError as exc:
+        flag = " --lazy" if mode == "lazy" else ""
+        _print(f"  Rules not installed: {exc}")
+        _print(f"  The command is `adloop install-rules{flag}`.")
+        return
     _print_install_results(results)
 
 
@@ -1110,6 +1121,7 @@ def run_rules_command(subcommand: str, argv: list[str]) -> int:
     Returns the process exit code (0 = success).
     """
     from adloop.rules_install import (
+        RulesFileError,
         install_rules,
         uninstall_rules,
         update_rules,
@@ -1123,21 +1135,25 @@ def run_rules_command(subcommand: str, argv: list[str]) -> int:
         install_commands = False
 
     _print()
-    if subcommand == "install-rules":
-        _print("  Installing AdLoop rules...")
-        results = install_rules(mode=mode, install_commands=install_commands)
-    elif subcommand == "update-rules":
-        _print("  Updating AdLoop rules...")
-        # update-rules preserves the existing mode when no flag is passed.
-        explicit_mode = mode if "--lazy" in argv or "--inline" in argv else None
-        results = update_rules(
-            mode=explicit_mode, install_commands=install_commands  # type: ignore[arg-type]
-        )
-    elif subcommand == "uninstall-rules":
-        _print("  Uninstalling AdLoop rules...")
-        results = uninstall_rules(remove_commands=install_commands)
-    else:
-        _print(f"  Unknown subcommand: {subcommand}")
+    try:
+        if subcommand == "install-rules":
+            _print("  Installing AdLoop rules...")
+            results = install_rules(mode=mode, install_commands=install_commands)
+        elif subcommand == "update-rules":
+            _print("  Updating AdLoop rules...")
+            # update-rules preserves the existing mode when no flag is passed.
+            explicit_mode = mode if "--lazy" in argv or "--inline" in argv else None
+            results = update_rules(
+                mode=explicit_mode, install_commands=install_commands  # type: ignore[arg-type]
+            )
+        elif subcommand == "uninstall-rules":
+            _print("  Uninstalling AdLoop rules...")
+            results = uninstall_rules(remove_commands=install_commands)
+        else:
+            _print(f"  Unknown subcommand: {subcommand}")
+            return 1
+    except RulesFileError as exc:
+        _print(f"  {exc}")
         return 1
 
     _print_install_results(results)
