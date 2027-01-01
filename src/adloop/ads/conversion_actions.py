@@ -201,13 +201,14 @@ def draft_create_conversion_action(
     phone_call_duration_seconds: ONLY meaningful for PHONE_CALL_LEAD
         category. The call must last at least this many seconds to count.
     primary_for_goal: True = drives Smart Bidding optimization;
-        False = Secondary (records but doesn't affect bidding).
-    include_in_conversions_metric: True (default) = appears in the
-        "Conversions" column; False = "All conversions" only. NOTE: this is
-        IMMUTABLE — Google derives it from primary_for_goal and the category's
-        goal and rejects any value set directly. To change whether an action
-        counts, use primary_for_goal or category in
-        draft_update_conversion_action after the create succeeds.
+        False = Secondary (records but doesn't affect bidding, unless a
+        campaign's custom conversion goal includes it).
+    include_in_conversions_metric: never sent, and False is refused: Google
+        derives it from primary_for_goal and the category's goal and answers
+        IMMUTABLE_FIELD for any value set directly. Pass
+        primary_for_goal=False to create a Secondary action. To change later
+        whether it counts, use primary_for_goal or category in
+        draft_update_conversion_action.
     click_through_window_days / view_through_window_days: attribution
         windows. 30/1 is the typical lead-gen pair.
     attribution_model: leave empty for the default. For data-driven,
@@ -235,6 +236,13 @@ def draft_create_conversion_action(
         view_through_window_days=view_through_window_days,
         attribution_model=attribution_model,
     )
+    if not include_in_conversions_metric:
+        errors.append(
+            "include_in_conversions_metric=False cannot be applied: Google answers "
+            "IMMUTABLE_FIELD for any value set on create. Leave it out and pass "
+            "primary_for_goal=False to create a Secondary action. It stays out of "
+            "Conversions unless a campaign's custom conversion goal includes it."
+        )
     if errors:
         return {"error": "Validation failed", "details": errors}
 
@@ -277,7 +285,6 @@ def draft_create_conversion_action(
             "counting_type": counting_type,
             "phone_call_duration_seconds": int(phone_call_duration_seconds or 0),
             "primary_for_goal": bool(primary_for_goal),
-            "include_in_conversions_metric": bool(include_in_conversions_metric),
             "click_through_window_days": int(click_through_window_days or 0),
             "view_through_window_days": int(view_through_window_days or 0),
             "attribution_model": attribution_model,
@@ -514,6 +521,14 @@ def draft_remove_conversion_action(
 
 def _apply_create_conversion_action(client: object, cid: str, changes: dict) -> dict:
     """Create a new ConversionAction."""
+    if changes.get("include_in_conversions_metric") is False:
+        # A plan drafted before the draft refused it. The field cannot be sent, so
+        # the action could count in Conversions although the preview said False.
+        raise ValueError(
+            "include_in_conversions_metric=False cannot be applied; nothing was sent. "
+            "Draft again without it, with primary_for_goal=False."
+        )
+
     svc = client.get_service("ConversionActionService")
     op = client.get_type("ConversionActionOperation")
     ca = op.create
