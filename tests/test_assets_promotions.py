@@ -157,7 +157,8 @@ def _as_gaql(row):
 
 def test_an_update_keeps_every_field_it_is_not_given(config):
     client = _Client()
-    row = _promo_row(client, percent=100_000, code="WINTER", end="2026-12-31", occasion="WINTER_SALE")
+    # Far away: within a day of today the draft also reads the account's time zone.
+    row = _promo_row(client, percent=100_000, code="WINTER", end="2099-12-31", occasion="WINTER_SALE")
     with patch("adloop.ads.gaql.execute_query", return_value=_as_gaql(row)) as read:
         preview = assets.update_promotion(config, customer_id="1", asset_id="7", percent_off=15)
     read.assert_called_once()  # the asset only; no currency needed for a percentage
@@ -165,7 +166,7 @@ def test_an_update_keeps_every_field_it_is_not_given(config):
     assert changes["set"] == {"percent_off": 15.0}
     assert changes["previous"] == {"percent_off": 10.0}
     kept = changes["promotion"]
-    assert (kept["promotion_code"], kept["end_date"], kept["occasion"]) == ("WINTER", "2026-12-31", "WINTER_SALE")
+    assert (kept["promotion_code"], kept["end_date"], kept["occasion"]) == ("WINTER", "2099-12-31", "WINTER_SALE")
     assert preview["requires_double_confirm"] is False and "In-place edit" in preview["warnings"][0]
     assert set(changes["pinned"]) == set(assets._PROMOTION_FIELDS)
 
