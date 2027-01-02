@@ -255,6 +255,73 @@ class TestDiscoverKeywords:
         assert "pageToken" not in calls[0]
         assert calls[1]["pageToken"] == "page2"
 
+    @staticmethod
+    def _ideas(volumes):
+        return [
+            _rest_idea(f"kw {v}", avg_monthly=v, competition="LOW") for v in volumes
+        ]
+
+    def test_one_request_is_enough_for_a_small_page_size(self, config, monkeypatch):
+        """page_size limits the answer, not the page: asking Google for 50 at
+        a time took a dozen requests for what one request returns."""
+        calls = _patch_rest({"results": self._ideas(range(1, 601))}, monkeypatch)
+
+        result = forecast.discover_keywords(config, seed_keywords=["test"], page_size=50)
+
+        assert [c["pageSize"] for c in calls] == [1000]
+        volumes = [i["avg_monthly_searches"] for i in result["keyword_ideas"]]
+        assert volumes == list(range(600, 550, -1))
+
+    def test_stops_paging_once_it_has_enough_ideas(self, config, monkeypatch):
+        calls = _patch_rest(
+            [
+                {"results": self._ideas([10, 20]), "nextPageToken": "p2"},
+                {"results": self._ideas([30, 40]), "nextPageToken": "p3"},
+                {"results": self._ideas([50, 60])},
+            ],
+            monkeypatch,
+        )
+
+        result = forecast.discover_keywords(config, seed_keywords=["test"], page_size=3)
+
+        assert len(calls) == 2
+        volumes = [i["avg_monthly_searches"] for i in result["keyword_ideas"]]
+        assert volumes == [40, 30, 20]
+
+    @pytest.mark.parametrize(
+        ("page_size", "hint"),
+        [(2, "Raise page_size (up to 1,000)"), (1000, "narrower seeds")],
+    )
+    def test_says_when_ideas_were_left_out(self, config, monkeypatch, page_size, hint):
+        _patch_rest(
+            [
+                {
+                    "results": self._ideas(range(1, 1001)),
+                    "nextPageToken": "more",
+                    "totalSize": "2400",
+                }
+            ],
+            monkeypatch,
+        )
+
+        result = forecast.discover_keywords(
+            config, seed_keywords=["test"], page_size=page_size
+        )
+
+        assert result["total_ideas"] == page_size
+        assert result["ideas_available"] == 2400
+        note = result["insights"][-1]
+        assert note.startswith(f"Showing {page_size:,} of 2,400 ideas")
+        assert hint in note
+
+    def test_no_note_when_every_idea_is_shown(self, config, monkeypatch):
+        _patch_rest({"results": self._ideas([5, 7])}, monkeypatch)
+
+        result = forecast.discover_keywords(config, seed_keywords=["test"])
+
+        assert result["ideas_available"] == 2
+        assert not any("Showing" in i for i in result["insights"])
+
     def test_empty_seed_keywords_without_url_returns_error(self, config):
         result = forecast.discover_keywords(config, seed_keywords=[])
         assert "error" in result

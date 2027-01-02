@@ -181,6 +181,11 @@ _KEYWORD_IDEAS_REST_URL = (
     "https://googleads.googleapis.com/{version}/customers/{cid}:generateKeywordIdeas"
 )
 
+# Ideas asked for per request, and the most one call returns. Google allows
+# 10,000, but an idea carries its whole search history, so 1,000 keeps a
+# response at a few megabytes.
+_KEYWORD_IDEAS_PER_REQUEST = 1000
+
 
 def _maybe_int(value: object) -> int | None:
     """Parse a JSON int64 field into an int, preserving legitimate 0.
@@ -382,7 +387,9 @@ def discover_keywords(
     url: a page or site URL to extract keyword ideas from
     geo_target_id: geo target constant (2276=Germany, 2840=USA, 2826=UK)
     language_id: language constant (1000=English, 1001=German, 1002=French)
-    page_size: max number of keyword ideas to return (default 50, max 1000)
+    page_size: max number of keyword ideas to return (default 50, max 1000),
+        highest search volume first. ``ideas_available`` in the result says
+        how many Google has.
     include_monthly_volumes: attach per-month search volume history (up to
         ~4 years, trimmed to the last 24 months, top 20 ideas only) plus a
         seasonality insight — the "Google Trends" view for keyword demand.
@@ -401,15 +408,20 @@ def discover_keywords(
         return {"error": "Provide at least one of: seed_keywords or url"}
 
     cid = normalize_customer_id(customer_id or config.ads.customer_id)
-    capped_page_size = min(max(1, page_size), 1000)
+    limit = min(max(1, page_size), _KEYWORD_IDEAS_PER_REQUEST)
 
+    # Always ask for a full page, whatever the limit: Google doesn't document
+    # its order, so the highest volumes are only known once the ideas are
+    # here, and one large page costs one request where many small ones cost
+    # many (the method allows one request per second and account).
     ideas: list[dict] = []
+    total_available = 0
     page_token = ""
     while True:
         body = _build_keyword_ideas_rest_body(
             language_id=language_id,
             geo_target_id=geo_target_id,
-            page_size=capped_page_size,
+            page_size=_KEYWORD_IDEAS_PER_REQUEST,
             seed_keywords=seed_keywords,
             url=url,
             page_token=page_token,
@@ -442,12 +454,16 @@ def discover_keywords(
                 )
             ideas.append(entry)
 
+        total_available = max(
+            total_available, _maybe_int(payload.get("totalSize")) or 0, len(ideas)
+        )
         page_token = payload.get("nextPageToken") or ""
-        if not page_token:
+        if not page_token or len(ideas) >= limit:
             break
 
     # Sort by avg monthly searches descending (None last)
     ideas.sort(key=lambda x: x["avg_monthly_searches"] or 0, reverse=True)
+    del ideas[limit:]
 
     if include_monthly_volumes:
         # History is context-heavy (24 rows per keyword) — keep it on the
@@ -480,10 +496,21 @@ def discover_keywords(
             seasonality = _seasonality_insight(top)
             if seasonality:
                 insights.append(seasonality)
+        if total_available > len(ideas):
+            more = (
+                f"Raise page_size (up to {_KEYWORD_IDEAS_PER_REQUEST:,}) to see more."
+                if limit < _KEYWORD_IDEAS_PER_REQUEST
+                else "Use narrower seeds to see the rest."
+            )
+            insights.append(
+                f"Showing {len(ideas):,} of {total_available:,} ideas, highest "
+                f"search volume first. {more}"
+            )
 
     return {
         "keyword_ideas": ideas,
         "total_ideas": len(ideas),
+        "ideas_available": total_available,
         "seed_keywords": seed_keywords,
         "seed_url": url,
         "insights": insights,

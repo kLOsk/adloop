@@ -12927,7 +12927,9 @@ def discover_keywords(
             Defaults to 2276.
         language_id: Language constant ID (1000=English, 1001=German,
             1002=French). Defaults to 1000.
-        page_size: Max keyword ideas to return (default 50, clamped to 1-1000).
+        page_size: Max keyword ideas to return (default 50, clamped to 1-1000),
+            highest search volume first. ideas_available in the result says
+            how many Google has.
         customer_id: Google Ads customer ID (digits, dashes allowed). Defaults
             to the configured account.
         include_monthly_volumes: true adds per-month search history (last 24
