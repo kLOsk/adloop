@@ -9,6 +9,9 @@ import stat
 import pytest
 
 from adloop.private_files import (
+    copy_private,
+    make_folder,
+    protect_adloop_home,
     restrict_to_owner,
     write_private_json,
     write_private_text,
@@ -109,3 +112,86 @@ def test_the_reddit_token_file_is_owner_only(tmp_path, permissive_umask):
     save_token_file(target, {"refresh_token": "rt"})
     assert load_token_file(target) == {"refresh_token": "rt"}
     assert _mode(target) == 0o600
+
+
+@posix_only
+def test_a_copied_credentials_file_is_owner_only_and_unchanged(tmp_path, permissive_umask):
+    source = tmp_path / "client_secret.json"
+    source.write_bytes(b'{"name": "B\xc3\xa4ckerei"}\r\n')
+    source.chmod(0o644)
+    target = tmp_path / "copy" / "credentials.json"
+    copy_private(source, target)
+    assert target.read_bytes() == source.read_bytes()
+    assert _mode(target) == 0o600
+
+
+@posix_only
+@pytest.mark.parametrize("first", ["", "rules", "uploads/images"])
+def test_the_adloop_folder_is_owner_only_whatever_creates_it(isolated_home, permissive_umask, first):
+    make_folder(isolated_home / ".adloop" / first)
+    assert (isolated_home / ".adloop" / first).is_dir()
+    assert _mode(isolated_home / ".adloop") == 0o700
+
+
+@posix_only
+def test_a_folder_elsewhere_keeps_the_usual_mode(tmp_path, permissive_umask):
+    make_folder(tmp_path / "logs" / "adloop")
+    assert _mode(tmp_path / "logs" / "adloop") == 0o755
+
+
+@posix_only
+def test_the_audit_log_creates_an_owner_only_adloop_folder(isolated_home, permissive_umask):
+    from adloop.safety.audit import FileAuditSink
+
+    FileAuditSink().record({"operation": "x"}, log_file="~/.adloop/audit.log")
+    assert (isolated_home / ".adloop" / "audit.log").exists()
+    assert _mode(isolated_home / ".adloop") == 0o700
+
+
+@posix_only
+def test_loading_the_config_closes_what_an_older_version_left_open(isolated_home, permissive_umask):
+    from adloop.config import load_config
+
+    home = isolated_home / ".adloop"
+    home.mkdir()
+    for name in ("config.yaml", "credentials.json"):
+        (home / name).write_text("{}")
+    assert (_mode(home), _mode(home / "config.yaml"), _mode(home / "credentials.json")) == (0o755, 0o644, 0o644)
+
+    load_config()
+
+    assert (_mode(home), _mode(home / "config.yaml"), _mode(home / "credentials.json")) == (0o700, 0o600, 0o600)
+
+
+@posix_only
+def test_files_behind_a_link_keep_their_mode(isolated_home, tmp_path, permissive_umask):
+    shared = tmp_path / "team"
+    shared.mkdir()
+    (shared / "credentials.json").write_text("{}")
+    home = isolated_home / ".adloop"
+    home.mkdir()
+    (home / "credentials.json").symlink_to(shared / "credentials.json")
+    protect_adloop_home()
+    assert _mode(shared / "credentials.json") == 0o644
+    assert _mode(home) == 0o700
+
+
+@posix_only
+def test_a_linked_adloop_folder_keeps_its_mode(isolated_home, tmp_path, permissive_umask):
+    shared = tmp_path / "team"
+    shared.mkdir()
+    (isolated_home / ".adloop").symlink_to(shared)
+    protect_adloop_home()
+    assert _mode(shared) == 0o755
+
+
+def test_no_adloop_folder_and_no_home_directory_are_fine(tmp_path, monkeypatch):
+    protect_adloop_home()
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr("adloop.private_files.Path.home", no_home)
+    protect_adloop_home()
+    make_folder(tmp_path / "logs")
+    assert (tmp_path / "logs").is_dir()

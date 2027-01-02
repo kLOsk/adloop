@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Literal
 
 from adloop import __version__
+from adloop.private_files import make_folder
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -85,6 +86,10 @@ The block below contains AdLoop's MCP orchestration guide. It is loaded
 automatically because `adloop install-rules` placed it here. To remove or
 update, run `adloop uninstall-rules` or `adloop update-rules`.
 """
+
+
+class RulesFileError(Exception):
+    """The user's CLAUDE.md cannot be edited safely. The message is for the user."""
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +201,7 @@ def _read_bundled_rules() -> str:
     """
     ref = importlib.resources.files("adloop.rules").joinpath("adloop.md")
     with importlib.resources.as_file(ref) as p:
-        return Path(p).read_text()
+        return Path(p).read_text(encoding="utf-8")
 
 
 def _read_bundled_rules_body() -> str:
@@ -222,6 +227,21 @@ def rules_token_estimate() -> int:
     return max(1000, round(size / 4 / 1000) * 1000)
 
 
+def _read_claude_md(path: Path) -> str:
+    """The user's CLAUDE.md, refused when it is not UTF-8.
+
+    Both callers read it before they change anything, so a refusal leaves
+    every file as it was.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RulesFileError(
+            f"{path} is not saved as UTF-8, so AdLoop did not change it. "
+            "Save it as UTF-8 in your editor and run the command again."
+        ) from exc
+
+
 def _home_of(rules_target: Path) -> Path:
     """``~/.claude/CLAUDE.md`` -> ``~``."""
     return rules_target.parent.parent
@@ -232,7 +252,7 @@ def _remove_if_ours(path: Path) -> None:
     if not path.is_file():
         return
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return
     if _RULES_HEADING not in text:
@@ -257,7 +277,7 @@ def _list_bundled_commands() -> list[tuple[str, str]]:
         if not cmd_dir.is_dir():
             return commands
         for md in sorted(cmd_dir.glob("*.md")):
-            commands.append((md.name, md.read_text()))
+            commands.append((md.name, md.read_text(encoding="utf-8")))
     return commands
 
 
@@ -367,13 +387,13 @@ def uninstall_rules(
 
         # Remove sentinel block from CLAUDE.md
         if client.rules_target.exists():
-            existing = client.rules_target.read_text()
+            existing = _read_claude_md(client.rules_target)
             cleaned = _strip_block(existing)
             if cleaned != existing:
                 if cleaned.strip() == "":
                     client.rules_target.unlink()
                 else:
-                    client.rules_target.write_text(cleaned)
+                    client.rules_target.write_text(cleaned, encoding="utf-8")
                 result.action = "uninstalled"
 
         # Remove the lazy-mode rules file, at its current and its old place.
@@ -420,7 +440,7 @@ def _apply_to_clients(
         rules_target = client.rules_target
         rules_target.parent.mkdir(parents=True, exist_ok=True)
 
-        existing = rules_target.read_text() if rules_target.exists() else ""
+        existing = _read_claude_md(rules_target) if rules_target.exists() else ""
         had_block = bool(_SENTINEL_BLOCK_RE.search(existing))
 
         # Resolve mode: explicit > existing-mode-detection > inline default.
@@ -440,14 +460,14 @@ def _apply_to_clients(
         _remove_if_ours(home / _LEGACY_LAZY_RULES_RELATIVE)
         lazy_rules_file = home / LAZY_RULES_RELATIVE
         if resolved_mode == "lazy":
-            lazy_rules_file.parent.mkdir(parents=True, exist_ok=True)
-            lazy_rules_file.write_text(_read_bundled_rules())
+            make_folder(lazy_rules_file.parent)
+            lazy_rules_file.write_text(_read_bundled_rules(), encoding="utf-8")
         else:
             _remove_if_ours(lazy_rules_file)
 
         new_block = _build_managed_block(resolved_mode, rules_target)
         merged = _replace_or_append_block(existing, new_block)
-        rules_target.write_text(merged)
+        rules_target.write_text(merged, encoding="utf-8")
 
         result = InstallResult(
             client=client.name,
@@ -460,7 +480,7 @@ def _apply_to_clients(
             client.commands_dir.mkdir(parents=True, exist_ok=True)
             for filename, content in _list_bundled_commands():
                 target = client.commands_dir / f"adloop-{filename}"
-                target.write_text(content)
+                target.write_text(content, encoding="utf-8")
                 result.commands_installed.append(target.name)
 
         results.append(result)

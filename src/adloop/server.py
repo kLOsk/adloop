@@ -13220,9 +13220,12 @@ def draft_create_conversion_action(
             to count; only meaningful for call conversions (PHONE_CALL_LEAD
             category). 0 leaves Google's default.
         primary_for_goal: True (default) makes it a Primary action that Smart
-            Bidding optimizes toward; False makes it Secondary (recorded only).
-        include_in_conversions_metric: IMMUTABLE — Google derives it from
-            primary_for_goal and the category's goal, so this value is not sent.
+            Bidding optimizes toward; False makes it Secondary (recorded only,
+            unless a campaign's custom conversion goal includes it).
+        include_in_conversions_metric: Never sent, and False is refused: Google
+            answers IMMUTABLE_FIELD for any value set directly. It derives the
+            value from primary_for_goal and the category's goal; pass
+            primary_for_goal=False to create a Secondary action.
         click_through_window_days: Click-through attribution window in days,
             1-90. 0 leaves Google's default.
         view_through_window_days: View-through attribution window in days,
@@ -13682,7 +13685,9 @@ def discover_keywords(
             Defaults to 2276.
         language_id: Language constant ID (1000=English, 1001=German,
             1002=French). Defaults to 1000.
-        page_size: Max keyword ideas to return (default 50, clamped to 1-1000).
+        page_size: Max keyword ideas to return (default 50, clamped to 1-1000),
+            highest search volume first. ideas_available in the result says
+            how many Google has.
         customer_id: Google Ads customer ID (digits, dashes allowed). Defaults
             to the configured account.
         include_monthly_volumes: true adds per-month search history (last 24

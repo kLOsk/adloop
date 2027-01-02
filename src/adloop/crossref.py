@@ -101,6 +101,9 @@ def analyze_campaign_conversions(
     )
     if "error" in ga4_result:
         return ga4_result
+    rows_read = len(ga4_result.get("rows", []))
+    rows_total = ga4_result.get("total_row_count") or 0
+    truncated = rows_total > rows_read
 
     # Index GA4 rows by (campaign, source, medium)
     paid_by_campaign: dict[str, dict] = {}
@@ -142,7 +145,13 @@ def analyze_campaign_conversions(
         ads_cost = _safe_float(camp.get("metrics.cost", 0))
         ads_conversions = _safe_float(camp.get("metrics.conversions", 0))
 
-        ga4 = paid_by_campaign.get(name, {"sessions": 0, "conversions": 0, "engaged": 0})
+        ga4 = paid_by_campaign.get(name)
+        # A campaign in the index had its row read, so its paid totals are exact.
+        # Absent from a cut report, they are unknown — not 0 — so no "zero
+        # conversions" warning may fire for it.
+        paid_unknown = truncated and ga4 is None
+        if ga4 is None:
+            ga4 = {"sessions": 0, "conversions": 0, "engaged": 0}
         ga4_sessions = ga4["sessions"]
         ga4_conversions = ga4["conversions"]
 
@@ -171,13 +180,13 @@ def analyze_campaign_conversions(
                 f"— ~{lost_pct}% of clicks not tracked in GA4 (likely consent rejection)"
             )
 
-        if ads_cost > 0 and ga4_conversions == 0 and ads_conversions == 0:
+        if ads_cost > 0 and ga4_conversions == 0 and ads_conversions == 0 and not paid_unknown:
             insights.append(
                 f"Zero conversions for '{name}' despite {format_currency(ads_cost, currency_code)} spend "
                 f"— check conversion tracking setup in both Google Ads and GA4"
             )
 
-        if ads_conversions > 0 and ga4_conversions == 0:
+        if ads_conversions > 0 and ga4_conversions == 0 and not paid_unknown:
             insights.append(
                 f"Ads reports {ads_conversions} conversions for '{name}' but GA4 shows 0 "
                 f"from paid traffic — possible attribution model mismatch"
@@ -195,12 +204,20 @@ def analyze_campaign_conversions(
             "conversion_rate": _safe_div(c, s),
         })
 
-    return {
+    result = {
         "campaigns": campaigns,
         "non_paid_channels": non_paid_channels,
         "insights": insights,
         "date_range": {"start": start, "end": end},
     }
+    if truncated:
+        result.update(truncated=True, truncated_note=(
+            f"GA4 has {rows_total:,} campaign / source / medium rows and {rows_read:,} were read, so a campaign "
+            "whose row was not read shows 0 paid sessions and conversions, and non_paid_channels can be too low. "
+            "A campaign with spend and 0 GA4 conversions is not flagged when its rows may be among those left "
+            "out. A shorter date range can give fewer rows."
+        ))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +502,9 @@ def attribution_check(
     )
     if "error" in ga4_source_result:
         return ga4_source_result
+    source_rows_read = len(ga4_source_result.get("rows", []))
+    source_rows_total = ga4_source_result.get("total_row_count") or 0
+    source_truncated = source_rows_total > source_rows_read
 
     # Ads totals
     ads_total_conversions = sum(
@@ -511,6 +531,7 @@ def attribution_check(
     ga4_paid_conversions = 0
     ga4_paid_sessions = 0
     ga4_all_conversions = 0
+    ga4_paid_seen = False
     by_source = []
 
     for row in ga4_source_result.get("rows", []):
@@ -524,6 +545,7 @@ def attribution_check(
         if source == "google" and medium == "cpc":
             ga4_paid_conversions += conversions
             ga4_paid_sessions += sessions
+            ga4_paid_seen = True
 
         by_source.append({
             "source": source,
@@ -545,23 +567,27 @@ def attribution_check(
             "exists": count > 0,
         })
 
+    # google / cpc is one source / medium row; cut from the report, paid
+    # conversions are unknown, not 0, so the comparison below is held back.
+    paid_incomplete = source_truncated and not ga4_paid_seen
+
     # Discrepancy
     denom = max(ads_total_conversions, ga4_paid_conversions, 1)
-    discrepancy_pct = round(
+    discrepancy_pct = None if paid_incomplete else round(
         abs(ads_total_conversions - ga4_paid_conversions) / denom * 100, 1
     )
 
     # Insights
     insights = []
 
-    if ads_total_conversions == 0 and ga4_paid_conversions == 0:
+    if ads_total_conversions == 0 and ga4_paid_conversions == 0 and not paid_incomplete:
         if ads_total_cost > 0:
             insights.append(
                 f"Zero conversions in both Google Ads and GA4 despite "
                 f"{format_currency(ads_total_cost, currency_code)} ad spend — conversion tracking is likely "
                 f"not configured or conversion actions are not linked to campaigns"
             )
-    elif ads_total_conversions > 0 and ga4_paid_conversions == 0:
+    elif ads_total_conversions > 0 and ga4_paid_conversions == 0 and not paid_incomplete:
         insights.append(
             f"Google Ads reports {ads_total_conversions} conversions but GA4 shows 0 "
             f"from paid traffic — possible causes: GDPR consent blocking GA4, "
@@ -572,7 +598,7 @@ def attribution_check(
             f"GA4 shows {ga4_paid_conversions} conversions from paid traffic but "
             f"Google Ads reports 0 — conversion actions may not be imported into Google Ads"
         )
-    elif discrepancy_pct > 20:
+    elif discrepancy_pct is not None and discrepancy_pct > 20:
         insights.append(
             f"Attribution discrepancy: Ads reports {ads_total_conversions} conversions "
             f"vs GA4 {ga4_paid_conversions} from paid ({discrepancy_pct}% difference) "
@@ -580,6 +606,7 @@ def attribution_check(
             f"(Ads: 30-day click, GA4: data-driven)"
         )
 
+    # paid_incomplete leaves ga4_paid_sessions at 0, so _safe_div returns None here.
     click_session_ratio = _safe_div(ads_total_clicks, ga4_paid_sessions)
     if click_session_ratio is not None and click_session_ratio > 2.0 and ads_total_clicks > 10:
         lost_pct = round((1 - 1 / click_session_ratio) * 100)
@@ -594,14 +621,14 @@ def attribution_check(
                 f"Conversion event '{ev_detail['event_name']}' has zero occurrences "
                 f"in GA4 for this period — the event may not be firing or is misconfigured"
             )
-        elif ev_detail["total_count"] > 0 and ga4_paid_conversions == 0:
+        elif ev_detail["total_count"] > 0 and ga4_paid_conversions == 0 and not paid_incomplete:
             insights.append(
                 f"Event '{ev_detail['event_name']}' fires {ev_detail['total_count']}x "
                 f"but none from paid traffic — users may convert through other channels, "
                 f"or the event is not marked as a key event in GA4"
             )
 
-    return {
+    result = {
         "ads_total_conversions": ads_total_conversions,
         "ads_total_cost": ads_total_cost,
         "ads_total_clicks": ads_total_clicks,
@@ -618,6 +645,15 @@ def attribution_check(
         "insights": insights,
         "date_range": {"start": start, "end": end},
     }
+    if source_truncated:
+        result.update(truncated=True, truncated_note=(
+            f"GA4 has {source_rows_total:,} source / medium rows and {source_rows_read:,} were read, so "
+            "by_source and ga4_all_conversions can be too low. Google documents no order for the rows: when the "
+            "google / cpc row is among those left out, paid conversions are unknown, so discrepancy_pct is null "
+            "and the Ads-vs-GA4 tracking comparison is held back rather than report a false gap. A shorter date "
+            "range can give fewer rows."
+        ))
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -34,6 +34,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
+from adloop.private_files import make_folder
+
 UPLOAD_PREFIX = "upload:"
 UPLOAD_CARD_URI = "ui://adloop/upload-card.html"
 STORE_UPLOAD_TOOL = "store_image_upload"
@@ -239,7 +241,7 @@ class LocalUploadStore:
             lines=lines,
         )
         folder = self._dir(tenant)
-        folder.mkdir(parents=True, exist_ok=True)
+        make_folder(folder)
         stored = self.cipher.encrypt(data) if self.cipher else data
         for suffix, payload in ((".bin", stored), (".json", json.dumps(asdict(upload)).encode())):
             tmp = folder / f".{upload.upload_id}{suffix}.tmp"

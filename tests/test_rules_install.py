@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 
@@ -562,3 +563,61 @@ def test_token_estimate_is_measured_from_the_bundled_rules():
     assert estimate % 1000 == 0
     assert abs(estimate - size / 4) <= 500
 
+
+
+def test_install_and_uninstall_keep_utf8_content_on_a_non_utf8_locale(tmp_path, monkeypatch):
+    """#166: without an explicit encoding Windows reads CLAUDE.md as cp1252."""
+    real_open = io.open
+
+    def cp1252_open(file, mode="r", buffering=-1, encoding=None, *args, **kwargs):
+        if "b" not in mode and encoding in (None, "locale"):
+            encoding = "cp1252"
+        return real_open(file, mode, buffering, encoding, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", cp1252_open)
+    target = tmp_path / ".claude" / "CLAUDE.md"
+    target.parent.mkdir()
+    # U+201D is byte 0x9D in UTF-8, which cp1252 cannot decode.
+    mine = "Use \u201ccurly quotes\u201d \u2192 always.\n"
+    target.write_bytes(mine.encode("utf-8"))
+
+    rules_install.install_rules(home=tmp_path)
+    assert mine.strip() in target.read_bytes().decode("utf-8")
+    rules_install.uninstall_rules(home=tmp_path)
+    assert mine.strip() in target.read_bytes().decode("utf-8")
+
+
+@pytest.mark.parametrize("command", ["install-rules", "update-rules", "uninstall-rules"])
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_a_claude_md_in_another_encoding_is_refused_and_left_alone(
+    tmp_path, monkeypatch, capsys, command, encoding
+):
+    from adloop import cli
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    target = tmp_path / ".claude" / "CLAUDE.md"
+    target.parent.mkdir()
+    mine = "Gr\u00fc\u00dfe\n".encode(encoding)
+    target.write_bytes(mine)
+
+    assert cli.run_rules_command(command, ["--lazy"]) == 1
+
+    assert "Save it as UTF-8" in capsys.readouterr().out
+    assert target.read_bytes() == mine
+    assert sorted(p.name for p in tmp_path.rglob("*")) == [".claude", "CLAUDE.md"]
+
+
+def test_the_wizard_goes_on_when_claude_md_is_in_another_encoding(tmp_path, monkeypatch, capsys):
+    from adloop import cli
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(cli, "_prompt_bool", lambda *_a, **_k: True)
+    monkeypatch.setattr("builtins.input", lambda *_a: "")
+    target = tmp_path / ".claude" / "CLAUDE.md"
+    target.parent.mkdir()
+    target.write_bytes("Gr\u00fc\u00dfe\n".encode("cp1252"))
+
+    cli._maybe_offer_global_rules_install()
+
+    out = capsys.readouterr().out
+    assert "Save it as UTF-8" in out and "adloop install-rules --lazy" in out

@@ -594,6 +594,19 @@ def _discover_ads_accounts(config: object) -> list[tuple[str, str]]:
     return accounts
 
 
+def _write_config(text: str) -> None:
+    """Write the config owner-only: it holds developer tokens, API keys and app secrets.
+
+    Through a link, if the config is one, so that a config kept in another
+    folder stays there.
+    """
+    from adloop.private_files import protect_adloop_home, write_private_text
+
+    protect_adloop_home()
+    path = _CONFIG_PATH.resolve() if _CONFIG_PATH.is_symlink() else _CONFIG_PATH
+    write_private_text(path, text)
+
+
 def run_init_wizard() -> None:
     """Interactive setup wizard for AdLoop."""
     _print()
@@ -641,7 +654,6 @@ def run_init_wizard() -> None:
 
     # Write a temporary config for OAuth + discovery.  If the wizard is
     # interrupted after this point, _cleanup_on_cancel restores the original.
-    _ADLOOP_DIR.mkdir(parents=True, exist_ok=True)
     temp_config_yaml = _generate_config_yaml(
         project_id=project_id,
         credentials_path=credentials_path,
@@ -652,7 +664,7 @@ def run_init_wizard() -> None:
         max_daily_budget=50.0,
         require_dry_run=True,
     )
-    _CONFIG_PATH.write_text(temp_config_yaml)
+    _write_config(temp_config_yaml)
 
     # Everything below uses the temp config for OAuth and discovery.
     # If the wizard is interrupted, restore the original config (or remove
@@ -669,7 +681,7 @@ def run_init_wizard() -> None:
         )
     except KeyboardInterrupt:
         if _original_config_backup is not None:
-            _CONFIG_PATH.write_text(_original_config_backup)
+            _write_config(_original_config_backup)
         elif _CONFIG_PATH.exists():
             _CONFIG_PATH.unlink()
         raise
@@ -761,9 +773,9 @@ def _run_wizard_post_config(
             if _prompt_bool(
                 f"Copy {creds_expanded.name} to {_ADLOOP_DIR}?", default=True
             ):
-                import shutil
+                from adloop.private_files import copy_private
 
-                shutil.copy2(creds_expanded, adloop_creds)
+                copy_private(creds_expanded, adloop_creds)
                 _print(f"  ✓ Credentials copied to {adloop_creds}")
 
     oauth_ok = False
@@ -970,7 +982,7 @@ def _wizard_finish(
         reddit_username=reddit_values["username"],
         kept_sections=_kept_sections(_existing),
     )
-    _CONFIG_PATH.write_text(config_yaml)
+    _write_config(config_yaml)
     _print(f"  ✓ Config written to {_CONFIG_PATH}")
 
     # Toolset subset (optional, client-side env)
@@ -1025,7 +1037,12 @@ def _wizard_finish(
 
 def _maybe_offer_global_rules_install() -> None:
     """If Claude is detected, offer to install rules globally during init."""
-    from adloop.rules_install import detect_clients, install_rules, rules_token_estimate
+    from adloop.rules_install import (
+        RulesFileError,
+        detect_clients,
+        install_rules,
+        rules_token_estimate,
+    )
 
     clients = detect_clients()
     if not clients:
@@ -1062,7 +1079,13 @@ def _maybe_offer_global_rules_install() -> None:
     mode = "inline" if raw == "2" else "lazy"
 
     _print()
-    results = install_rules(mode=mode)
+    try:
+        results = install_rules(mode=mode)
+    except RulesFileError as exc:
+        flag = " --lazy" if mode == "lazy" else ""
+        _print(f"  Rules not installed: {exc}")
+        _print(f"  The command is `adloop install-rules{flag}`.")
+        return
     _print_install_results(results)
 
 
@@ -1098,6 +1121,7 @@ def run_rules_command(subcommand: str, argv: list[str]) -> int:
     Returns the process exit code (0 = success).
     """
     from adloop.rules_install import (
+        RulesFileError,
         install_rules,
         uninstall_rules,
         update_rules,
@@ -1111,21 +1135,25 @@ def run_rules_command(subcommand: str, argv: list[str]) -> int:
         install_commands = False
 
     _print()
-    if subcommand == "install-rules":
-        _print("  Installing AdLoop rules...")
-        results = install_rules(mode=mode, install_commands=install_commands)
-    elif subcommand == "update-rules":
-        _print("  Updating AdLoop rules...")
-        # update-rules preserves the existing mode when no flag is passed.
-        explicit_mode = mode if "--lazy" in argv or "--inline" in argv else None
-        results = update_rules(
-            mode=explicit_mode, install_commands=install_commands  # type: ignore[arg-type]
-        )
-    elif subcommand == "uninstall-rules":
-        _print("  Uninstalling AdLoop rules...")
-        results = uninstall_rules(remove_commands=install_commands)
-    else:
-        _print(f"  Unknown subcommand: {subcommand}")
+    try:
+        if subcommand == "install-rules":
+            _print("  Installing AdLoop rules...")
+            results = install_rules(mode=mode, install_commands=install_commands)
+        elif subcommand == "update-rules":
+            _print("  Updating AdLoop rules...")
+            # update-rules preserves the existing mode when no flag is passed.
+            explicit_mode = mode if "--lazy" in argv or "--inline" in argv else None
+            results = update_rules(
+                mode=explicit_mode, install_commands=install_commands  # type: ignore[arg-type]
+            )
+        elif subcommand == "uninstall-rules":
+            _print("  Uninstalling AdLoop rules...")
+            results = uninstall_rules(remove_commands=install_commands)
+        else:
+            _print(f"  Unknown subcommand: {subcommand}")
+            return 1
+    except RulesFileError as exc:
+        _print(f"  {exc}")
         return 1
 
     _print_install_results(results)

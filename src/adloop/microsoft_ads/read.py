@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from adloop.microsoft_ads import client as _client
 from adloop.microsoft_ads.auth import MicrosoftAdsApiError
 from adloop.microsoft_ads.client import campaign_request, customer_request, report_time
+from adloop.private_files import make_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1387,7 +1388,7 @@ def load_geo_locations(config: AdLoopConfig, *, account: str = "", customer: str
         if data[:2] == b"\x1f\x8b":
             data = gzip.decompress(data)
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            make_folder(path.parent)
             path.write_bytes(data)
             meta_path.write_text(_json.dumps({"modified": modified}))
         except OSError:
